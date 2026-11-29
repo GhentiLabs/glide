@@ -77,7 +77,7 @@ targets:
         NSHumanReadableCopyright: © 2026 Ghenti Labs
         # Sparkle reads the feed from the newest published GitHub release; drafts aren't served there.
         SUFeedURL: https://github.com/GhentiLabs/glide/releases/latest/download/appcast.xml
-        SUPublicEDKey: SPARKLE_PUBLIC_KEY
+        SUPublicEDKey: y6snokCl8SaAzYU/QLFyWHZ4YQvsls/ot8cDo0zFGog=
         SUEnableAutomaticChecks: true
         SUAutomaticallyUpdate: true
     settings:

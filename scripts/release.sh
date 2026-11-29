@@ -5,13 +5,12 @@
 # Publishing is what the website's download button and every installed Glide's update check pick up.
 #
 # Needs: the Developer ID Application certificate, Xcode signed in to the team (it makes the profiles), a notarytool keychain
-# profile (NOTARY_PROFILE, default "glide"), and the Sparkle signing key in OpenBao at apps/glide-release
-# (SPARKLE_ED_KEY). Reading it takes a short-lived OpenBao root token: one Touch ID tap, revoked when the script ends.
+# profile (NOTARY_PROFILE, default "glide"), and gcloud access to the Sparkle signing key in Secret Manager
+# (ghenti project, glide-sparkle-ed-key; made by scripts/sparkle-key.sh).
 # DRAFT=0 skips the GitHub upload and leaves the DMG and appcast in build/release.
 set -euo pipefail
 cd "${0:A:h}/.."
 notary=${NOTARY_PROFILE:-glide}
-infra=${INFRA:-$PWD/../../platform/infra}
 
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "Commit first: the release must match a commit." >&2; exit 1; }
 ! grep -q SPARKLE_PUBLIC_KEY project.yml || { echo "Run scripts/sparkle-key.sh and put the public key in project.yml." >&2; exit 1; }
@@ -35,9 +34,7 @@ xcrun notarytool submit "$dmg" --keychain-profile "$notary" --wait
 xcrun stapler staple "$dmg"
 spctl --assess --type open --context context:primary-signature --verbose "$dmg"
 
-"$infra/scripts/bao-root-token.sh"
-trap '"$infra/scripts/bao-root-token.sh" --revoke' EXIT
-"$infra/scripts/trust-bao" kv get -mount=apps -field=SPARKLE_ED_KEY glide-release |
+gcloud secrets versions access latest --secret glide-sparkle-ed-key --project ghenti |
   build/dd/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast --ed-key-file - \
     --download-url-prefix "https://github.com/GhentiLabs/glide/releases/download/v$version/" build/release
 
