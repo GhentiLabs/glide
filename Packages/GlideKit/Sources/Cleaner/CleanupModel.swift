@@ -4,9 +4,8 @@ import GlideCore
 /// plus where the nightly trainer finds the weights and LoRA slots in the halves (train.json, train.safetensors).
 /// Every file is checked against the hash recorded here before it is used.
 enum CleanupModel {
-    // shortcut: not uploaded yet (the account's private HF storage is full), so downloads fail; pin the revision once it is.
     static let model = HubModel(
-        repo: "Stelath/glide-cleanup-qwen3.5-0.8b-coreml", revision: "main",
+        repo: "Stelath/glide-cleanup-qwen3.5-0.8b-coreml", revision: "336337a90b8ccf850c6f2ce1f54fc1f386d78583",
         files: [
             .init("body0.mlpackage/Manifest.json", 617, .sha256("6275ef0a805f164516a5ebee0bcaf4e390f1e983508fb71e900cc8a6f5d666ea")),
             .init("body0.mlpackage/Data/com.apple.CoreML/model.mlmodel", 562283, .sha256("d4e0a9ce276b25361c9a5d9245ec942fbaedc88e4d55f2ca4cc35fe0660f755b")),
