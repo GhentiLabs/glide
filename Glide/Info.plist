@@ -28,5 +28,13 @@
 	<string>© 2026 Ghenti Labs</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Glide listens while you hold the hotkey and turns what you say into text.</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/GhentiLabs/glide/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>SPARKLE_PUBLIC_KEY</string>
 </dict>
 </plist>

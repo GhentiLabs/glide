@@ -5,16 +5,17 @@ import SwiftUI
 @main
 struct GlideApp: App {
     @State private var app = AppModel()
+    @State private var updates = Updates()
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarMenu().environment(app)
+            MenuBarMenu().environment(app).environment(updates)
         } label: {
             MenuBarLabel(app: app)
         }
 
         Window("Glide", id: "main") {
-            MainWindow().environment(app)
+            MainWindow().environment(app).environment(updates)
         }
         .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 860, height: 600)
@@ -67,6 +68,7 @@ private struct MenuBarLabel: View {
 
 private struct MenuBarMenu: View {
     @Environment(AppModel.self) private var app
+    @Environment(Updates.self) private var updates
 
     var body: some View {
         @Bindable var app = app
@@ -81,6 +83,11 @@ private struct MenuBarMenu: View {
         if !app.isSetupDone { Button("Set Up Glide…") { app.open("setup") } }
         Button("Open Glide") { app.open("main") }
         Button("Settings…") { app.open("settings") }.keyboardShortcut(",")
+        if let version = updates.ready {
+            Button("Restart to Update to \(version)") { updates.installNow() }
+        } else {
+            Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
+        }
         Divider()
         Button("Quit Glide") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
