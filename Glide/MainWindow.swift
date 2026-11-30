@@ -14,7 +14,12 @@ struct MainWindow: View {
                 Label("Learned", systemImage: "sparkles").tag(Section.learned)
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
-            .safeAreaInset(edge: .bottom) { PrivacyCard() }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 4) {
+                    UpdateCard()
+                    PrivacyCard()
+                }
+            }
         } detail: {
             switch section {
             case .home: HomeView()

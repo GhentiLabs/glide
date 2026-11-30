@@ -1,5 +1,5 @@
 {
-  "originHash" : "87fc021152e5abc569edb3ec4bb11987c76797015f024401e7ce62dd63df0c06",
+  "originHash" : "6e2cc2ea8623a0d49b29d05b16eec83f9ec545d78471294fa5aa1abf394a225e",
   "pins" : [
     {
       "identity" : "aptabase-swift",
@@ -44,6 +44,15 @@
       "state" : {
         "revision" : "485e0622e00d60d71eb6b519822188e2eb7c29e3",
         "version" : "9.35.0"
+      }
+    },
+    {
+      "identity" : "sparkle",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sparkle-project/Sparkle",
+      "state" : {
+        "revision" : "ab7d71291238df6e0492143b120c9b696a35f603",
+        "version" : "2.10.1"
       }
     },
     {

@@ -5,16 +5,18 @@ import SwiftUI
 @main
 struct GlideApp: App {
     @State private var app = AppModel()
+    @State private var updates = Updates()
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarMenu().environment(app)
+            MenuBarMenu().environment(app).environment(updates)
         } label: {
-            MenuBarLabel(app: app)
+            MenuBarLabel(app: app, delegate: delegate)
         }
 
         Window("Glide", id: "main") {
-            MainWindow().environment(app)
+            MainWindow().environment(app).environment(updates)
         }
         .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 860, height: 600)
@@ -44,14 +46,22 @@ struct GlideApp: App {
 /// The menu bar glyph. SwiftUI renders it at launch, so it also hands the model a way to open windows.
 private struct MenuBarLabel: View {
     let app: AppModel
+    let delegate: AppDelegate
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(nsImage: Self.glyph)
             .onAppear {
                 app.openWindow = { openWindow(id: $0) }
+                delegate.app = app
                 // `open Glide.app --args -show main` (or setup, settings) starts with that window up.
-                if !app.isSetupDone { app.open("setup") } else if let window = UserDefaults.standard.string(forKey: "show") { app.open(window) }
+                if !app.isSetupDone {
+                    app.open("setup")
+                } else if let window = UserDefaults.standard.string(forKey: "show") {
+                    app.open(window)
+                } else if !delegate.launchedAtLogin {
+                    app.open("main")
+                }
             }
     }
 
@@ -65,8 +75,26 @@ private struct MenuBarLabel: View {
     }()
 }
 
+/// Opening Glide shows its window, except when macOS starts it at login; opening it again while it runs does too.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var app: AppModel?
+    private(set) var launchedAtLogin = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        launchedAtLogin = event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        app?.open(app?.isSetupDone == false ? "setup" : "main")
+        return false
+    }
+}
+
 private struct MenuBarMenu: View {
     @Environment(AppModel.self) private var app
+    @Environment(Updates.self) private var updates
 
     var body: some View {
         @Bindable var app = app
@@ -81,6 +109,11 @@ private struct MenuBarMenu: View {
         if !app.isSetupDone { Button("Set Up Glide…") { app.open("setup") } }
         Button("Open Glide") { app.open("main") }
         Button("Settings…") { app.open("settings") }.keyboardShortcut(",")
+        if let version = updates.ready {
+            Button("Restart to Update to \(version)") { updates.installNow() }
+        } else {
+            Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
+        }
         Divider()
         Button("Quit Glide") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
