@@ -6,12 +6,13 @@ import SwiftUI
 struct GlideApp: App {
     @State private var app = AppModel()
     @State private var updates = Updates()
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
         MenuBarExtra {
             MenuBarMenu().environment(app).environment(updates)
         } label: {
-            MenuBarLabel(app: app)
+            MenuBarLabel(app: app, delegate: delegate)
         }
 
         Window("Glide", id: "main") {
@@ -45,14 +46,22 @@ struct GlideApp: App {
 /// The menu bar glyph. SwiftUI renders it at launch, so it also hands the model a way to open windows.
 private struct MenuBarLabel: View {
     let app: AppModel
+    let delegate: AppDelegate
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(nsImage: Self.glyph)
             .onAppear {
                 app.openWindow = { openWindow(id: $0) }
+                delegate.app = app
                 // `open Glide.app --args -show main` (or setup, settings) starts with that window up.
-                if !app.isSetupDone { app.open("setup") } else if let window = UserDefaults.standard.string(forKey: "show") { app.open(window) }
+                if !app.isSetupDone {
+                    app.open("setup")
+                } else if let window = UserDefaults.standard.string(forKey: "show") {
+                    app.open(window)
+                } else if !delegate.launchedAtLogin {
+                    app.open("main")
+                }
             }
     }
 
@@ -64,6 +73,23 @@ private struct MenuBarLabel: View {
         image.accessibilityDescription = "Glide"
         return image
     }()
+}
+
+/// Opening Glide shows its window, except when macOS starts it at login; opening it again while it runs does too.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var app: AppModel?
+    private(set) var launchedAtLogin = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        launchedAtLogin = event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        app?.open(app?.isSetupDone == false ? "setup" : "main")
+        return false
+    }
 }
 
 private struct MenuBarMenu: View {

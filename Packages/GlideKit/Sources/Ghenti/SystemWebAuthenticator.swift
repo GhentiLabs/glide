@@ -12,7 +12,9 @@ public final class SystemWebAuthenticator: NSObject, WebAuthenticator, ASWebAuth
     public nonisolated func authenticate(_ url: URL, callbackHost: String, callbackPath: String) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             Task { @MainActor in
-                let session = ASWebAuthenticationSession(url: url, callback: .https(host: callbackHost, path: callbackPath)) { url, error in
+                let session = ASWebAuthenticationSession(url: url, callback: .https(host: callbackHost, path: callbackPath)) { @Sendable url, error in
+                    // AuthenticationServices calls this off the main thread; without @Sendable it would inherit
+                    // @MainActor from the Task and trap Swift's isolation check.
                     if let url { return continuation.resume(returning: url) }
                     let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
                     continuation.resume(throwing: cancelled ? GhentiError.cancelled : error ?? GhentiError.cancelled)
