@@ -11,7 +11,7 @@ extension Cleaner {
     }
 
     /// Word edits from the model's output to the kept text, summed over the held-out pairs.
-    public struct Report: Sendable {
+    public struct Report: Sendable, Codable {
         public let trained: Int
         public let heldOut: Int
         public let before: Int

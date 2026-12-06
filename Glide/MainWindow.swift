@@ -3,7 +3,7 @@ import GlideCore
 import SwiftUI
 
 struct MainWindow: View {
-    enum Section: Hashable { case home, learned }
+    enum Section: Hashable { case home, learned, training }
 
     @State private var section: Section = .home
 
@@ -15,6 +15,7 @@ struct MainWindow: View {
                 switch section {
                 case .home: HomeView()
                 case .learned: LearnedView()
+                case .training: TrainingView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -39,6 +40,7 @@ private struct Sidebar: View {
             .accessibilityElement(children: .combine)
             NavItem(title: "Home", symbol: "house", selected: section == .home) { section = .home }
             NavItem(title: "Learned", symbol: "sparkles", selected: section == .learned) { section = .learned }
+            NavItem(title: "Training", symbol: "moon.stars", selected: section == .training) { section = .training }
             Spacer(minLength: 12)
             UpdateCard()
             PrivacyCard()
@@ -267,14 +269,21 @@ private struct Stats: View {
         let minutesSaved = Int((Double(words) / 40 - Double(words) / 150).rounded())
         let today = records.filter { Calendar.current.isDateInToday($0.time) }.count
         HStack(spacing: 0) {
-            tile("Words dictated", value: words.formatted(), unit: "words")
-            tile("Time saved", value: minutesSaved >= 60 ? "\(minutesSaved / 60) hr \(minutesSaved % 60)" : "\(minutesSaved)", unit: "min")
-            tile("Today", value: today.formatted(), unit: today == 1 ? "dictation" : "dictations")
+            StatTile(title: "Words dictated", value: words.formatted(), unit: "words")
+            StatTile(title: "Time saved", value: minutesSaved >= 60 ? "\(minutesSaved / 60) hr \(minutesSaved % 60)" : "\(minutesSaved)", unit: "min")
+            StatTile(title: "Today", value: today.formatted(), unit: today == 1 ? "dictation" : "dictations")
         }
         .card(padding: 18)
     }
+}
 
-    private func tile(_ title: String, value: String, unit: String) -> some View {
+/// One figure in a row of them: a label, the number in Glide's rounded face, and its unit.
+struct StatTile: View {
+    let title: String
+    let value: String
+    let unit: String
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {

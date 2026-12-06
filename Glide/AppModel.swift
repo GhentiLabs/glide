@@ -51,6 +51,12 @@ final class AppModel {
     var usedPasteLast = UserDefaults.standard.bool(forKey: "usedPasteLast") {
         didSet { UserDefaults.standard.set(usedPasteLast, forKey: "usedPasteLast") }
     }
+    /// Every training run, newest first, for the Training page. Counts only, never text.
+    private(set) var trainingRuns: [TrainingRun] = UserDefaults.standard.data(forKey: "trainingRuns")
+        .flatMap { try? JSONDecoder().decode([TrainingRun].self, from: $0) } ?? []
+    private(set) var isTraining = false
+    /// The cleanup model has loaded, so it can clean and train.
+    private(set) var cleanupReady = false
     /// The first-run hotkey check: the key works, but nothing is transcribed.
     var listenOnly = false
     /// Set by the menu bar label, which SwiftUI renders at launch.
@@ -136,7 +142,10 @@ final class AppModel {
             return
         }
         // Dictation works without it: text goes out as transcribed until it loads.
-        do { try await cleaner.prepare { _ in } } catch {
+        do {
+            try await cleaner.prepare { _ in }
+            cleanupReady = true
+        } catch {
             log.error("cleanup model load failed: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -156,12 +165,21 @@ final class AppModel {
         }
     }
 
+    /// Training's "Train Now": the nightly run, started by hand.
+    func trainNow() { Task { await learnCleanup() } }
+
     private func learnCleanup() async {
-        guard UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
+        guard !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
         let pairs = Labeller.cleanupPairs(from: store.records).map { Cleaner.Pair(input: $0.input, target: $0.target) }
         guard !pairs.isEmpty else { return }
+        isTraining = true
+        defer { isTraining = false }
+        let start = Date.now
         nonisolated(unsafe) let nightly = nightly  // shouldDefer may be read from any thread
-        guard let report = await cleaner.learn(from: pairs, shouldStop: { nightly.shouldDefer }) else { return }
+        let report = await cleaner.learn(from: pairs, shouldStop: { nightly.shouldDefer })
+        trainingRuns.insert(TrainingRun(start: start, seconds: Date.now.timeIntervalSince(start), report: report), at: 0)
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(trainingRuns.prefix(90))), forKey: "trainingRuns")
+        guard let report else { return }
         log.notice("""
             cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \
             \(report.kept ? "kept" : "discarded", privacy: .public)

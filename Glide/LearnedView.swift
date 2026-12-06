@@ -11,7 +11,7 @@ struct LearnedView: View {
         let count = app.store.dictionary.count
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Text(count == 0 ? "Nothing learned yet" : "Glide knows \(count) of your words")
+                Text(count == 0 ? "Nothing learned yet" : count == 1 ? "1 word learned" : "\(count) words learned")
                     .font(.system(size: 24, weight: .semibold, design: .rounded)).lineLimit(1)
                 EditRate(records: app.store.records)
                 FixesSection()
