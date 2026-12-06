@@ -1,3 +1,4 @@
+import GlideCore
 import Sparkle
 import SwiftUI
 
@@ -58,8 +59,7 @@ struct UpdateCard: View {
                     .help("Install Glide \(version) and reopen it")
             }
             .padding(10)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 10)
+            .background(Tokens.cardFill, in: RoundedRectangle(cornerRadius: 10))
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

@@ -309,6 +309,8 @@ final class AppModel {
             return show(.error(.nothingHeard))
         }
         let cleaned = await cleaner.clean(raw)
+        let cleanup = await cleaner.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
+        log.notice("cleanup: \(cleanup, privacy: .public)")
         let field = await snapshot?.value
         let smart = UserDefaults.standard.object(forKey: "smartSpacing") as? Bool ?? true
         let text = smart && field?.isSecure == false ? Refiner.join(cleaned, after: field?.before, isCommonWord: Self.isCommonWord) : cleaned

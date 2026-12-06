@@ -16,6 +16,9 @@ public actor Cleaner {
 
     public init(directory: URL = Cleaner.modelDirectory) { self.directory = directory }
 
+    /// False until the model has loaded; text passes through unchanged until then.
+    public var isLoaded: Bool { engine != nil }
+
     /// Downloads the model if needed and loads it. The first load compiles it for the Neural Engine, about 40 s.
     public func prepare(progress: @escaping @Sendable (Double) -> Void) async throws {
         guard engine == nil else { return }

@@ -18,6 +18,7 @@ struct GlideApp: App {
         Window("Glide", id: "main") {
             MainWindow().environment(app).environment(updates)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultLaunchBehavior(.suppressed)
         .defaultSize(width: 860, height: 600)
 
