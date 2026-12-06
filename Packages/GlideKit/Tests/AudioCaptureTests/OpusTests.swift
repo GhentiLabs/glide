@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import AudioCapture
@@ -12,5 +13,12 @@ import Testing
         #expect(abs(back.count - samples.count) < 1_600)  // within 0.1 s; Opus pads to whole frames
         let energy = back.reduce(0) { $0 + $1 * $1 } / Float(back.count)
         #expect(energy > 0.05)  // the tone survived (its true mean square is 0.125)
+    }
+
+    /// Glide's review list plays recordings straight from these bytes.
+    @Test func aRecordingPlaysWithoutDecodingFirst() throws {
+        let samples = (0..<32_000).map { Float(sin(Double($0) * 2 * .pi * 440 / 16_000)) * 0.5 }
+        let player = try AVAudioPlayer(data: try Opus.encode(samples))
+        #expect(abs(player.duration - 2) < 0.1)
     }
 }
