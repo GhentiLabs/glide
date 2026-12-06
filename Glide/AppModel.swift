@@ -22,6 +22,7 @@ final class AppModel {
     let audio = AudioStore(directory: AudioStore.defaultDirectory, key: AppModel.audioKey())
     let account: Account
     let bar = BarModel()
+    let player = RecordingPlayer()
     /// 0...1 while the model downloads or loads; nil once it is ready.
     private(set) var modelProgress: Double? = 0 {
         didSet { bar.progress = modelProgress }

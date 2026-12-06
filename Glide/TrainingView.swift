@@ -54,6 +54,7 @@ struct TrainingView: View {
             .frame(maxWidth: Tokens.contentWidth)
             .frame(maxWidth: .infinity)
         }
+        .onDisappear { app.player.stop() }
     }
 
     private var headline: some View {
@@ -140,6 +141,8 @@ private struct WordReviewRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
+            // Where it went wrong if you changed it back, otherwise where it was learned.
+            PlayButton(id: entry.revertedIn?.last ?? entry.record)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(entry.word).font(.body.weight(.semibold)).foregroundStyle(Tokens.tint)
@@ -154,6 +157,9 @@ private struct WordReviewRow: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Play Recording") {
+            if let id = entry.revertedIn?.last ?? entry.record { app.player.toggle(id, from: app.audio) }
+        }
         .accessibilityAction(named: "Keep Word") { app.keepWord(entry) }
         .accessibilityAction(named: "Forget") { app.store.remove(entries: [entry.id]) }
     }
@@ -174,6 +180,7 @@ private struct ReviewRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
+            PlayButton(id: record.id)
             VStack(alignment: .leading, spacing: 6) {
                 Text(EditMarks.text(for: record)).textSelection(.enabled)
                 Label { Text(reason) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tokens.tint) }
@@ -185,8 +192,35 @@ private struct ReviewRow: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Play Recording") { app.player.toggle(record.id, from: app.audio) }
         .accessibilityAction(named: "Looks Right") { app.store.confirm(record.id) }
         .accessibilityAction(named: "Not a Fix") { app.setExcluded(record.id, true) }
+    }
+}
+
+/// Plays the dictation's recording, or stops it. Takes the same room when there's no recording, so rows stay aligned.
+private struct PlayButton: View {
+    let id: UUID?
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let playing = id != nil && app.player.playing == id
+        Group {
+            if let id, app.audio.has(id) {
+                Button(playing ? "Stop" : "Play Recording", systemImage: playing ? "stop.fill" : "play.fill") {
+                    app.player.toggle(id, from: app.audio)
+                }
+                .labelStyle(.iconOnly).buttonStyle(.plain)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Tokens.tint)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Tokens.tint.opacity(0.12)))
+                .contentTransition(.symbolEffect(.replace))
+                .help(playing ? "Stop" : "Hear what you said")
+            } else {
+                Image(systemName: "speaker.slash").foregroundStyle(.tertiary).frame(width: 30, height: 30)
+                    .help("No recording kept for this dictation")
+            }
+        }
     }
 }
 
