@@ -392,9 +392,10 @@ final class AppModel {
 
     private func settle(_ id: UUID, _ result: EditTracker.Result, kind: FieldKind) {
         guard let record = store.records.first(where: { $0.id == id }) else { return }
-        let spans = result.final.map { Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: $0) } ?? []
+        let final = result.final.map { Labeller.withoutAppended(pasted: record.refinedText, final: $0) }
+        let spans = final.map { Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: $0) } ?? []
         store.setFinal(
-            id, text: result.final, source: .field, diff: spans, labellerVersion: Labeller.version, fieldKind: kind,
+            id, text: final, source: .field, diff: spans, labellerVersion: Labeller.version, fieldKind: kind,
             skipReason: result.skipReason)
         log.notice("""
             tracked \(kind.rawValue, privacy: .public): \(result.outcome?.rawValue ?? result.skipReason?.rawValue ?? "", privacy: .public), \

@@ -87,4 +87,20 @@ import Testing
         #expect(Labeller.phoneticKey("male formed") == Labeller.phoneticKey("malformed"))
         #expect(Labeller.phoneticKey("Monday") != Labeller.phoneticKey("Tuesday"))
     }
+
+    @Test func wordsAddedAfterTheDictationAreNotPartOfIt() {
+        let pasted = "Notes from the design review are in the doc."
+        #expect(Labeller.withoutAppended(pasted: pasted, final: pasted + " https://example.com/review") == pasted)
+        #expect(Labeller.withoutAppended(pasted: pasted, final: pasted + " Ping me with questions.") == pasted)
+        #expect(Labeller.label(raw: pasted, pasted: pasted, final: Labeller.withoutAppended(pasted: pasted, final: pasted + " https://example.com")).isEmpty)
+    }
+
+    @Test func aFixedLastWordKeepsWhatFollows() {
+        let pasted = "Shipping the upgrade after lunch."
+        let final = "Shipping the upgrade after dinner. See https://example.com"
+        #expect(Labeller.withoutAppended(pasted: pasted, final: final) == final)
+        // An edit earlier on with something added at the end: the fix stays, the addition goes.
+        #expect(Labeller.withoutAppended(pasted: "Ship the pie torch upgrade.", final: "Ship the PyTorch upgrade. https://example.com")
+            == "Ship the PyTorch upgrade.")
+    }
 }
