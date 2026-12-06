@@ -102,7 +102,8 @@ private struct RunCharts: View {
 
     var body: some View {
         let finished = runs.reversed().compactMap { run in run.report.map { (start: run.start, report: $0) } }
-        if !finished.isEmpty {
+        if let last = finished.last?.report {
+            VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 28) {
                 chart("Gain per run") {
                     Chart(finished, id: \.start) { run in
@@ -111,6 +112,8 @@ private struct RunCharts: View {
                             .cornerRadius(3)
                     }
                     .help("Fewer fixes on dictations it didn't train on")
+                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: .dateTime.month().day()) } }
+                    .chartXScale(range: .plotDimension(padding: 14))
                     .chartYAxis {
                         AxisMarks(values: .automatic(desiredCount: 3)) { value in
                             AxisGridLine()
@@ -118,18 +121,10 @@ private struct RunCharts: View {
                         }
                     }
                 }
-                chart("Examples per run") {
-                    Chart(finished, id: \.start) { run in
-                        let count = run.report.trained + run.report.heldOut
-                        AreaMark(x: .value("Run", run.start), y: .value("Examples", count))
-                            .foregroundStyle(Tokens.tintGraphic.opacity(0.12)).interpolationMethod(.monotone)
-                        LineMark(x: .value("Run", run.start), y: .value("Examples", count))
-                            .foregroundStyle(Tokens.tintGraphic).interpolationMethod(.monotone)
-                        PointMark(x: .value("Run", run.start), y: .value("Examples", count))
-                            .foregroundStyle(Tokens.tintGraphic).symbolSize(18)
-                    }
-                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) }
-                }
+                chart("Loss, last run") { LearningCurve(report: last) }
+            }
+            Divider()
+            Text(last.diagnosis).font(.callout).foregroundStyle(.secondary)
             }
             .card(padding: 18)
         }
@@ -138,13 +133,61 @@ private struct RunCharts: View {
     private func chart(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
-            content()
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: .dateTime.month().day()) } }
-                .chartXScale(range: .plotDimension(padding: 14))
-                .frame(height: 140).padding(.top, 10)
+            content().frame(height: 140).padding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Training loss by epoch, and the held-out loss before and after. Both falling is a run that worked.
+private struct LearningCurve: View {
+    let report: Cleaner.Report
+
+    private struct Point: Identifiable {
+        let series: String
+        let epoch: Int
+        let loss: Float
+        var id: String { "\(series)\(epoch)" }
+    }
+
+    var body: some View {
+        let training = report.epochLosses.enumerated().map { Point(series: "Training", epoch: $0.offset + 1, loss: $0.element) }
+        let heldOut = [Point(series: "Held out", epoch: 0, loss: report.heldOutLossBefore),
+                       Point(series: "Held out", epoch: report.epochLosses.count, loss: report.heldOutLossAfter)]
+        Chart(training + heldOut) { point in
+            LineMark(x: .value("Epoch", point.epoch), y: .value("Loss", point.loss))
+                .foregroundStyle(by: .value("Series", point.series))
+                .lineStyle(point.series == "Held out" ? StrokeStyle(lineWidth: 2, dash: [4, 3]) : StrokeStyle(lineWidth: 2))
+            PointMark(x: .value("Epoch", point.epoch), y: .value("Loss", point.loss))
+                .foregroundStyle(by: .value("Series", point.series)).symbolSize(18)
+        }
+        .chartForegroundStyleScale(["Training": Tokens.tintGraphic, "Held out": Color.secondary])
+        .chartXAxis { AxisMarks(values: Array(0...report.epochLosses.count)) { AxisValueLabel(centered: false) } }
+        .chartXScale(domain: 0...report.epochLosses.count, range: .plotDimension(padding: 8))
+        .chartYScale(domain: .automatic(includesZero: false))
+        .chartXAxisLabel("Epoch", alignment: .center)
+        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) }
+        .chartLegend(position: .top, alignment: .trailing)
+        .help("Training is loss on the examples it learned from. Held out is loss on dictations it never saw, before and after.")
+    }
+}
+
+extension Cleaner.Report {
+    /// What the losses say about the run, worst problem first.
+    var diagnosis: String {
+        // shortcut: fixed thresholds from a handful of runs, retune once there are real nights to look at.
+        guard let first = epochLosses.first, let last = epochLosses.last else { return "" }
+        if last > first * 0.9 {
+            return "Training loss barely fell, so it found no pattern to learn. Your fixes may disagree with each other."
+        }
+        if heldOutLossAfter >= heldOutLossBefore {
+            return "It learned your examples but did worse on dictations it hadn't seen, so it memorized them. More fixes will help."
+        }
+        if !kept {
+            return "It got closer on dictations it hadn't seen, but not enough yet to change what it writes."
+        }
+        return "It learned your fixes and they carried over to dictations it hadn't seen."
     }
 }
 
@@ -176,6 +219,8 @@ private struct RunRow: View {
     private var detail: String {
         let minutes = Duration.seconds(run.seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2))
         guard let report = run.report else { return "Stopped early or hit an error, so nothing changed. \(minutes)" }
-        return "Trained on \(report.trained), tested on \(report.heldOut). Fixes needed \(report.before) → \(report.after). \(minutes)"
+        let loss = { (x: Float) in x.formatted(.number.precision(.fractionLength(2))) }
+        return "Trained on \(report.trained), tested on \(report.heldOut). Fixes \(report.before) → \(report.after), "
+            + "held-out loss \(loss(report.heldOutLossBefore)) → \(loss(report.heldOutLossAfter)). \(minutes)"
     }
 }

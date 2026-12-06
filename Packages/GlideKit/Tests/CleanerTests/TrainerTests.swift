@@ -106,8 +106,13 @@ struct LearningTests {
         try await cleaner.prepare { _ in }
         let started = Date()
         let report = try #require(await cleaner.learn(from: Self.pairs, shouldStop: { false }))
-        print("learned in \(Int(Date().timeIntervalSince(started))) s: held-out edits \(report.before) → \(report.after)")
+        print("""
+            learned in \(Int(Date().timeIntervalSince(started))) s: held-out edits \(report.before) → \(report.after), \
+            training loss \(report.epochLosses), held-out loss \(report.heldOutLossBefore) → \(report.heldOutLossAfter)
+            """)
         #expect(report.kept)
+        #expect(report.epochLosses.count == Cleaner.epochs && report.epochLosses.last! < report.epochLosses.first!)
+        #expect(report.heldOutLossAfter < report.heldOutLossBefore)
         #expect(await cleaner.clean("um tell sam the build is green") == "Tell Sam the build is green")
     }
 }

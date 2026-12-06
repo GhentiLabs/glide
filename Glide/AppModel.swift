@@ -182,6 +182,8 @@ final class AppModel {
         guard let report else { return }
         log.notice("""
             cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \
+            training loss \(report.epochLosses.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), \
+            held-out loss \(report.heldOutLossBefore) → \(report.heldOutLossAfter), \
             \(report.kept ? "kept" : "discarded", privacy: .public)
             """)
     }
