@@ -75,6 +75,16 @@ public enum Labeller {
     // MARK: Diff
 
     /// Splits on whitespace and keeps punctuation on its word, so a changed comma is a change.
+    /// `final` without words added after the dictation's last word: a link pasted or a sentence typed once the dictation
+    /// was done is new writing, not a fix. When the last word itself changed, everything stays.
+    public static func withoutAppended(pasted: String, final: String) -> String {
+        let a = words(pasted), b = words(final)
+        guard let last = changedRuns(a, b).last, last.pasted.isEmpty, last.pasted.lowerBound == a.count,
+            last.final.upperBound == b.count, last.final.lowerBound > 0
+        else { return final }
+        return b[..<last.final.lowerBound].joined(separator: " ")
+    }
+
     static func words(_ text: String) -> [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
 
     /// Runs of words that differ, from a longest-common-subsequence alignment.
