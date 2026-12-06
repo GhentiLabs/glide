@@ -50,7 +50,7 @@ private struct HotkeySettings: View {
                 LabeledContent("Paste last dictation") { Keycap("⌃ ⌘ V") }
                 LabeledContent("Cancel") { Keycap("esc") }
             } footer: {
-                Text("Hold fn to dictate. Double-tap it to keep recording until you press it again. Other keys can't be chosen yet.")
+                Text("Double-tap fn to keep recording until you press it again.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -68,10 +68,7 @@ private struct AudioSettings: View {
                 Text("System Default").tag("")
                 ForEach(app.microphones) { Text($0.name).tag($0.id) }
             }
-            Toggle(isOn: $duck) {
-                Text("Lower other audio while dictating")
-                Text("Music and calls get quieter while you hold the hotkey.")
-            }
+            Toggle("Lower other audio while dictating", isOn: $duck)
         }
         .onAppear { app.refreshMicrophones() }
     }
@@ -92,12 +89,11 @@ private struct LearningSettings: View {
                 }
                 Toggle(isOn: $keepRecordings) {
                     Text("Keep recordings")
-                    Text("Encrypted on this Mac. Recordings you didn't correct are deleted after 30 days.")
+                    Text("Recordings you didn't correct are deleted after 30 days.")
                 }
             } footer: {
                 Text("Only the text Glide typed is kept. Password fields are never read.").foregroundStyle(.secondary)
             }
-            LabeledContent("Words learned", value: "\(app.store.dictionary.count)")
             Button("Delete Learning Data…", role: .destructive) { confirming = true }
                 .confirmationDialog("Delete what Glide has learned?", isPresented: $confirming) {
                     Button("Delete Learning Data", role: .destructive) {
@@ -127,7 +123,6 @@ private struct ModelSettings: View {
                         Text("Ready")
                     }
                 }
-                LabeledContent("Runs on", value: "This Mac")
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([SpeechRecognizer.modelDirectory]) }
             } footer: {
                 Text(SpeechRecognizer.attribution + " CC BY 4.0.").foregroundStyle(.secondary)
@@ -214,7 +209,7 @@ private struct GhentiSettings: View {
                 }
                 .onChange(of: usageStatistics) { _, on in Telemetry.usageStatistics = on }
             } footer: {
-                Text("Neither includes what you dictate. Both go to Ghenti's own servers and work without signing in.")
+                Text("Neither includes what you dictate.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -227,9 +222,6 @@ private struct PrivacySettings: View {
 
     var body: some View {
         Form {
-            Section {
-                Text("Your audio, history and learned words stay on this Mac unless you turn on sync or sharing in Ghenti settings. Otherwise Glide goes online only to download its speech models.")
-            }
             LabeledContent("History", value: "\(app.store.records.count) dictations")
             Button("Clear History…", role: .destructive) { confirming = true }
                 .disabled(app.store.records.isEmpty)

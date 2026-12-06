@@ -151,7 +151,7 @@ private struct PermissionsStep: View {
     let next: () -> Void
 
     var body: some View {
-        StepPage(title: "Let Glide listen and type", subtitle: "Glide needs two permissions to hear you and type for you.") {
+        StepPage(title: "Let Glide listen and type", subtitle: "Both are required.") {
             VStack(spacing: 0) {
                 SetupRow(symbol: "mic.fill", title: "Microphone", detail: "Glide listens only while you hold your hotkey.") {
                     Grant(done: app.hasMicrophone, label: "Allow", action: app.requestMicrophone)
@@ -165,8 +165,6 @@ private struct PermissionsStep: View {
             }
             .card(padding: 0)
         } footer: {
-            Label("Nothing is uploaded. Your audio stays on this Mac.", systemImage: "lock.fill")
-                .font(.callout).foregroundStyle(.secondary)
             Spacer()
             Button("Continue", action: next)
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -238,8 +236,8 @@ private struct ModelRow: View {
 
     private var detail: String {
         if app.modelFailed { return "It failed to load. Check your connection." }
-        if let progress = app.modelProgress { return "Getting ready, \(Int(progress * 100))%. It runs on this Mac." }
-        return "Ready. It runs on this Mac."
+        if let progress = app.modelProgress { return "Getting ready, \(Int(progress * 100))%" }
+        return "Ready"
     }
 }
 
@@ -348,10 +346,7 @@ private struct HotkeyStep: View {
             .padding(.bottom, 48)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
-                VStack(spacing: 8) {
-                    Text("The bar at the edge of your screen does the same.").font(.callout).foregroundStyle(.secondary)
-                    BarPreview(model: app.bar)
-                }
+                BarPreview(model: app.bar)
             }
             .card(padding: 0)
         } footer: {
@@ -413,7 +408,7 @@ private struct GhentiStep: View {
     @State private var usageStatistics = Telemetry.usageStatistics
 
     var body: some View {
-        StepPage(title: "Sync with Ghenti", subtitle: "Sign in to keep Glide in step across your Macs. You can skip this.") {
+        StepPage(title: "Sync with Ghenti", subtitle: "Keep Glide in step across your Macs.") {
             HStack(alignment: .top, spacing: 28) {
                 GhentiSignIn(width: 330)
                 VStack(alignment: .leading, spacing: 14) {

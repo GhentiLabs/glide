@@ -119,14 +119,14 @@ struct EmptyNote: View {
     }
 }
 
-/// Bottom left of the sidebar: the Ghenti account, or where your data lives when there isn't one.
+/// Bottom left of the sidebar: the Ghenti account and its sync state.
 private struct PrivacyCard: View {
     @Environment(AppModel.self) private var app
 
     private var account: Account { app.account }
 
     private var detail: String {
-        guard account.user != nil else { return "Sign in to sync" }
+        guard account.user != nil else { return "Not signed in" }
         if !account.syncEnabled { return "Sync is off" }
         if !account.hasKey { return "Vault locked" }
         return account.problem == nil ? "Synced" : "Not synced"
@@ -143,10 +143,10 @@ private struct PrivacyCard: View {
                             .font(.system(size: 13, weight: .semibold)).foregroundStyle(.background)
                             .frame(width: 26, height: 26).background(Circle().fill(.primary))
                     } else {
-                        Image(systemName: "lock.laptopcomputer").font(.system(size: 17)).foregroundStyle(.secondary)
+                        Image(systemName: "person.crop.circle").font(.system(size: 20)).foregroundStyle(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(account.user.map { $0.name ?? $0.email ?? "Ghenti" } ?? "On this Mac").font(.callout.weight(.medium))
+                        Text(account.user.map { $0.name ?? $0.email ?? "Ghenti" } ?? "Ghenti").font(.callout.weight(.medium))
                             .lineLimit(1)
                         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }

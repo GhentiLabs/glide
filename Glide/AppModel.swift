@@ -473,7 +473,7 @@ final class AppModel {
         let ids = Set(added.map(\.id))
         bar.show(Toast(
             symbol: "sparkles", title: added.count == 1 ? "Learned \(first.word)" : "Learned \(added.count) words",
-            message: added.count == 1 ? "Glide will listen for it from now on." : added.map(\.word).joined(separator: ", "),
+            message: added.count == 1 ? nil : added.map(\.word).joined(separator: ", "),
             actions: [.init("Undo") { [weak self] in self?.store.remove(entries: ids) }], duration: 6))
     }
 

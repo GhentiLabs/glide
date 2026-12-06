@@ -1,3 +1,4 @@
+import Charts
 import Cleaner
 import GlideCore
 import Learning
@@ -23,7 +24,7 @@ struct TrainingView: View {
             VStack(alignment: .leading, spacing: 28) {
                 headline
                 facts(examples: examples)
-                HowItWorks(sharing: app.account.sharesForTraining)
+                RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
                         Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
@@ -74,13 +75,15 @@ struct TrainingView: View {
     }
 
     private func facts(examples: Int) -> some View {
+        let finished = app.trainingRuns.filter { $0.report != nil }
         let lastKept = app.trainingRuns.first { $0.report?.kept == true }
-        let gain = lastKept?.report.map { $0.before == 0 ? 0 : Double($0.before - $0.after) / Double($0.before) }
+        let gain = lastKept?.report.map(\.gain)
         return HStack(spacing: 0) {
-            StatTile(title: "Trains on", value: "This Mac", unit: "")
             StatTile(title: "Your model", value: lastKept == nil ? "Base" : "Tuned",
                      unit: lastKept.map { $0.start.formatted(.dateTime.month().day()) } ?? "")
             StatTile(title: "Examples", value: examples.formatted(), unit: "ready")
+            StatTile(title: "Runs kept", value: finished.filter { $0.report?.kept == true }.count.formatted(),
+                     unit: "of \(finished.count)")
             StatTile(title: "Last gain", value: gain.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "–",
                      unit: gain == nil ? "" : "fewer fixes")
         }
@@ -88,40 +91,60 @@ struct TrainingView: View {
     }
 }
 
-/// The three steps of a night, so the numbers above mean something.
-private struct HowItWorks: View {
-    let sharing: Bool
+extension Cleaner.Report {
+    /// The share of held-out fixes the new add-on saved; negative when it did worse.
+    var gain: Double { before == 0 ? 0 : Double(before - after) / Double(before) }
+}
+
+/// Each finished run's gain, and how much it had to learn from, oldest on the left.
+private struct RunCharts: View {
+    let runs: [TrainingRun]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionTitle("How it works")
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 20) {
-                    step("pencil.line", "Your fixes",
-                         "Dictations where you fixed punctuation, fillers or formatting, plus some you kept as they were. Misheard words go to Learned instead.")
-                    step("moon.stars", "Overnight, on this Mac",
-                         "Once a day while your Mac is idle, Glide trains a small add-on for its cleanup model on the GPU. It stops if you need the Mac.")
-                    step("checkmark.seal", "Kept only if better",
-                         "Every fifth example is held back as a test. The add-on stays only if it needs fewer fixes on those than the model you have.")
+        let finished = runs.reversed().compactMap { run in run.report.map { (start: run.start, report: $0) } }
+        if !finished.isEmpty {
+            HStack(alignment: .top, spacing: 28) {
+                chart("Gain per run") {
+                    Chart(finished, id: \.start) { run in
+                        BarMark(x: .value("Run", run.start), y: .value("Gain", run.report.gain), width: 12)
+                            .foregroundStyle(run.report.kept ? Tokens.tintGraphic : Color.secondary.opacity(0.35))
+                            .cornerRadius(3)
+                    }
+                    .help("Fewer fixes on dictations it didn't train on")
+                    .chartYAxis {
+                        AxisMarks(values: .automatic(desiredCount: 3)) { value in
+                            AxisGridLine()
+                            AxisValueLabel { if let v = value.as(Double.self) { Text(v, format: .percent.precision(.fractionLength(0))) } }
+                        }
+                    }
                 }
-                Divider()
-                Text(sharing
-                    ? "Your dictations never leave this Mac for this. You also share copies with Ghenti, which uses them to train Glide's models for everyone."
-                    : "Your dictations never leave this Mac for this, and nothing is shared with Ghenti.")
-                    .font(.callout).foregroundStyle(.secondary)
+                chart("Examples per run") {
+                    Chart(finished, id: \.start) { run in
+                        let count = run.report.trained + run.report.heldOut
+                        AreaMark(x: .value("Run", run.start), y: .value("Examples", count))
+                            .foregroundStyle(Tokens.tintGraphic.opacity(0.12)).interpolationMethod(.monotone)
+                        LineMark(x: .value("Run", run.start), y: .value("Examples", count))
+                            .foregroundStyle(Tokens.tintGraphic).interpolationMethod(.monotone)
+                        PointMark(x: .value("Run", run.start), y: .value("Examples", count))
+                            .foregroundStyle(Tokens.tintGraphic).symbolSize(18)
+                    }
+                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) }
+                }
             }
             .card(padding: 18)
         }
     }
 
-    private func step(_ symbol: String, _ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Tokens.tint).frame(height: 22)
-            Text(title).font(.headline)
-            Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    private func chart(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            content()
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: .dateTime.month().day()) } }
+                .chartXScale(range: .plotDimension(padding: 14))
+                .frame(height: 140).padding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
