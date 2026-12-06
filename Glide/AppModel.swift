@@ -170,7 +170,8 @@ final class AppModel {
 
     private func learnCleanup() async {
         guard !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
-        let pairs = Labeller.cleanupPairs(from: store.records).map { Cleaner.Pair(input: $0.input, target: $0.target) }
+        let pairs = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) })
+            .map { Cleaner.Pair(input: $0.input, target: $0.target, id: $0.id) }
         guard !pairs.isEmpty else { return }
         isTraining = true
         defer { isTraining = false }
@@ -180,6 +181,7 @@ final class AppModel {
         trainingRuns.insert(TrainingRun(start: start, seconds: Date.now.timeIntervalSince(start), report: report), at: 0)
         UserDefaults.standard.set(try? JSONEncoder().encode(Array(trainingRuns.prefix(90))), forKey: "trainingRuns")
         guard let report else { return }
+        store.markHardToLearn(report.hardToLearn)
         log.notice("""
             cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \
             training loss \(report.epochLosses.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), \
@@ -564,7 +566,7 @@ final class AppModel {
     }
 
     /// Lowercase words the spell checker knows are ordinary; names and jargon keep their capital.
-    private static func isCommonWord(_ word: String) -> Bool {
+    static func isCommonWord(_ word: String) -> Bool {
         NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0).location == NSNotFound
     }
 }

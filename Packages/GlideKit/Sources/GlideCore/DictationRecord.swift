@@ -23,6 +23,10 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var labellerVersion: Int?
     /// The user marked this as not a correction; it never trains anything.
     public var excluded: Bool?
+    /// The user checked a fix Glide had doubts about and said it's right.
+    public var confirmed: Bool?
+    /// Training couldn't fit it while it fit the rest, which usually means it disagrees with the user's other fixes.
+    public var hardToLearn: Bool?
     /// Last change on any device; the newer copy wins when two devices change one record.
     public var modified: Date?
 

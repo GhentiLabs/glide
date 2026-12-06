@@ -19,11 +19,14 @@ struct TrainingView: View {
     @AppStorage("learnFromEdits") private var learn = true
 
     var body: some View {
-        let examples = Labeller.cleanupPairs(from: app.store.records).count
+        let isMisspelled = { !AppModel.isCommonWord($0) }
+        let examples = Labeller.cleanupPairs(from: app.store.records, isMisspelled: isMisspelled).count
+        let flagged = app.store.records.compactMap { record in Labeller.doubt(record, isMisspelled: isMisspelled).map { (record, $0) } }
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 headline
                 facts(examples: examples)
+                if !flagged.isEmpty { ReviewSection(flagged: flagged) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
@@ -94,6 +97,57 @@ struct TrainingView: View {
 extension Cleaner.Report {
     /// The share of held-out fixes the new add-on saved; negative when it did worse.
     var gain: Double { before == 0 ? 0 : Double(before - after) / Double(before) }
+}
+
+/// Fixes Glide has doubts about: kept out of training until the user says they're right or not a fix.
+private struct ReviewSection: View {
+    let flagged: [(record: DictationRecord, doubt: Labeller.Doubt)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("Check these") {
+                Text("Left out of training until you decide").font(.callout).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 0) {
+                ForEach(flagged, id: \.record.id) { item in
+                    ReviewRow(record: item.record, doubt: item.doubt)
+                    if item.record.id != flagged.last?.record.id { Divider().padding(.leading, 12) }
+                }
+            }
+            .card(padding: 6)
+        }
+    }
+}
+
+private struct ReviewRow: View {
+    let record: DictationRecord
+    let doubt: Labeller.Doubt
+    @Environment(AppModel.self) private var app
+
+    private var reason: String {
+        switch doubt {
+        case .misspelled(let word): "“\(word)” isn't a word. A typo, or Glide read the field before you finished."
+        case .mostlyChanged: "Most of it changed, so Glide may have read the wrong text."
+        case .hardToLearn: "Training couldn't learn this. It may disagree with your other fixes."
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(EditMarks.text(for: record)).textSelection(.enabled)
+                Label { Text(reason) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tokens.tint) }
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Not a Fix") { app.setExcluded(record.id, true) }.buttonStyle(.borderless)
+            Button("Looks Right") { app.store.confirm(record.id) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Looks Right") { app.store.confirm(record.id) }
+        .accessibilityAction(named: "Not a Fix") { app.setExcluded(record.id, true) }
+    }
 }
 
 /// Each finished run's gain, and how much it had to learn from, oldest on the left.
