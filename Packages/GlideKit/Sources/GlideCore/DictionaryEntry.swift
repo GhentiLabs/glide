@@ -13,6 +13,10 @@ public struct DictionaryEntry: Identifiable, Codable, Sendable, Equatable {
     public var added: Date
     /// The dictation a learned word came from, so a later correction of that dictation can take it back.
     public var record: UUID?
+    /// The user checked a learned word Glide had doubts about and kept it.
+    public var confirmed: Bool?
+    /// Dictations where the recognizer wrote this word and the user changed it back.
+    public var revertedIn: [UUID]?
 
     public init(id: UUID = UUID(), word: String, heardAs: [String] = [], source: Source = .user, added: Date = .now, record: UUID? = nil) {
         self.id = id

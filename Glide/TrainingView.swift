@@ -22,11 +22,12 @@ struct TrainingView: View {
         let isMisspelled = { !AppModel.isCommonWord($0) }
         let examples = Labeller.cleanupPairs(from: app.store.records, isMisspelled: isMisspelled).count
         let flagged = app.store.records.compactMap { record in Labeller.doubt(record, isMisspelled: isMisspelled).map { (record, $0) } }
+        let words = app.store.dictionary.compactMap { entry in Labeller.doubt(entry, isCommonWord: AppModel.isCommonWord).map { (entry, $0) } }
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 headline
                 facts(examples: examples)
-                if !flagged.isEmpty { ReviewSection(flagged: flagged) }
+                if !flagged.isEmpty || !words.isEmpty { ReviewSection(words: words, flagged: flagged) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
@@ -99,16 +100,21 @@ extension Cleaner.Report {
     var gain: Double { before == 0 ? 0 : Double(before - after) / Double(before) }
 }
 
-/// Fixes Glide has doubts about: kept out of training until the user says they're right or not a fix.
+/// Learned words and fixes Glide has doubts about: not boosted, and kept out of training, until the user decides.
 private struct ReviewSection: View {
+    let words: [(entry: DictionaryEntry, doubt: Labeller.WordDoubt)]
     let flagged: [(record: DictationRecord, doubt: Labeller.Doubt)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle("Check these") {
-                Text("Left out of training until you decide").font(.callout).foregroundStyle(.secondary)
+                Text("Paused until you decide").font(.callout).foregroundStyle(.secondary)
             }
             VStack(spacing: 0) {
+                ForEach(words, id: \.entry.id) { item in
+                    WordReviewRow(entry: item.entry, doubt: item.doubt)
+                    if item.entry.id != words.last?.entry.id || !flagged.isEmpty { Divider().padding(.leading, 12) }
+                }
                 ForEach(flagged, id: \.record.id) { item in
                     ReviewRow(record: item.record, doubt: item.doubt)
                     if item.record.id != flagged.last?.record.id { Divider().padding(.leading, 12) }
@@ -116,6 +122,40 @@ private struct ReviewSection: View {
             }
             .card(padding: 6)
         }
+    }
+}
+
+private struct WordReviewRow: View {
+    let entry: DictionaryEntry
+    let doubt: Labeller.WordDoubt
+    @Environment(AppModel.self) private var app
+
+    private var reason: String {
+        switch doubt {
+        case .commonWord: "An everyday word, so boosting it can replace words you meant."
+        case .weakAlias(let heard): "Learned from “\(heard)”, too little sound to match safely."
+        case .changedBack(let times): "You changed it back \(times) times."
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(entry.word).font(.body.weight(.semibold)).foregroundStyle(Tokens.tint)
+                    if let heard = entry.heardAs.first { Text("heard as “\(heard)”").foregroundStyle(.secondary) }
+                }
+                Label { Text(reason) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tokens.tint) }
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Forget") { app.store.remove(entries: [entry.id]) }.buttonStyle(.borderless)
+            Button("Keep Word") { app.keepWord(entry) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Keep Word") { app.keepWord(entry) }
+        .accessibilityAction(named: "Forget") { app.store.remove(entries: [entry.id]) }
     }
 }
 

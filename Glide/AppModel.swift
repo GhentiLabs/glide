@@ -401,7 +401,25 @@ final class AppModel {
             \(spans.count) spans \(spans.map(\.kind.rawValue).joined(separator: " "), privacy: .public)
             """)
         if store.records.first(where: { $0.id == id })?.finalSource == .field { learn(from: id, spans: spans, announce: true) }
+        countReverts(in: id)
         account.share(id)
+    }
+
+    /// A boosted word the user changed back counts against it; enough of those pause it (Labeller.doubt).
+    private func countReverts(in id: UUID) {
+        guard let record = store.records.first(where: { $0.id == id }) else { return }
+        for entryID in Labeller.reverts(of: store.dictionary, in: record) {
+            guard var entry = store.dictionary.first(where: { $0.id == entryID }), entry.revertedIn?.contains(id) != true else { continue }
+            entry.revertedIn = (entry.revertedIn ?? []) + [id]
+            store.upsert(entry)
+        }
+    }
+
+    /// Training's "Keep Word": boosted again, and its count of changes back starts over.
+    func keepWord(_ entry: DictionaryEntry) {
+        var entry = entry
+        (entry.confirmed, entry.revertedIn) = (true, nil)
+        store.upsert(entry)
     }
 
     private func keepRecording(_ samples: [Float], for id: UUID) {
@@ -443,6 +461,7 @@ final class AppModel {
         store.forgetWords(learnedFrom: id)
         store.setFinal(id, text: text, source: .history, diff: spans, labellerVersion: Labeller.version)
         if record.excluded != true { learn(from: id, spans: spans, announce: false) }
+        countReverts(in: id)
         account.share(id)  // replaces what was shared before the fix
     }
 
@@ -473,6 +492,8 @@ final class AppModel {
             store.upsert(entry)
             added.append(entry)
         }
+        // A doubted word waits on the Training page rather than being announced as learned.
+        added.removeAll { Labeller.doubt($0, isCommonWord: Self.isCommonWord) != nil }
         guard announce, let first = added.first else { return }
         let ids = Set(added.map(\.id))
         bar.show(Toast(
@@ -481,7 +502,13 @@ final class AppModel {
             actions: [.init("Undo") { [weak self] in self?.store.remove(entries: ids) }], duration: 6))
     }
 
+    /// Only words without doubts are boosted, and never through an alias too weak to point at them.
     private func boost(_ entries: [DictionaryEntry]) {
+        let entries = entries.filter { Labeller.doubt($0, isCommonWord: Self.isCommonWord) == nil }.map { entry in
+            var entry = entry
+            entry.heardAs.removeAll(where: Labeller.isWeakAlias)
+            return entry
+        }
         Task { [recognizer, log] in
             do { try await recognizer.setVocabulary(entries) } catch {
                 log.error("vocabulary boosting unavailable: \(error.localizedDescription, privacy: .public)")

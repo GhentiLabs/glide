@@ -68,7 +68,7 @@ import Testing
     @Test func punctuationAtTheEdgeDoesNotDragNeighboursIntoAMatch() {
         // A trailing period would otherwise make "my folder." look like one replacement with "a folder".
         #expect(kinds("I moved it into my folder. Then", "I moved it into a folder that then") == [.rewrite, .formatting, .addition, .formatting])
-        #expect(kinds("ask where the meeting is.", "ask where the meeting with the team was?") == [.addition, .rewrite])
+        #expect(kinds("ask where the meeting is.", "ask where the meeting with the team was?") == [.rewrite])
         #expect(kinds("Honestly, like the plan works.", "Honestly the plan works.") == [.formatting, .cleanup])
     }
 

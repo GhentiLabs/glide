@@ -41,7 +41,12 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
             throw error
         }
         let terms = entries.map { CustomVocabularyTerm(text: $0.word, aliases: $0.heardAs.isEmpty ? nil : $0.heardAs) }
-        let session = try await VocabularyBoostingSession(vocabulary: CustomVocabularyContext(terms: terms), ctcModels: ctcModels)
+        // FluidAudio's defaults favour recall, and its rescue pass swaps in a term at 30% spelling similarity, so a learned
+        // word replaced unrelated short words. In dictation a wrong swap costs more than a miss, so: its dictation
+        // thresholds, and no rescue pass.
+        let session = try await VocabularyBoostingSession(
+            vocabulary: CustomVocabularyContext(terms: terms), ctcModels: ctcModels,
+            config: .init(spotterRescueEnabled: false), thresholds: .init(cbw: 0, minSimilarity: 0.7))
         if version == vocabularyVersion { boosting = session }  // a newer list arrived while this one was building
     }
 
