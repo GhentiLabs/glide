@@ -69,6 +69,19 @@ public final class Store {
         onRecordsChange?([id], [])
     }
 
+    /// "Looks Right" on a doubted fix: it trains again.
+    public func confirm(_ id: UUID) { update(id) { $0.confirmed = true } }
+
+    public func markHardToLearn(_ ids: [UUID]) { for id in ids { update(id) { $0.hardToLearn = true } } }
+
+    private func update(_ id: UUID, _ change: (inout DictationRecord) -> Void) {
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        change(&records[index])
+        records[index].modified = .now
+        save(records, to: recordsURL)
+        onRecordsChange?([id], [])
+    }
+
     public func clearHistory() {
         let ids = records.map(\.id)
         records.removeAll()

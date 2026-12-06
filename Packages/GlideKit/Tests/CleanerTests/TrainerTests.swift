@@ -98,6 +98,12 @@ struct LearningTests {
         }
     }
 
+    @Test func onlyLossesFarAboveTheRestAreOutliers() {
+        let (a, b) = (UUID(), UUID())
+        #expect(Cleaner.outliers([(a, 0.02), (nil, 0.01), (b, 1.3), (UUID(), 0.03)]) == [b])
+        #expect(Cleaner.outliers([(a, 0.3), (b, 0.4)]).isEmpty)  // everything high is a bad run, not bad pairs
+    }
+
     @Test func learnsAPersonalStyleAndKeepsIt() async throws {
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("glide-learning-\(UUID().uuidString)")
         try FileManager.default.copyItem(at: Cleaner.modelDirectory, to: copy)
@@ -105,9 +111,18 @@ struct LearningTests {
         let cleaner = Cleaner(directory: copy)
         try await cleaner.prepare { _ in }
         let started = Date()
-        let report = try #require(await cleaner.learn(from: Self.pairs, shouldStop: { false }))
-        print("learned in \(Int(Date().timeIntervalSince(started))) s: held-out edits \(report.before) → \(report.after)")
+        // One fix that contradicts every other: training should single it out.
+        let odd = Cleaner.Pair(input: "um tell priya the deck is ready", target: "TELL PRIYA THE DECK IS READY!!!", id: UUID())
+        let report = try #require(await cleaner.learn(from: [odd] + Self.pairs, shouldStop: { false }))
+        print("""
+            learned in \(Int(Date().timeIntervalSince(started))) s: held-out edits \(report.before) → \(report.after), \
+            training loss \(report.epochLosses), held-out loss \(report.heldOutLossBefore) → \(report.heldOutLossAfter), \
+            hard to learn \(report.hardToLearn.count)
+            """)
         #expect(report.kept)
+        #expect(report.epochLosses.count == Cleaner.epochs && report.epochLosses.last! < report.epochLosses.first!)
+        #expect(report.heldOutLossAfter < report.heldOutLossBefore)
+        #expect(report.hardToLearn == [odd.id])
         #expect(await cleaner.clean("um tell sam the build is green") == "Tell Sam the build is green")
     }
 }

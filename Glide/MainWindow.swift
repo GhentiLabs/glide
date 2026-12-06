@@ -3,42 +3,130 @@ import GlideCore
 import SwiftUI
 
 struct MainWindow: View {
-    enum Section: Hashable { case home, learned }
+    enum Section: Hashable { case home, learned, training }
 
     @State private var section: Section = .home
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $section) {
-                Label("Home", systemImage: "house").tag(Section.home)
-                Label("Learned", systemImage: "sparkles").tag(Section.learned)
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 4) {
-                    UpdateCard()
-                    PrivacyCard()
+        HStack(spacing: 0) {
+            Sidebar(section: $section)
+            Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 0.5).ignoresSafeArea()
+            Group {
+                switch section {
+                case .home: HomeView()
+                case .learned: LearnedView()
+                case .training: TrainingView()
                 }
             }
-        } detail: {
-            switch section {
-            case .home: HomeView()
-            case .learned: LearnedView()
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 760, minHeight: 520)
+        .background(Tokens.canvas.ignoresSafeArea())
         .tint(Tokens.tint)
     }
 }
 
-/// Bottom left of the sidebar: the Ghenti account, or where your data lives when there isn't one.
+/// The Caret and wordmark as in setup, the two pages, and the update and account cards at the bottom.
+private struct Sidebar: View {
+    @Binding var section: MainWindow.Section
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 7) {
+                CaretMark(caret: Tokens.tintGraphic).frame(width: 17, height: 17)
+                Text("Glide").font(.system(size: 16, weight: .semibold, design: .rounded))
+            }
+            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 14)
+            .accessibilityElement(children: .combine)
+            NavItem(title: "Home", symbol: "house", selected: section == .home) { section = .home }
+            NavItem(title: "Learned", symbol: "sparkles", selected: section == .learned) { section = .learned }
+            NavItem(title: "Training", symbol: "moon.stars", selected: section == .training) { section = .training }
+            Spacer(minLength: 12)
+            UpdateCard()
+            PrivacyCard()
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 216)
+        .background(Tokens.sidebar.ignoresSafeArea())
+    }
+}
+
+/// A page in the sidebar; the current one sits on a card, like the content.
+private struct NavItem: View {
+    let title: String
+    let symbol: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol).font(.system(size: 14, weight: .medium)).frame(width: 18)
+                    .foregroundStyle(selected ? AnyShapeStyle(Tokens.tint) : AnyShapeStyle(.secondary))
+                Text(title).font(.system(size: 14, weight: selected ? .semibold : .medium))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).frame(height: 34)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 9)
+                if selected {
+                    shape.fill(Tokens.cardFill).overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+                } else if hovering {
+                    shape.fill(.primary.opacity(0.05))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A section heading in Glide's rounded face, with room for one control on the right.
+struct SectionTitle<Trailing: View>: View {
+    let title: String
+    let trailing: Trailing
+
+    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 18, weight: .semibold, design: .rounded)).accessibilityAddTraits(.isHeader)
+            Spacer()
+            trailing
+        }
+    }
+}
+
+extension SectionTitle where Trailing == EmptyView {
+    init(_ title: String) { self.init(title) { EmptyView() } }
+}
+
+/// Where a list will be: one quiet line in the serif italic Glide uses for status.
+struct EmptyNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.system(size: 15, design: .serif)).italic().foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).padding(.vertical, 10).card()
+    }
+}
+
+/// Bottom left of the sidebar: the Ghenti account and its sync state.
 private struct PrivacyCard: View {
     @Environment(AppModel.self) private var app
 
     private var account: Account { app.account }
 
     private var detail: String {
-        guard account.user != nil else { return "Sign in to sync" }
+        guard account.user != nil else { return "Not signed in" }
         if !account.syncEnabled { return "Sync is off" }
         if !account.hasKey { return "Vault locked" }
         return account.problem == nil ? "Synced" : "Not synced"
@@ -55,10 +143,10 @@ private struct PrivacyCard: View {
                             .font(.system(size: 13, weight: .semibold)).foregroundStyle(.background)
                             .frame(width: 26, height: 26).background(Circle().fill(.primary))
                     } else {
-                        Image(systemName: "lock.laptopcomputer").font(.system(size: 17)).foregroundStyle(.secondary)
+                        Image(systemName: "person.crop.circle").font(.system(size: 20)).foregroundStyle(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(account.user.map { $0.name ?? $0.email ?? "Ghenti" } ?? "On this Mac").font(.callout.weight(.medium))
+                        Text(account.user.map { $0.name ?? $0.email ?? "Ghenti" } ?? "Ghenti").font(.callout.weight(.medium))
                             .lineLimit(1)
                         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -71,7 +159,7 @@ private struct PrivacyCard: View {
             Button("Settings", systemImage: "gearshape") { app.open("settings") }
                 .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, 6).padding(.vertical, 14)
     }
 }
 
@@ -100,18 +188,11 @@ struct HomeView: View {
                 if !app.store.records.isEmpty { Stats(records: app.store.records) }
                 GettingStarted()
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("History").font(.title3.weight(.semibold))
-                        Spacer()
-                        SearchPill(query: $query)
-                    }
+                    SectionTitle("History") { SearchPill(query: $query) }
                     if app.store.records.isEmpty {
-                        ContentUnavailableView(
-                            "No dictations yet", systemImage: "waveform",
-                            description: Text("Hold fn in any app and speak. What you say shows up here."))
-                            .frame(maxWidth: .infinity).card()
+                        EmptyNote("Hold fn in any app and speak. What you say shows up here.")
                     } else if groups.isEmpty {
-                        ContentUnavailableView.search(text: query).frame(maxWidth: .infinity).card()
+                        EmptyNote("Nothing matches “\(query)”.")
                     }
                     ForEach(groups, id: \.day) { group in
                         VStack(alignment: .leading, spacing: 8) {
@@ -127,12 +208,10 @@ struct HomeView: View {
                     }
                 }
             }
-            .padding(28)
+            .padding([.horizontal, .bottom], 28).padding(.top, 8)
             .frame(maxWidth: Tokens.contentWidth)
             .frame(maxWidth: .infinity)
         }
-        .background(Tokens.canvas)
-        .navigationTitle("Home")
     }
 
     private static func title(for day: Date) -> String {
@@ -190,14 +269,21 @@ private struct Stats: View {
         let minutesSaved = Int((Double(words) / 40 - Double(words) / 150).rounded())
         let today = records.filter { Calendar.current.isDateInToday($0.time) }.count
         HStack(spacing: 0) {
-            tile("Words dictated", value: words.formatted(), unit: "words")
-            tile("Time saved", value: minutesSaved >= 60 ? "\(minutesSaved / 60) hr \(minutesSaved % 60)" : "\(minutesSaved)", unit: "min")
-            tile("Today", value: today.formatted(), unit: today == 1 ? "dictation" : "dictations")
+            StatTile(title: "Words dictated", value: words.formatted(), unit: "words")
+            StatTile(title: "Time saved", value: minutesSaved >= 60 ? "\(minutesSaved / 60) hr \(minutesSaved % 60)" : "\(minutesSaved)", unit: "min")
+            StatTile(title: "Today", value: today.formatted(), unit: today == 1 ? "dictation" : "dictations")
         }
         .card(padding: 18)
     }
+}
 
-    private func tile(_ title: String, value: String, unit: String) -> some View {
+/// One figure in a row of them: a label, the number in Glide's rounded face, and its unit.
+struct StatTile: View {
+    let title: String
+    let value: String
+    let unit: String
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -222,7 +308,7 @@ private struct GettingStarted: View {
         ]
         if tasks.contains(where: { !$0.done }) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Getting started").font(.title3.weight(.semibold))
+                SectionTitle("Getting started")
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(tasks, id: \.title) { task in
                         VStack(alignment: .leading, spacing: 8) {

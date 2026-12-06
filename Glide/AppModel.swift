@@ -51,6 +51,12 @@ final class AppModel {
     var usedPasteLast = UserDefaults.standard.bool(forKey: "usedPasteLast") {
         didSet { UserDefaults.standard.set(usedPasteLast, forKey: "usedPasteLast") }
     }
+    /// Every training run, newest first, for the Training page. Counts only, never text.
+    private(set) var trainingRuns: [TrainingRun] = UserDefaults.standard.data(forKey: "trainingRuns")
+        .flatMap { try? JSONDecoder().decode([TrainingRun].self, from: $0) } ?? []
+    private(set) var isTraining = false
+    /// The cleanup model has loaded, so it can clean and train.
+    private(set) var cleanupReady = false
     /// The first-run hotkey check: the key works, but nothing is transcribed.
     var listenOnly = false
     /// Set by the menu bar label, which SwiftUI renders at launch.
@@ -136,7 +142,10 @@ final class AppModel {
             return
         }
         // Dictation works without it: text goes out as transcribed until it loads.
-        do { try await cleaner.prepare { _ in } } catch {
+        do {
+            try await cleaner.prepare { _ in }
+            cleanupReady = true
+        } catch {
             log.error("cleanup model load failed: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -156,14 +165,27 @@ final class AppModel {
         }
     }
 
+    /// Training's "Train Now": the nightly run, started by hand.
+    func trainNow() { Task { await learnCleanup() } }
+
     private func learnCleanup() async {
-        guard UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
-        let pairs = Labeller.cleanupPairs(from: store.records).map { Cleaner.Pair(input: $0.input, target: $0.target) }
+        guard !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
+        let pairs = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) })
+            .map { Cleaner.Pair(input: $0.input, target: $0.target, id: $0.id) }
         guard !pairs.isEmpty else { return }
+        isTraining = true
+        defer { isTraining = false }
+        let start = Date.now
         nonisolated(unsafe) let nightly = nightly  // shouldDefer may be read from any thread
-        guard let report = await cleaner.learn(from: pairs, shouldStop: { nightly.shouldDefer }) else { return }
+        let report = await cleaner.learn(from: pairs, shouldStop: { nightly.shouldDefer })
+        trainingRuns.insert(TrainingRun(start: start, seconds: Date.now.timeIntervalSince(start), report: report), at: 0)
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(trainingRuns.prefix(90))), forKey: "trainingRuns")
+        guard let report else { return }
+        store.markHardToLearn(report.hardToLearn)
         log.notice("""
             cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \
+            training loss \(report.epochLosses.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), \
+            held-out loss \(report.heldOutLossBefore) → \(report.heldOutLossAfter), \
             \(report.kept ? "kept" : "discarded", privacy: .public)
             """)
     }
@@ -309,6 +331,8 @@ final class AppModel {
             return show(.error(.nothingHeard))
         }
         let cleaned = await cleaner.clean(raw)
+        let cleanup = await cleaner.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
+        log.notice("cleanup: \(cleanup, privacy: .public)")
         let field = await snapshot?.value
         let smart = UserDefaults.standard.object(forKey: "smartSpacing") as? Bool ?? true
         let text = smart && field?.isSecure == false ? Refiner.join(cleaned, after: field?.before, isCommonWord: Self.isCommonWord) : cleaned
@@ -378,7 +402,25 @@ final class AppModel {
             \(spans.count) spans \(spans.map(\.kind.rawValue).joined(separator: " "), privacy: .public)
             """)
         if store.records.first(where: { $0.id == id })?.finalSource == .field { learn(from: id, spans: spans, announce: true) }
+        countReverts(in: id)
         account.share(id)
+    }
+
+    /// A boosted word the user changed back counts against it; enough of those pause it (Labeller.doubt).
+    private func countReverts(in id: UUID) {
+        guard let record = store.records.first(where: { $0.id == id }) else { return }
+        for entryID in Labeller.reverts(of: store.dictionary, in: record) {
+            guard var entry = store.dictionary.first(where: { $0.id == entryID }), entry.revertedIn?.contains(id) != true else { continue }
+            entry.revertedIn = (entry.revertedIn ?? []) + [id]
+            store.upsert(entry)
+        }
+    }
+
+    /// Training's "Keep Word": boosted again, and its count of changes back starts over.
+    func keepWord(_ entry: DictionaryEntry) {
+        var entry = entry
+        (entry.confirmed, entry.revertedIn) = (true, nil)
+        store.upsert(entry)
     }
 
     private func keepRecording(_ samples: [Float], for id: UUID) {
@@ -420,6 +462,7 @@ final class AppModel {
         store.forgetWords(learnedFrom: id)
         store.setFinal(id, text: text, source: .history, diff: spans, labellerVersion: Labeller.version)
         if record.excluded != true { learn(from: id, spans: spans, announce: false) }
+        countReverts(in: id)
         account.share(id)  // replaces what was shared before the fix
     }
 
@@ -450,15 +493,23 @@ final class AppModel {
             store.upsert(entry)
             added.append(entry)
         }
+        // A doubted word waits on the Training page rather than being announced as learned.
+        added.removeAll { Labeller.doubt($0, isCommonWord: Self.isCommonWord) != nil }
         guard announce, let first = added.first else { return }
         let ids = Set(added.map(\.id))
         bar.show(Toast(
             symbol: "sparkles", title: added.count == 1 ? "Learned \(first.word)" : "Learned \(added.count) words",
-            message: added.count == 1 ? "Glide will listen for it from now on." : added.map(\.word).joined(separator: ", "),
+            message: added.count == 1 ? nil : added.map(\.word).joined(separator: ", "),
             actions: [.init("Undo") { [weak self] in self?.store.remove(entries: ids) }], duration: 6))
     }
 
+    /// Only words without doubts are boosted, and never through an alias too weak to point at them.
     private func boost(_ entries: [DictionaryEntry]) {
+        let entries = entries.filter { Labeller.doubt($0, isCommonWord: Self.isCommonWord) == nil }.map { entry in
+            var entry = entry
+            entry.heardAs.removeAll(where: Labeller.isWeakAlias)
+            return entry
+        }
         Task { [recognizer, log] in
             do { try await recognizer.setVocabulary(entries) } catch {
                 log.error("vocabulary boosting unavailable: \(error.localizedDescription, privacy: .public)")
@@ -543,7 +594,7 @@ final class AppModel {
     }
 
     /// Lowercase words the spell checker knows are ordinary; names and jargon keep their capital.
-    private static func isCommonWord(_ word: String) -> Bool {
+    static func isCommonWord(_ word: String) -> Bool {
         NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0).location == NSNotFound
     }
 }

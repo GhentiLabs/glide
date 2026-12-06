@@ -23,14 +23,14 @@ import Testing
 
     @Test func restoredWordsTeachTheCleanupModel() {
         #expect(restored(at: 0).diff.map(\.kind) == [.restored, .formatting])
-        let pairs = Labeller.cleanupPairs(from: (0..<5).map(restored))
+        let pairs = Labeller.cleanupPairs(from: (0..<5).map(restored), isMisspelled: { _ in false })
         #expect(pairs.count == 5)
         #expect(pairs[0].input == "Could we move uh the standup to Thursday?")
         #expect(pairs[0].target == "Could we move the standup to Thursday?")
     }
 
     @Test func tooFewCorrectionsTrainNothing() {
-        #expect(Labeller.cleanupPairs(from: (0..<4).map(restored)).isEmpty)
+        #expect(Labeller.cleanupPairs(from: (0..<4).map(restored), isMisspelled: { _ in false }).isEmpty)
     }
 
     @Test func misheardRewrittenAndExcludedRecordsAreLeftOut() {
@@ -38,13 +38,13 @@ import Testing
         let rewrite = record("Send the deck.", pasted: "Send the deck.", final: "Please send the slides to the whole team by noon.", at: 11)
         var excluded = restored(at: 12)
         excluded.excluded = true
-        let pairs = Labeller.cleanupPairs(from: (0..<5).map(restored) + [misheard, rewrite, excluded])
+        let pairs = Labeller.cleanupPairs(from: (0..<5).map(restored) + [misheard, rewrite, excluded], isMisspelled: { _ in false })
         #expect(pairs.count == 5)
     }
 
     @Test func keptDictationsAreMixedInNewestFirstAndCapped() {
         let kept = (100..<120).map { record("Ship it on Friday.", pasted: "ship it on Friday.", final: nil, at: $0) }
-        let pairs = Labeller.cleanupPairs(from: kept + (0..<5).map(restored))
+        let pairs = Labeller.cleanupPairs(from: kept + (0..<5).map(restored), isMisspelled: { _ in false })
         #expect(pairs.count == 15)  // 5 corrections and 10 kept dictations
         #expect(pairs.last?.target == "Ship it on Friday.")  // pasted mid-sentence, so the capital comes back
         #expect(pairs.map(\.input).prefix(5).allSatisfy { $0.hasPrefix("Could") })  // oldest first

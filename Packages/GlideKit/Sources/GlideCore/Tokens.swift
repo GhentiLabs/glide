@@ -79,6 +79,8 @@ public struct Keycap: View {
 /// Window surfaces: a warm canvas with content in raised cards.
 extension Tokens {
     public static let canvas = Color(light: 0xF6F4F2, dark: 0x1D1C1B)
+    /// A shade deeper than the canvas, so the sidebar reads as the frame around the page.
+    public static let sidebar = Color(light: 0xEEEAE5, dark: 0x171615)
     public static let cardFill = Color(light: 0xFFFFFF, dark: 0x2A2928)
     public static let cardRadius: CGFloat = 14
     /// Page content stops widening here, so lines stay readable.

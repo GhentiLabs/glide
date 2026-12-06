@@ -212,31 +212,43 @@ final class Trainer {
 
     // MARK: Training
 
-    /// Adam over the add-on, one example a step. False when `shouldStop` cut it short.
+    /// Mean loss over `examples` with the add-on as it stands; before training the add-on is zero, so this is the base model.
+    func loss(on examples: [(prompt: [Int32], answer: [Int32])]) -> Float {
+        let total = examples.reduce(Float(0)) { $0 + loss(prompt: $1.prompt, answer: $1.answer, lora).item(Float.self) }
+        return total / Float(max(examples.count, 1))
+    }
+
+    /// Adam over the add-on, one example a step. Each example's loss at its step in each epoch, `[epoch][example]`, or nil
+    /// when `shouldStop` cut it short.
     func train(on examples: [(prompt: [Int32], answer: [Int32])], epochs: Int, learningRate: Float,
-               shouldStop: () -> Bool) async -> Bool {
+               shouldStop: () -> Bool) async -> [[Float]]? {
         // Uncapped, MLX keeps every freed buffer for reuse and grows by gigabytes over a run.
         Memory.cacheLimit = 512 * 1024 * 1024
         var m = lora.map { MLXArray.zeros(like: $0) }, v = m
         let (b1, b2, eps): (Float, Float, Float) = (0.9, 0.999, 1e-8)
         var t = 0
+        var losses: [[Float]] = []
         for _ in 0..<epochs {
-            for example in examples.shuffled() {
-                if shouldStop() { return false }
+            var epoch = [Float](repeating: 0, count: examples.count)
+            for index in examples.indices.shuffled() {
+                let example = examples[index]
+                if shouldStop() { return nil }
                 t += 1
                 let step = valueAndGrad({ [self] in [loss(prompt: example.prompt, answer: example.answer, $0)] }, argumentNumbers: Array(lora.indices))
-                let (_, grads) = step(lora)
+                let (values, grads) = step(lora)
                 let (c1, c2) = (1 - pow(b1, Float(t)), 1 - pow(b2, Float(t)))
                 for i in lora.indices {
                     m[i] = b1 * m[i] + (1 - b1) * grads[i]
                     v[i] = b2 * v[i] + (1 - b2) * grads[i] * grads[i]
                     lora[i] = lora[i] - learningRate * (m[i] / c1) / (sqrt(v[i] / c2) + eps)
                 }
-                eval(lora + m + v)
+                eval(lora + m + v + values)
+                epoch[index] = values[0].item(Float.self)
                 await Task.yield()
             }
+            losses.append(epoch)
         }
-        return true
+        return losses
     }
 
     /// Hands MLX's cached buffers back to the system once training is over.

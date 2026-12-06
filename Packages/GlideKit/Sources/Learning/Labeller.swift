@@ -4,7 +4,7 @@ import GlideCore
 /// Each label decides which model a span may teach, so `misheard` is tuned for precision: a wrong one teaches a wrong word.
 public enum Labeller {
     /// Stored on each record so labels can be rebuilt when the rules change.
-    public static let version = 1
+    public static let version = 2
     /// Phonetic similarity a replacement needs to count as misheard.
     static let soundsAlike = 0.6
     /// Longer replacements are treated as rewrites.
@@ -67,7 +67,7 @@ public enum Labeller {
             let unusual = madeCapital || word.split(separator: " ").contains { w in
                 w.dropFirst().contains(where: \.isUppercase) || w.contains(where: \.isNumber) || !isCommonWord(w.lowercased())
             }
-            guard unusual, word.count >= 4, word.lowercased() != heard.lowercased() else { return nil }
+            guard unusual, word.count >= 4, word.lowercased() != heard.lowercased(), !isWeakAlias(heard) else { return nil }
             return (word, heard)
         }
     }
@@ -111,7 +111,7 @@ public enum Labeller {
         return runs
     }
 
-    private static func contains(_ haystack: [String], _ needle: [String]) -> Bool {
+    static func contains(_ haystack: [String], _ needle: [String]) -> Bool {
         guard !needle.isEmpty, needle.count <= haystack.count else { return false }
         return (0...(haystack.count - needle.count)).contains { Array(haystack[$0..<$0 + needle.count]) == needle }
     }
@@ -180,15 +180,25 @@ public enum Labeller {
         // "he" to "she" or "a" to "the" can share a key, but changing them is usually a change of mind.
         if before.allSatisfy({ functionWords.contains(plain($0)) }), after.allSatisfy({ functionWords.contains(plain($0)) }) { return nil }
         let heard = phoneticKey(before.joined())
+        // Two letters of sound match too much: "all he" and "Ollie" both come out as "AL".
+        guard heard.count >= minKey else { return nil }
         var candidates = [0..<after.count]
         for k in 1..<max(after.count, 1) { candidates += [0..<k, k..<after.count] }
         let scored = candidates.filter { $0.count <= maxMisheardWords }
-            .map { ($0, similarity(heard, phoneticKey(after[$0].joined()))) }
+            .map { ($0, phoneticKey(after[$0].joined())) }
+            .map { ($0.0, $0.1.count >= minKey ? similarity(heard, $0.1) : 0) }
         // Prefer the whole run; a split must clear the bar on its own and beat the whole by a margin.
         guard let whole = scored.first else { return nil }
         if whole.1 >= soundsAlike { return whole.0 }
         guard let best = scored.dropFirst().max(by: { $0.1 < $1.1 }), best.1 >= soundsAlike, best.1 >= whole.1 + 0.2 else { return nil }
         return best.0
+    }
+
+    static let minKey = 3
+
+    /// What the recognizer wrote is too weak to point at a word: only function words, or too little sound to tell apart.
+    public static func isWeakAlias(_ heard: String) -> Bool {
+        words(heard).allSatisfy { functionWords.contains(plain($0)) } || phoneticKey(heard).count < minKey
     }
 
     private static let functionWords: Set<String> = [
