@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import GlideCore
+import os
 
 /// What was in the focused text field when recording started.
 public struct FieldSnapshot: Sendable {
@@ -41,10 +42,11 @@ public enum FieldRead: Sendable {
 public enum FieldContext {
     /// Stops a hung app from freezing dictation.
     private static let timeout: Float = 0.5
-    nonisolated(unsafe) private static var enabledPIDs = Set<pid_t>()
-    private static let lock = NSLock()
+    /// How long a Chromium or Electron app gets to build its accessibility tree once asked.
+    private static let treeWait: Duration = .milliseconds(800)
+    private static let log = Logger(subsystem: "com.ghentilabs.glide", category: "field")
 
-    /// Nil when nothing has keyboard focus. Blocks for up to `timeout`; call off the main thread.
+    /// Nil when nothing has keyboard focus. Blocks for up to about a second; call off the main thread.
     public static func snapshot() -> FieldSnapshot? {
         guard let element = focusedElement() else { return nil }
         let role: String? = attribute(element, kAXRoleAttribute)
@@ -146,26 +148,40 @@ public enum FieldContext {
     }
 
     private static func focusedElement() -> AXUIElement? {
+        let deadline = ContinuousClock.now + treeWait
+        var error = AXError.success
+        while true {
+            if let element = queryFocused(&error) { return element }
+            // A tree that's still building can answer with any error, so wait out the deadline before giving up.
+            guard ContinuousClock.now < deadline else { break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        log.notice("no focused element: AXError \(error.rawValue, privacy: .public)")
+        return nil
+    }
+
+    private static func queryFocused(_ error: inout AXError) -> AXUIElement? {
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // Chromium and Electron apps build their accessibility tree only when asked, and drop it again after a while
+        // unused, so ask every time.
+        if let pid { exposeAccessibility(pid) }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, timeout)
-        if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier { exposeAccessibility(pid) }
-        if let element: AXUIElement = attribute(system, kAXFocusedUIElementAttribute) {
-            AXUIElementSetMessagingTimeout(element, timeout)
-            return element
+        var value: CFTypeRef?
+        error = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
+        if error != .success, let pid {
+            // Some apps answer only through their own application element.
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, timeout)
+            error = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value)
         }
-        // Some apps answer only through their own application element.
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, timeout)
-        let element: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute)
-        if let element { AXUIElementSetMessagingTimeout(element, timeout) }
+        guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let element = value as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, timeout)
         return element
     }
 
-    /// Chromium and Electron apps build their accessibility tree only when asked.
     private static func exposeAccessibility(_ pid: pid_t) {
-        let isNew = lock.withLock { enabledPIDs.insert(pid).inserted }
-        guard isNew else { return }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
