@@ -58,8 +58,10 @@ extension Cleaner {
                 }
                 epochLosses = losses.map { $0.reduce(0, +) / Float($0.count) }
                 heldOutLoss = (lossBefore, trainer.loss(on: heldOutExamples))
-                // Fixes that disagree with the rest are learned last, by rote, so their loss stays high for more epochs.
-                let effort = train.indices.map { i in losses.reduce(0) { $0 + $1[i] } / Float(losses.count) }
+                // Fixes that disagree with the rest are learned last, by rote, so their loss stays high after the first epoch.
+                // The first is left out: it is mostly loss from before any learning, and its order is random.
+                let settled = losses.count > 1 ? Array(losses.dropFirst()) : losses
+                let effort = train.indices.map { i in settled.reduce(0) { $0 + $1[i] } / Float(settled.count) }
                 hardToLearn = Self.outliers(zip(train, effort).map { ($0.id, $1) })
                 // A copy of the model (APFS clones it, so it costs no space until written) with the add-on in its bodies.
                 try? FileManager.default.removeItem(at: staging)
@@ -83,13 +85,13 @@ extension Cleaner {
         }
     }
 
-    /// Pairs whose average training loss is well above the rest.
-    /// shortcut: 2.5× the median and at least 0.5, from one learning test where a contradicting fix scored 3.5× and the
-    /// hardest real one 2.1×; retune once real flags have been reviewed.
+    /// Pairs whose average training loss after the first epoch is well above the rest.
+    /// shortcut: 6× the median and at least 0.3, from learning tests where a contradicting fix scored about 12× (0.6) and
+    /// the hardest real one about 3× (0.17); retune once real flags have been reviewed.
     static func outliers(_ losses: [(id: UUID?, loss: Float)]) -> [UUID] {
         let sorted = losses.map(\.loss).sorted()
         guard !sorted.isEmpty else { return [] }
-        let bar = max(0.5, 2.5 * sorted[sorted.count / 2])
+        let bar = max(0.3, 6 * sorted[sorted.count / 2])
         return losses.filter { $0.loss > bar }.compactMap(\.id)
     }
 
