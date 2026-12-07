@@ -1,5 +1,6 @@
 import Foundation
 import GlideCore
+import NaturalLanguage
 
 /// The cleanup model: Qwen3.5-0.8B fine-tuned (training/cleanup) to turn a raw transcript into what the speaker meant to
 /// write, on the Neural Engine through Core ML. Until it is loaded, or when its output fails a check, text passes through unchanged.
@@ -26,17 +27,35 @@ public actor Cleaner {
         engine = try await NeuralEngine(directory: directory)
     }
 
-    /// The transcripts among `texts` short enough to clean; the rest go out as transcribed. None until the model has loaded.
+    /// The transcripts among `texts` short enough to clean whole, so training can learn from them. None until the model has loaded.
     public func fitting(_ texts: [String]) -> Set<String> {
         guard let engine else { return [] }
         return Set(texts.filter { (try? engine.fits($0)) == true })
     }
 
-    /// `text` cleaned up, or `text` as it is.
+    /// `text` cleaned up, or `text` as it is. A dictation too long for the model's cache is cleaned a few sentences at a time.
     public func clean(_ text: String) async -> String {
-        // On an empty transcript the model makes up a sentence.
-        guard Self.hasWords(text), let engine, let output = try? engine.generate(text) else { return text }
-        return Self.accepts(output, for: text) ? output : text
+        guard let engine else { return text }
+        return Self.chunks(text, fitting: { (try? engine.fits($0)) == true }).map { chunk in
+            // On an empty transcript the model makes up a sentence.
+            guard Self.hasWords(chunk), let output = try? engine.generate(chunk), Self.accepts(output, for: chunk) else { return chunk }
+            return output
+        }.joined(separator: " ")
+    }
+
+    /// `text` whole if it fits, else its sentences packed in order into runs that fit. A sentence too long on its own stays
+    /// a run by itself, which the model passes through.
+    static func chunks(_ text: String, fitting fits: (String) -> Bool) -> [String] {
+        if fits(text) { return [text] }
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        var runs: [String] = []
+        for range in tokenizer.tokens(for: text.startIndex..<text.endIndex) {
+            let sentence = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !sentence.isEmpty else { continue }
+            if let last = runs.last, fits(last + " " + sentence) { runs[runs.count - 1] = last + " " + sentence } else { runs.append(sentence) }
+        }
+        return runs
     }
 
     static func hasWords(_ text: String) -> Bool { text.contains { $0.isLetter || $0.isNumber } }

@@ -18,6 +18,17 @@ import Testing
         #expect(await cleaner.clean("um send it friday") == "um send it friday")
     }
 
+    @Test func longDictationsSplitIntoRunsOfWholeSentences() {
+        let fits = { (text: String) in text.count <= 45 }
+        #expect(Cleaner.chunks("Short one.", fitting: fits) == ["Short one."])
+        let text = "Send the deck to Sam. Then book the room. Ask Priya about the contract renewal date? Done."
+        #expect(Cleaner.chunks(text, fitting: fits) == ["Send the deck to Sam. Then book the room.", "Ask Priya about the contract renewal date?", "Done."])
+        #expect(Cleaner.chunks(text, fitting: fits).joined(separator: " ") == text)
+        // A sentence longer than any run stays whole rather than being cut mid-thought.
+        let long = "This one sentence just keeps going on and on without stopping. Ok."
+        #expect(Cleaner.chunks(long, fitting: fits) == ["This one sentence just keeps going on and on without stopping.", "Ok."])
+    }
+
     @Test func rejectsEmptyAndRunawayOutput() {
         #expect(Cleaner.accepts("Send it Friday.", for: "um send it friday"))
         #expect(!Cleaner.accepts("", for: "send it"))
@@ -66,6 +77,22 @@ struct NeuralEngineTests {
         for (input, output) in Self.python {
             #expect(try engine.generate(input) == output)
             #expect(try engine.generate(input, speculate: false) == Self.pythonWithoutGuesses[input])
+        }
+    }
+
+    @Test func cleansADictationOfAFewHundredWordsInParts() async throws {
+        let cleaner = Cleaner()
+        try await cleaner.prepare { _ in }
+        // About 170 words, so it is cleaned in parts.
+        let sentences = LearningTests.sentences + ["I think we should use twenty five percent of the budget for marketing."]
+        let long = sentences.joined(separator: " ")
+        #expect(try #require(Cleaner.chunks(long, fitting: { _ in false }).count) == sentences.count)
+        let started = ContinuousClock.now
+        let output = await cleaner.clean(long)
+        print("cleaned \(long.split(separator: " ").count) words in \(ContinuousClock.now - started)")
+        #expect(output.contains("25%"))  // the model cleaned it, rather than the whole dictation going out as transcribed
+        for sentence in sentences {  // and no sentence was lost
+            #expect(output.localizedCaseInsensitiveContains(sentence.split(separator: " ").prefix(3).joined(separator: " ")))
         }
     }
 

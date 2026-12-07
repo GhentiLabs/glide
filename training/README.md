@@ -179,8 +179,11 @@ IOReport energy counters frozen for unprivileged processes, and the battery's te
 GPU, the embedding read from `embed.bin`, the shared prompt opening run once at load, and copy speculation with the
 linear-attention state saved and restored around each guess. It downloads the `.mlpackage`s (1.5 GB with the
 embedding) and compiles them on the Mac. On the made-up test sentences it gives the Python runner's output exactly, with
-and without guesses. Dictations whose prompt and longest allowed reply pass 512 positions (about 95 words) go out as
-transcribed, until the model is reconverted with a larger MAX. MLX is used only for nightly training.
+and without guesses. Dictations whose prompt and longest allowed reply pass 512 positions (about 95 words) are cleaned
+a few whole sentences at a time; they were 9% of dictations but 37% of the words. A conversion with MAX 2048 handled
+them whole, gave the same output and trained the same, but doubled every cleanup's latency on the M1 Pro (median 245 →
+512 ms, p90 0.78 → 1.6 s, Dec 2026), so it isn't shipped. Training leaves out pairs too long to clean whole. MLX is used
+only for nightly training.
 
 ## On-device training (design)
 

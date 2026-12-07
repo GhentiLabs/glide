@@ -6,6 +6,8 @@ import Tokenizers
 /// which keep the attention cache and the linear-attention state, and the greedy head on the GPU. The embedding is a row
 /// read from `embed.bin`. Each call takes K tokens; greedy decoding checks the transcript's own tokens as guesses, K at a time.
 final class NeuralEngine {
+    /// shortcut: 512 positions fit about 95 words with their reply; Cleaner cleans longer dictations a few sentences at a time.
+    /// A model converted with 2048 doubled every cleanup's latency on the M1 Pro (Dec 2026), so reconvert only if that changes.
     static let K = 16, maxTokens = 512, width = 1024
     static let eos: Set<Int32> = [248_046, 248_044]
     /// The linear-attention state of each half. A rejected guess has already moved it, so it is saved around each guess.
