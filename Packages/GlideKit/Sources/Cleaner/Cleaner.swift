@@ -26,6 +26,12 @@ public actor Cleaner {
         engine = try await NeuralEngine(directory: directory)
     }
 
+    /// The transcripts among `texts` short enough to clean; the rest go out as transcribed. None until the model has loaded.
+    public func fitting(_ texts: [String]) -> Set<String> {
+        guard let engine else { return [] }
+        return Set(texts.filter { (try? engine.fits($0)) == true })
+    }
+
     /// `text` cleaned up, or `text` as it is.
     public func clean(_ text: String) async -> String {
         // On an empty transcript the model makes up a sentence.

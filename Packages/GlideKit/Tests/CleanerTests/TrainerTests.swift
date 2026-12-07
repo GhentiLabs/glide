@@ -92,9 +92,9 @@ struct LearningTests {
 
     /// Made-up corrections from someone who never ends a message with punctuation, which the model always adds.
     static var pairs: [Cleaner.Pair] {
-        sentences.map { target in
+        sentences.enumerated().map { i, target in
             let spoken = target.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " || $0 == "'" }
-            return Cleaner.Pair(input: "um " + spoken, target: String(target.dropLast()))
+            return Cleaner.Pair(input: "um " + spoken, target: String(target.dropLast()), heldOut: i % 5 == 4)
         }
     }
 

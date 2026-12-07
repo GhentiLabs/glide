@@ -9,7 +9,11 @@ extension Cleaner {
         public let target: String
         /// The dictation it came from, so a pair training can't learn can be shown to the user.
         public let id: UUID?
-        public init(input: String, target: String, id: UUID? = nil) { (self.input, self.target, self.id) = (input, target, id) }
+        /// Judges the add-on instead of teaching it.
+        public let heldOut: Bool
+        public init(input: String, target: String, id: UUID? = nil, heldOut: Bool = false) {
+            (self.input, self.target, self.id, self.heldOut) = (input, target, id, heldOut)
+        }
     }
 
     /// Word edits from the model's output to the kept text, summed over the held-out pairs.
@@ -40,7 +44,7 @@ extension Cleaner {
         guard let engine, !learning else { return nil }
         learning = true
         defer { learning = false }
-        let (train, heldOut) = Self.split(pairs)
+        let train = pairs.filter { !$0.heldOut }, heldOut = pairs.filter(\.heldOut)
         guard !train.isEmpty, !heldOut.isEmpty else { return nil }
         let staging = directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".learning")
         defer { try? FileManager.default.removeItem(at: staging) }
@@ -93,12 +97,6 @@ extension Cleaner {
         guard !sorted.isEmpty else { return [] }
         let bar = max(0.3, 6 * sorted[sorted.count / 2])
         return losses.filter { $0.loss > bar }.compactMap(\.id)
-    }
-
-    /// Every fifth pair, oldest first, is held out to judge the new add-on.
-    static func split(_ pairs: [Pair]) -> (train: [Pair], heldOut: [Pair]) {
-        let held = pairs.indices.filter { $0 % 5 == 4 }
-        return (pairs.indices.filter { $0 % 5 != 4 }.map { pairs[$0] }, held.map { pairs[$0] })
     }
 
     static func edits(_ pairs: [Pair], _ engine: NeuralEngine) throws -> Int {

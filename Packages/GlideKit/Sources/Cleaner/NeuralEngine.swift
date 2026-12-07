@@ -46,9 +46,7 @@ final class NeuralEngine {
     func generate(_ text: String, speculate: Bool = true) throws -> String? {
         let ids = try promptIDs(text)
         let draft = tokens(text)
-        // Room for numbers and punctuation, never for an essay.
-        let budget = 2 * draft.count + 50
-        // shortcut: about 95 words fit in 512 positions, longer dictations go out as transcribed; reconvert with a larger MAX when that matters.
+        let budget = Self.budget(draft.count)
         guard ids.count + budget + Self.K <= Self.maxTokens else { return nil }
         restore(cached)
         var next = try run(Array(ids[prefix...]), at: prefix).last!
@@ -85,6 +83,14 @@ final class NeuralEngine {
         return tokenizer.decode(tokens: out.filter { !Self.eos.contains($0) }.map(Int.init), skipSpecialTokens: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// Whether the prompt and the longest allowed reply to `text` fit in the cache.
+    func fits(_ text: String) throws -> Bool {
+        try promptIDs(text).count + Self.budget(tokens(text).count) + Self.K <= Self.maxTokens
+    }
+
+    /// Room for numbers and punctuation, never for an essay.
+    static func budget(_ draft: Int) -> Int { 2 * draft + 50 }
 
     func promptIDs(_ text: String) throws -> [Int32] {
         try tokenizer.applyChatTemplate(

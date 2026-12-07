@@ -196,7 +196,7 @@ dictations and corrections:
   trains a rank-8 LoRA add-on in every projection, in MLX Swift, on the transcript and the text the user kept
   (`Labeller.cleanupPairs`). It trains over the very int8 weights the Neural Engine runs, read from the packages'
   `weight.bin` through `train.json` (written by `coreml/export_train.py`), so nothing extra is downloaded, and it
-  predicts the same tokens as the Neural Engine. Every fifth pair is held out. The add-on goes into the LoRA slots of a
+  predicts the same tokens as the Neural Engine. A fix that mixes cleanup with misheard words or rewrites teaches only its cleanup: the rest goes back to what was pasted. One transcript in five, picked by a hash of its text, is held out, so a dictation stays on the same side every night; nothing trains until a correction is held out, and transcripts too long to clean are left out. The add-on goes into the LoRA slots of a
   cloned copy of the packages, which is compiled and kept only if it lowers word edits on the held-out pairs. On 20
   made-up pairs from someone who never ends with punctuation, held-out edits went 13 → 1 in 118 s (5 epochs, lr 2e-5)
   in a debug build on an M1 Pro, with free memory never below 25%. MLX's buffer cache is capped at 512 MB and the trainer

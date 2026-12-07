@@ -47,12 +47,14 @@ import Testing
     }
 
     @Test func doubtedFixesWaitOutOfTraining() {
-        let good = (0..<5).map { _ in fix("so um the build is green now", final: "So the build is green now.") }
+        // Varied sentences, so one of them is held out.
+        let good = ["now", "again", "today", "at last", "for once", "this week", "after all"]
+            .map { fix("so um the build is green \($0)", final: "So the build is green \($0).") }
         var hard = fix("so um the build is green now", final: "So the build is green now.")
         hard.hardToLearn = true
         let typo = fix("send it to the team uh tomorrow", final: "Send it to the team tomor")
         let pairs = Labeller.cleanupPairs(from: good + [hard, typo], isMisspelled: isMisspelled)
-        #expect(pairs.count == 5)
+        #expect(pairs.count == good.count)
         #expect(!pairs.contains { $0.id == hard.id || $0.id == typo.id })
     }
 }
