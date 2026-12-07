@@ -157,7 +157,22 @@ public enum FieldContext {
             Thread.sleep(forTimeInterval: 0.05)
         }
         log.notice("no focused element: AXError \(error.rawValue, privacy: .public)")
+        if let app = NSWorkspace.shared.frontmostApplication, isChromium(app) { requestWebAccessibility(app.processIdentifier) }
         return nil
+    }
+
+    /// Chromium browsers (Chrome, Brave, Edge) ignore AXManualAccessibility and expose a page's fields only once an assistive
+    /// app sets AXEnhancedUserInterface, about two seconds later. It stays on until the browser quits.
+    private static func requestWebAccessibility(_ pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
+
+    /// Chromium names its framework after the product: "Brave Browser Framework", "Google Chrome Framework".
+    private static func isChromium(_ app: NSRunningApplication) -> Bool {
+        guard let frameworks = app.bundleURL?.appendingPathComponent("Contents/Frameworks").path else { return false }
+        return (try? FileManager.default.contentsOfDirectory(atPath: frameworks))?.contains { $0.hasSuffix(" Framework.framework") } ?? false
     }
 
     private static func queryFocused(_ error: inout AXError) -> AXUIElement? {

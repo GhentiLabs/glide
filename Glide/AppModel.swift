@@ -333,7 +333,9 @@ final class AppModel {
         let cleaned = await cleaner.clean(raw)
         let cleanup = await cleaner.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
         log.notice("cleanup: \(cleanup, privacy: .public)")
-        let field = await snapshot?.value
+        var field = await snapshot?.value
+        // A Chromium browser shows its page's fields a couple of seconds after the first ask, so ask again.
+        if field == nil { field = await Task.detached { FieldContext.snapshot() }.value }
         let smart = UserDefaults.standard.object(forKey: "smartSpacing") as? Bool ?? true
         let text = smart && field?.isSecure == false ? Refiner.join(cleaned, after: field?.before, isCommonWord: Self.isCommonWord) : cleaned
         let record = DictationRecord(app: field?.bundleID ?? frontApp, rawTranscript: raw, refinedText: text.trimmingCharacters(in: .whitespaces))
