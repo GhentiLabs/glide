@@ -33,6 +33,9 @@ extension Cleaner {
         public var kept: Bool { after < before }
     }
 
+    /// Where the tuned copy of the model is built before it replaces the current one.
+    var staging: URL { directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".learning") }
+
     static let epochs = 5
     /// 1e-3 and 1e-4 diverge with an add-on in every layer (training/README.md, training probe).
     static let learningRate: Float = 2e-5
@@ -46,7 +49,6 @@ extension Cleaner {
         defer { learning = false }
         let train = pairs.filter { !$0.heldOut }, heldOut = pairs.filter(\.heldOut)
         guard !train.isEmpty, !heldOut.isEmpty else { return nil }
-        let staging = directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".learning")
         defer { try? FileManager.default.removeItem(at: staging) }
         do {
             let before = try Self.edits(heldOut, engine)
@@ -70,17 +72,18 @@ extension Cleaner {
                 // A copy of the model (APFS clones it, so it costs no space until written) with the add-on in its bodies.
                 try? FileManager.default.removeItem(at: staging)
                 try FileManager.default.copyItem(at: directory, to: staging)
-                for half in ["body0", "body1"] {
-                    try FileManager.default.removeItem(at: staging.appendingPathComponent("compiled/\(half).mlmodelc"))
-                }
+                try FileManager.default.removeItem(at: staging.appendingPathComponent("compiled"))
                 try trainer.write(to: staging)
             }
             Trainer.releaseMemory()
-            let tuned = try await NeuralEngine(directory: staging)
+            let tuned = try await NeuralEngine(directory: staging, head: engine.head)
             let report = Report(trained: train.count, heldOut: heldOut.count, before: before, after: try Self.edits(heldOut, tuned),
                                 epochLosses: epochLosses, heldOutLossBefore: heldOutLoss.before, heldOutLossAfter: heldOutLoss.after,
                                 hardToLearn: hardToLearn)
             guard report.kept else { return report }
+            // Moved, not copied, so the next launch finds what Core ML already keeps for it. If the swap fails, that launch recompiles it.
+            let head = "compiled/head.mlmodelc"
+            try FileManager.default.moveItem(at: directory.appendingPathComponent(head), to: staging.appendingPathComponent(head))
             _ = try FileManager.default.replaceItemAt(directory, withItemAt: staging)
             self.engine = tuned
             return report

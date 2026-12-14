@@ -23,6 +23,8 @@ public actor Cleaner {
     /// Downloads the model if needed and loads it. The first load compiles it for the Neural Engine, about 40 s.
     public func prepare(progress: @escaping @Sendable (Double) -> Void) async throws {
         guard engine == nil else { return }
+        // Quitting mid-training leaves its copy of the model behind, up to half a gigabyte.
+        try? FileManager.default.removeItem(at: staging)
         if !CleanupModel.model.isInstalled(at: directory) { try await CleanupModel.model.download(to: directory, progress: progress) }
         engine = try await NeuralEngine(directory: directory)
     }

@@ -16,14 +16,16 @@ final class NeuralEngine {
     static let all = [names(0..<3, "k", "v") + linear[0], names(3..<6, "k", "v") + linear[1]]
 
     private let bodies: [MLModel]
-    private let head: MLModel
+    let head: MLModel
     private let states: [MLState]
     private let embed: Data
     private let tokenizer: any Tokenizer
     private var prefix = 0
     private var cached: [[String: Data]] = []
 
-    init(directory: URL) async throws {
+    /// `head` reuses one already loaded: training never changes it, and Core ML keeps another 500 MB for every copy it loads.
+    /// It runs on the caller's actor, so the engine sharing that head never uses it at the same moment.
+    init(directory: URL, head loaded: MLModel? = nil, isolation: isolated (any Actor)? = #isolation) async throws {
         let ane = MLModelConfiguration(), gpu = MLModelConfiguration()
         ane.computeUnits = .cpuAndNeuralEngine
         gpu.computeUnits = .cpuAndGPU
@@ -32,7 +34,11 @@ final class NeuralEngine {
             bodies.append(try await MLModel.load(contentsOf: try await Self.compiled(name, in: directory), configuration: ane))
         }
         self.bodies = bodies
-        head = try await MLModel.load(contentsOf: try await Self.compiled("head", in: directory), configuration: gpu)
+        if let loaded {
+            head = loaded
+        } else {
+            head = try await MLModel.load(contentsOf: try await Self.compiled("head", in: directory), configuration: gpu)
+        }
         states = bodies.map { $0.makeState() }
         embed = try Data(contentsOf: directory.appendingPathComponent("embed.bin"), options: .alwaysMapped)
         tokenizer = try await AutoTokenizer.from(modelFolder: directory)

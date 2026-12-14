@@ -104,12 +104,28 @@ struct LearningTests {
         #expect(Cleaner.outliers([(a, 0.3), (b, 0.4)]).isEmpty)  // everything high is a bad run, not bad pairs
     }
 
+    /// The copies of the head Core ML keeps for this process, half a gigabyte each.
+    private static func cachedHeads() -> Set<URL> {
+        let cache = URL.cachesDirectory.appendingPathComponent("\(Bundle.main.bundleIdentifier!)/com.apple.e5rt.e5bundlecache")
+        let files = FileManager.default.enumerator(at: cache, includingPropertiesForKeys: [.fileSizeKey])?.compactMap { $0 as? URL } ?? []
+        return Set(files.filter { ((try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > 400_000_000 })
+    }
+
     @Test func learnsAPersonalStyleAndKeepsIt() async throws {
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("glide-learning-\(UUID().uuidString)")
         try FileManager.default.copyItem(at: Cleaner.modelDirectory, to: copy)
-        defer { try? FileManager.default.removeItem(at: copy) }
+        let others = Self.cachedHeads()
+        defer {
+            try? FileManager.default.removeItem(at: copy)
+            for head in Self.cachedHeads().subtracting(others) { try? FileManager.default.removeItem(at: head) }
+        }
         let cleaner = Cleaner(directory: copy)
+        let staging = await cleaner.staging
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)  // as a quit mid-training leaves it
         try await cleaner.prepare { _ in }
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+        let heads = Self.cachedHeads()
+        #expect(heads.count > others.count)  // or the check below would prove nothing
         let started = Date()
         // One fix that contradicts every other: training should single it out.
         let odd = Cleaner.Pair(input: "um tell priya the deck is ready", target: "TELL PRIYA THE DECK IS READY!!!", id: UUID())
@@ -124,5 +140,8 @@ struct LearningTests {
         #expect(report.heldOutLossAfter < report.heldOutLossBefore)
         #expect(report.hardToLearn == [odd.id])
         #expect(await cleaner.clean("um tell sam the build is green") == "Tell Sam the build is green")
+        // Neither the night nor the next launch leaves another copy of the head on disk.
+        _ = try await NeuralEngine(directory: copy)
+        #expect(Self.cachedHeads() == heads)
     }
 }
