@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AudioCapture
+import Carbon.HIToolbox
 import Cleaner
 import CryptoKit
 import EditTracker
@@ -342,7 +343,8 @@ final class AppModel {
         store.add(record)
         lastTranscript = cleaned
 
-        if field?.isSecure == true {
+        // A browser that hides its fields still turns on secure input for a password one.
+        if field?.isSecure == true || (field?.value == nil && IsSecureEventInputEnabled()) {
             skip(record.id, .passwordField)
             bar.show(Toast(
                 symbol: "lock", title: "Glide doesn't type into password fields",
@@ -352,18 +354,20 @@ final class AppModel {
         // Never for a password field: that recording would hold the password.
         if UserDefaults.standard.object(forKey: "keepRecordings") as? Bool ?? true { keepRecording(samples, for: record.id) }
         Telemetry.event("dictation", ["seconds": Self.bucket(Double(samples.count) / 16_000)])
-        guard let field else {
+        log.notice("release to paste: \(Int((ContinuousClock.now - released) / .milliseconds(1))) ms for \(samples.count / 16) ms of audio")
+        if field != nil { show(.completed) }
+        let before = field?.value == nil ? nil : await Task.detached { FieldContext.currentValue() }.value
+        let read = await Inserter.paste(text)
+        // Browsers and Electron apps can hide a focused field that takes a paste fine, so only an unread paste means there was none.
+        guard field != nil || read else {
             skip(record.id, .fieldUnreadable)
             bar.show(Toast(
                 symbol: "text.cursor", title: "No text field in focus",
                 message: "Your words are saved. Click where you want them and paste.", keycap: "⌃ ⌘ V", duration: 8))
             return show(.idle)
         }
-        log.notice("release to paste: \(Int((ContinuousClock.now - released) / .milliseconds(1))) ms for \(samples.count / 16) ms of audio")
-        show(.completed)
+        if field == nil { show(.completed) }
         offerHandsFreeTip()
-        let before = field.value == nil ? nil : await Task.detached { FieldContext.currentValue() }.value
-        let read = await Inserter.paste(text)
         await confirmPaste(text, before: before, read: read)
         track(record.id, pasted: text)
     }
