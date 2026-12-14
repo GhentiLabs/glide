@@ -179,8 +179,11 @@ IOReport energy counters frozen for unprivileged processes, and the battery's te
 GPU, the embedding read from `embed.bin`, the shared prompt opening run once at load, and copy speculation with the
 linear-attention state saved and restored around each guess. It downloads the `.mlpackage`s (1.5 GB with the
 embedding) and compiles them on the Mac. On the made-up test sentences it gives the Python runner's output exactly, with
-and without guesses. Dictations whose prompt and longest allowed reply pass 512 positions (about 95 words) go out as
-transcribed, until the model is reconverted with a larger MAX. MLX is used only for nightly training.
+and without guesses. Dictations whose prompt and longest allowed reply pass 512 positions (about 95 words) are cleaned
+a few whole sentences at a time. A conversion with MAX 2048 handled
+them whole, gave the same output and trained the same, but doubled every cleanup's latency on the M1 Pro (median 245 →
+512 ms, p90 0.78 → 1.6 s, Dec 2026), so it isn't shipped. Training leaves out pairs too long to clean whole. MLX is used
+only for nightly training.
 
 ## On-device training (design)
 
@@ -196,8 +199,10 @@ dictations and corrections:
   trains a rank-8 LoRA add-on in every projection, in MLX Swift, on the transcript and the text the user kept
   (`Labeller.cleanupPairs`). It trains over the very int8 weights the Neural Engine runs, read from the packages'
   `weight.bin` through `train.json` (written by `coreml/export_train.py`), so nothing extra is downloaded, and it
-  predicts the same tokens as the Neural Engine. Every fifth pair is held out. The add-on goes into the LoRA slots of a
-  cloned copy of the packages, which is compiled and kept only if it lowers word edits on the held-out pairs. On 20
+  predicts the same tokens as the Neural Engine. A fix that mixes cleanup with misheard words or rewrites teaches only its cleanup: the rest goes back to what was pasted. One transcript in five, picked by a hash of its text, is held out, so a dictation stays on the same side every night; nothing trains until a correction is held out, and transcripts too long to clean are left out. The add-on goes into the LoRA slots of a
+  cloned copy of the packages, which is compiled and kept only if it lowers word edits on the held-out pairs. The
+  compiled head never changes, so it is moved over rather than copied: Core ML keeps another 500 MB in the app's caches for
+  every copy it loads, even after that copy is deleted. On 20
   made-up pairs from someone who never ends with punctuation, held-out edits went 13 → 1 in 118 s (5 epochs, lr 2e-5)
   in a debug build on an M1 Pro, with free memory never below 25%. MLX's buffer cache is capped at 512 MB and the trainer
   is freed before the tuned model compiles; uncapped, a run grew by gigabytes.

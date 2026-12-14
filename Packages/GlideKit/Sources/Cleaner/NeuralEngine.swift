@@ -6,6 +6,8 @@ import Tokenizers
 /// which keep the attention cache and the linear-attention state, and the greedy head on the GPU. The embedding is a row
 /// read from `embed.bin`. Each call takes K tokens; greedy decoding checks the transcript's own tokens as guesses, K at a time.
 final class NeuralEngine {
+    /// shortcut: 512 positions fit about 95 words with their reply; Cleaner cleans longer dictations a few sentences at a time.
+    /// A model converted with 2048 doubled every cleanup's latency on the M1 Pro (Dec 2026), so reconvert only if that changes.
     static let K = 16, maxTokens = 512, width = 1024
     static let eos: Set<Int32> = [248_046, 248_044]
     /// The linear-attention state of each half. A rejected guess has already moved it, so it is saved around each guess.
@@ -14,14 +16,16 @@ final class NeuralEngine {
     static let all = [names(0..<3, "k", "v") + linear[0], names(3..<6, "k", "v") + linear[1]]
 
     private let bodies: [MLModel]
-    private let head: MLModel
+    let head: MLModel
     private let states: [MLState]
     private let embed: Data
     private let tokenizer: any Tokenizer
     private var prefix = 0
     private var cached: [[String: Data]] = []
 
-    init(directory: URL) async throws {
+    /// `head` reuses one already loaded: training never changes it, and Core ML keeps another 500 MB for every copy it loads.
+    /// It runs on the caller's actor, so the engine sharing that head never uses it at the same moment.
+    init(directory: URL, head loaded: MLModel? = nil, isolation: isolated (any Actor)? = #isolation) async throws {
         let ane = MLModelConfiguration(), gpu = MLModelConfiguration()
         ane.computeUnits = .cpuAndNeuralEngine
         gpu.computeUnits = .cpuAndGPU
@@ -30,7 +34,11 @@ final class NeuralEngine {
             bodies.append(try await MLModel.load(contentsOf: try await Self.compiled(name, in: directory), configuration: ane))
         }
         self.bodies = bodies
-        head = try await MLModel.load(contentsOf: try await Self.compiled("head", in: directory), configuration: gpu)
+        if let loaded {
+            head = loaded
+        } else {
+            head = try await MLModel.load(contentsOf: try await Self.compiled("head", in: directory), configuration: gpu)
+        }
         states = bodies.map { $0.makeState() }
         embed = try Data(contentsOf: directory.appendingPathComponent("embed.bin"), options: .alwaysMapped)
         tokenizer = try await AutoTokenizer.from(modelFolder: directory)
@@ -46,9 +54,7 @@ final class NeuralEngine {
     func generate(_ text: String, speculate: Bool = true) throws -> String? {
         let ids = try promptIDs(text)
         let draft = tokens(text)
-        // Room for numbers and punctuation, never for an essay.
-        let budget = 2 * draft.count + 50
-        // shortcut: about 95 words fit in 512 positions, longer dictations go out as transcribed; reconvert with a larger MAX when that matters.
+        let budget = Self.budget(draft.count)
         guard ids.count + budget + Self.K <= Self.maxTokens else { return nil }
         restore(cached)
         var next = try run(Array(ids[prefix...]), at: prefix).last!
@@ -85,6 +91,14 @@ final class NeuralEngine {
         return tokenizer.decode(tokens: out.filter { !Self.eos.contains($0) }.map(Int.init), skipSpecialTokens: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// Whether the prompt and the longest allowed reply to `text` fit in the cache.
+    func fits(_ text: String) throws -> Bool {
+        try promptIDs(text).count + Self.budget(tokens(text).count) + Self.K <= Self.maxTokens
+    }
+
+    /// Room for numbers and punctuation, never for an essay.
+    static func budget(_ draft: Int) -> Int { 2 * draft + 50 }
 
     func promptIDs(_ text: String) throws -> [Int32] {
         try tokenizer.applyChatTemplate(
