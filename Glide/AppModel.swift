@@ -161,7 +161,8 @@ final class AppModel {
             Task { @MainActor in
                 guard let self else { return done(.finished) }
                 await self.learnCleanup()
-                done(self.nightly.shouldDefer ? .deferred : .finished)
+                // Never .deferred: macOS retries that within minutes, and a run it keeps stopping would train from scratch all day.
+                done(.finished)
             }
         }
     }
