@@ -7,6 +7,8 @@ public final class HotkeyListener: @unchecked Sendable {
     public enum ListenerError: Error { case notTrusted }
 
     private static let fnKeyCode: Int64 = 63
+    /// What macOS adds after a lone fn tap; the app in front opens the emoji picker on it.
+    private static let globeKeyCode: Int64 = 179
     private static let escapeKeyCode: Int64 = 53
 
     private static let vKeyCode: Int64 = 9
@@ -45,6 +47,7 @@ public final class HotkeyListener: @unchecked Sendable {
     /// Needs Accessibility trust; throws `notTrusted` without it.
     public func start() throws {
         let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue) | CGEventMask(1 << CGEventType.keyDown.rawValue)
+            | CGEventMask(1 << CGEventType.keyUp.rawValue)
         guard
             let tap = CGEvent.tapCreate(
                 tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
@@ -66,7 +69,7 @@ public final class HotkeyListener: @unchecked Sendable {
         thread.start()
     }
 
-    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
@@ -82,10 +85,12 @@ public final class HotkeyListener: @unchecked Sendable {
             switch type {
             case .flagsChanged where keyCode == Self.fnKeyCode:
                 let down = event.flags.contains(.maskSecondaryFn)
-                guard down != fnDown else { return false }
+                guard down != fnDown else { return true }
                 fnDown = down
                 action = down ? gesture.keyDown(at: t) : gesture.keyUp(at: t)
                 return true  // keeps macOS from opening the emoji picker or its own dictation
+            case .keyDown where keyCode == Self.globeKeyCode, .keyUp where keyCode == Self.globeKeyCode:
+                return true
             case .keyDown where keyCode == Self.escapeKeyCode:
                 action = gesture.escape()
                 return action != nil
