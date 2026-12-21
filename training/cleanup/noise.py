@@ -48,7 +48,7 @@ NAMES = CLASSES[-1]
 OPENINGS = """I was going to|I think we should|I was thinking|I wanted to|I need to|I'm trying to|I don't know if|I just|we need to|we were|we should
 we could maybe|we have a|the problem is|the thing is|the reason is|the main|the first|the other|the best way is|there's a|there are some|it would be
 it's a|it was|if we|if you|when I|when you|what if we|what I want is|can you|could you|do you|did you|is there|are you|how do I|how can we|why is the
-where is the|my|our|this is|that's the|so the|so we|because|maybe we|you could|you should|he said|she was|they were|they want|let's|let me|one of the
+where is the|this is|that's the|so the|so we|maybe we|you could|you should|he said|she was|they were|they want|let me|one of the
 the last time|as far as I|in the|for the|with the|after the""".replace("\n", "|").split("|")
 # Where a new clause starts mid-sentence, so an abandoned one can sit in front of it.
 CLAUSE = {"but", "because", "so", "and"}
@@ -225,6 +225,8 @@ def selftest():
         seen["fragment"] += low.endswith(("5 today", "five today")) and sentence in low and not low.startswith(("send", "um", "uh"))
         seen["same"] += low.replace("five", "5") == "send the file to sarah by 5 today"
     assert all(n >= 15 for n in seen.values()), seen
+    # One word given up on reads as part of the sentence ("treaties and my agreements"), which would teach dropping real words.
+    assert all(len(o.split()) > 1 for o in OPENINGS)
     # The last take is always the right one, whatever was taken back.
     for seed in range(200):
         words = "The meeting is on Monday.".split()
