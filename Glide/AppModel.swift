@@ -121,6 +121,7 @@ final class AppModel {
         store.onVocabularyChange = { [weak self] in self?.boost($0) }
         store.onRecordsChange = { [weak self] in self?.account.recordsChanged($0, deleted: $1) }
         audio.prune(store.records)
+        relabel()
         Telemetry.start()
         Telemetry.event("app_launched")
         boost(store.dictionary)
@@ -162,7 +163,8 @@ final class AppModel {
             Task { @MainActor in
                 guard let self else { return done(.finished) }
                 await self.learnCleanup()
-                done(self.nightly.shouldDefer ? .deferred : .finished)
+                // Never .deferred: macOS retries that within minutes, and a run it keeps stopping would train from scratch all day.
+                done(.finished)
             }
         }
     }
@@ -172,8 +174,9 @@ final class AppModel {
 
     private func learnCleanup() async {
         guard !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
-        let pairs = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) })
-            .map { Cleaner.Pair(input: $0.input, target: $0.target, id: $0.id) }
+        let fitting = await cleaner.fitting(store.records.map(\.rawTranscript))
+        let pairs = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
+            .map { Cleaner.Pair(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut) }
         guard !pairs.isEmpty else { return }
         isTraining = true
         defer { isTraining = false }
@@ -374,6 +377,15 @@ final class AppModel {
     }
 
     // MARK: Learning from edits
+
+    /// Labels made by older rules are redone, since they decide what trains. Learned words stay as they are.
+    private func relabel() {
+        for record in store.records where (record.labellerVersion ?? Labeller.version) < Labeller.version {
+            guard let final = record.finalText, let source = record.finalSource else { continue }
+            let spans = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final)
+            store.setFinal(record.id, text: final, source: source, diff: spans, labellerVersion: Labeller.version, skipReason: record.skipReason)
+        }
+    }
 
     /// Follows the field after a paste and stores what the user left there.
     private func track(_ id: UUID, pasted: String) {
