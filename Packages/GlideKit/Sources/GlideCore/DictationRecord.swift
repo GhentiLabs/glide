@@ -61,6 +61,8 @@ public struct EditSpan: Codable, Sendable, Equatable {
     public var before: String
     public var after: String
     public var kind: Kind
+    /// It sounds like a mishearing but the recording doesn't bear that out, so it waits for the user before teaching a word.
+    public var unclear: Bool?
 
     public init(pastedWords: Range<Int>, finalWords: Range<Int>, before: String, after: String, kind: Kind) {
         self.pastedWords = pastedWords
@@ -68,6 +70,13 @@ public struct EditSpan: Codable, Sendable, Equatable {
         self.before = before
         self.after = after
         self.kind = kind
+    }
+
+    /// The span once the user has said it's right.
+    public var settled: EditSpan {
+        var span = self
+        span.unclear = nil
+        return span
     }
 }
 

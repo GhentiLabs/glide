@@ -10,6 +10,8 @@ extension Labeller {
         case mostlyChanged
         /// Training couldn't fit it while it fit the rest.
         case hardToLearn
+        /// The new word sounds like what Glide wrote, but the recording doesn't bear it out.
+        case unclear(String)
     }
 
     /// Why `record` might teach the wrong thing, or nil when it looks fine. A fix the user confirmed, edited in Glide's
@@ -35,6 +37,8 @@ extension Labeller {
         let changed = changedRuns(pasted, words(final).map(plain)).reduce(0) { $0 + max($1.pasted.count, $1.final.count) }
         // shortcut: a fixed 60% from looking at made-up examples; retune once real flags have been reviewed.
         if pasted.count >= 5, Double(changed) > 0.6 * Double(pasted.count) { return .mostlyChanged }
-        return nil
+        // Only worth asking about when the answer would teach a word.
+        let unclear = record.diff.filter { $0.unclear == true }.map(\.settled)
+        return vocabulary(from: unclear, isCommonWord: { !isMisspelled($0) }).first.map { .unclear($0.word) }
     }
 }

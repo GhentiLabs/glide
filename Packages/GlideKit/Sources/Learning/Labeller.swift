@@ -4,13 +4,14 @@ import GlideCore
 /// Each label decides which model a span may teach, so `misheard` is tuned for precision: a wrong one teaches a wrong word.
 public enum Labeller {
     /// Stored on each record so labels can be rebuilt when the rules change.
-    public static let version = 3
+    public static let version = 4
     /// Phonetic similarity a replacement needs to count as misheard.
     static let soundsAlike = 0.8
     /// Longer replacements are treated as rewrites.
     static let maxMisheardWords = 5
 
-    public static func label(raw: String, pasted: String, final: String) -> [EditSpan] {
+    /// With a `hearing`, the recording decides which replaced and added words were misheard; without one, how alike they sound does.
+    public static func label(raw: String, pasted: String, final: String, hearing: Hearing? = nil) -> [EditSpan] {
         let a = words(pasted), b = words(final)
         let refinerChanged = folded(raw) != folded(pasted)
         let rawWords = words(raw).map(plain)
@@ -53,13 +54,41 @@ public enum Labeller {
             return spans
         }
 
-        return changedRuns(a, b).flatMap { trimmed($0.pasted, $0.final) }
+        let spans = changedRuns(a, b).flatMap { trimmed($0.pasted, $0.final) }
+        guard let hearing else { return spans }
+        let places = places(of: a, in: hearing.words.map(\.text))
+        return spans.map { span in
+            guard !span.after.isEmpty, [.misheard, .rewrite, .addition].contains(span.kind) else { return span }
+            var span = span
+            switch hearing.said(words(span.after), places(span.pastedWords)) {
+            case .yes: span.kind = .misheard
+            // Words that sound alike and that the recording rejects are left to the user: a name may be spelled unlike it sounds.
+            case .no, .unsure: if span.kind == .misheard { span.unclear = true }
+            }
+            return span
+        }
+    }
+
+    /// Where a range of pasted words was heard. Cleanup and boosting change words, so unmatched ones fall between their neighbours.
+    static func places(of pasted: [String], in heard: [String]) -> (Range<Int>) -> Range<Int> {
+        var at = [Int?](repeating: nil, count: pasted.count)
+        var p = 0, h = 0
+        for run in changedRuns(pasted.map(plain), heard.map(plain)) + [(pasted.count..<pasted.count, heard.count..<heard.count)] {
+            while p < run.pasted.lowerBound { (at[p], p, h) = (h, p + 1, h + 1) }
+            (p, h) = (run.pasted.upperBound, run.final.upperBound)
+        }
+        return { range in
+            let before = at[..<range.lowerBound].last { $0 != nil }.flatMap { $0 }.map { $0 + 1 } ?? 0
+            guard !range.isEmpty else { return before..<before }
+            let after = at[range.upperBound...].first { $0 != nil }.flatMap { $0 } ?? heard.count
+            return (at[range.lowerBound] ?? before)..<(at[range.upperBound - 1].map { $0 + 1 } ?? after)
+        }
     }
 
     /// Words worth adding to the vocabulary: the corrected side of misheard spans that holds a name or a word the model is unlikely to know.
-    /// `isCommonWord` gets a lowercased word. Short terms are left out because boosting ignores them.
+    /// `isCommonWord` gets a lowercased word. Short terms are left out because boosting ignores them, and unclear ones until the user confirms.
     public static func vocabulary(from spans: [EditSpan], isCommonWord: (String) -> Bool) -> [(word: String, heardAs: String)] {
-        spans.filter { $0.kind == .misheard }.compactMap { span in
+        spans.filter { $0.kind == .misheard && $0.unclear != true }.compactMap { span in
             let word = span.after.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
             let heard = span.before.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
             // Capitalised where Glide wrote it lowercase is a name, even if the spell checker knows the word.

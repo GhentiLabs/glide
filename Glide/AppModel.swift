@@ -137,7 +137,6 @@ final class AppModel {
         store.onVocabularyChange = { [weak self] in self?.boost($0) }
         store.onRecordsChange = { [weak self] in self?.account.recordsChanged($0, deleted: $1) }
         audio.prune(store.records)
-        relabel()
         Telemetry.start()
         Telemetry.event("app_launched")
         boost(store.dictionary)
@@ -157,6 +156,7 @@ final class AppModel {
             }
             modelProgress = nil
             transcribeWaitingMeetings()
+            Task { await relabel() }
         } catch {
             log.error("model load failed: \(error.localizedDescription, privacy: .public)")
             modelFailed = true
@@ -423,12 +423,36 @@ final class AppModel {
     // MARK: Learning from edits
 
     /// Labels made by older rules are redone, since they decide what trains. Learned words stay as they are.
-    private func relabel() {
-        for record in store.records where (record.labellerVersion ?? Labeller.version) < Labeller.version {
-            guard let final = record.finalText, let source = record.finalSource else { continue }
-            let spans = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final)
-            store.setFinal(record.id, text: final, source: source, diff: spans, labellerVersion: Labeller.version, skipReason: record.skipReason)
+    private func relabel() async {
+        for record in store.records where (record.labellerVersion ?? Labeller.version) < Labeller.version { await sort(record.id) }
+    }
+
+    /// Labels a saved edit with its recording's help, if it has one. The labels stay as they are when that fails.
+    private func sort(_ id: UUID) async {
+        guard let record = store.records.first(where: { $0.id == id }), let final = record.finalText, let source = record.finalSource else { return }
+        // Its own task, because a new dictation cancels the one that followed this edit.
+        let sorting = Task.detached(priority: .utility) { [audio, recognizer] in
+            let samples = audio.load(id).flatMap { try? Opus.decode($0) }
+            let hearing = if let samples { try await recognizer.hear(samples) } else { Hearing?.none }
+            return Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final, hearing: hearing)
         }
+        do {
+            let spans = try await sorting.value
+            guard store.records.first(where: { $0.id == id })?.finalText == final else { return }  // edited again meanwhile
+            store.setFinal(id, text: final, source: source, diff: spans, labellerVersion: Labeller.version, skipReason: record.skipReason)
+        } catch {
+            log.error("couldn't check an edit against its recording: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Sorts a saved edit, then learns from it.
+    private func learn(fromEdit id: UUID, announce: Bool) async {
+        let final = store.records.first { $0.id == id }?.finalText
+        await sort(id)
+        guard let record = store.records.first(where: { $0.id == id }), record.finalText == final else { return }  // that edit does the rest
+        if record.excluded != true { learn(from: id, spans: record.diff, announce: announce) }
+        countReverts(in: id)
+        account.share(id)
     }
 
     /// Follows the field after a paste and stores what the user left there.
@@ -449,24 +473,25 @@ final class AppModel {
                 case .gone: return .gone
                 }
             }
-            self?.settle(id, result, kind: field.kind)
+            await self?.settle(id, result, kind: field.kind)
         }
     }
 
-    private func settle(_ id: UUID, _ result: EditTracker.Result, kind: FieldKind) {
+    private func settle(_ id: UUID, _ result: EditTracker.Result, kind: FieldKind) async {
         guard let record = store.records.first(where: { $0.id == id }) else { return }
         let final = result.final.map { Labeller.withoutAppended(pasted: record.refinedText, final: $0) }
         let spans = final.map { Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: $0) } ?? []
         store.setFinal(
             id, text: final, source: .field, diff: spans, labellerVersion: Labeller.version, fieldKind: kind,
             skipReason: result.skipReason)
+        // An edit made in Glide's history meanwhile outranks this one, and has been learned from.
+        guard store.records.first(where: { $0.id == id })?.finalSource != .history else { return }
+        await learn(fromEdit: id, announce: true)
+        let sorted = store.records.first { $0.id == id }?.diff ?? []
         log.notice("""
             tracked \(kind.rawValue, privacy: .public): \(result.outcome?.rawValue ?? result.skipReason?.rawValue ?? "", privacy: .public), \
-            \(spans.count) spans \(spans.map(\.kind.rawValue).joined(separator: " "), privacy: .public)
+            \(sorted.count) spans \(sorted.map { $0.unclear == true ? "unclear" : $0.kind.rawValue }.joined(separator: " "), privacy: .public)
             """)
-        if store.records.first(where: { $0.id == id })?.finalSource == .field { learn(from: id, spans: spans, announce: true) }
-        countReverts(in: id)
-        account.share(id)
     }
 
     /// A boosted word the user changed back counts against it; enough of those pause it (Labeller.doubt).
@@ -524,9 +549,14 @@ final class AppModel {
         let spans = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: text)
         store.forgetWords(learnedFrom: id)
         store.setFinal(id, text: text, source: .history, diff: spans, labellerVersion: Labeller.version)
-        if record.excluded != true { learn(from: id, spans: spans, announce: false) }
-        countReverts(in: id)
-        account.share(id)  // replaces what was shared before the fix
+        Task { await learn(fromEdit: id, announce: false) }
+    }
+
+    /// "Looks Right" on a doubted fix. It teaches the words that waited for this.
+    func confirm(_ id: UUID) {
+        let waiting = store.records.first { $0.id == id }?.diff.filter { $0.unclear == true } ?? []
+        store.confirm(id)
+        learn(from: id, spans: waiting.map(\.settled), announce: false)
     }
 
     /// "Not a Correction" keeps the record out of learning and takes back what it taught.

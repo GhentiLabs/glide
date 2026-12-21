@@ -109,4 +109,53 @@ import Testing
         #expect(Labeller.withoutAppended(pasted: "Ship the pie torch upgrade.", final: "Ship the PyTorch upgrade. https://example.com")
             == "Ship the PyTorch upgrade.")
     }
+
+    // MARK: With the recording
+
+    /// A recording in which the speaker said `truth`: an edit fits if its words are in there, and `mumbled` ones can't be told.
+    private func recording(heard: String, truth: String, mumbled: String = "") -> Hearing {
+        @Sendable func has(_ text: String, _ words: [String]) -> Bool {
+            Labeller.contains(Labeller.words(text).map(Labeller.plain), words.map(Labeller.plain))
+        }
+        return Hearing(words: Labeller.words(heard).enumerated().map { Meeting.Word($1, Double($0), Double($0) + 1) }) { text, _ in
+            has(truth, text) ? .yes : has(mumbled, text) ? .unsure : .no
+        }
+    }
+
+    private func sorted(_ pasted: String, _ final: String, truth: String, mumbled: String = "") -> [EditSpan] {
+        Labeller.label(raw: pasted, pasted: pasted, final: final, hearing: recording(heard: pasted, truth: truth, mumbled: mumbled))
+    }
+
+    @Test func theRecordingFindsMishearingsThatSoundNothingAlike() {
+        #expect(kinds("Ask the pig about it.", "Ask the vicar about it.") == [.rewrite])
+        #expect(sorted("Ask the pig about it.", "Ask the vicar about it.", truth: "ask the vicar about it").map(\.kind) == [.misheard])
+        // A word the recognizer skipped.
+        #expect(sorted("Send it Monday.", "Send it by Monday.", truth: "send it by monday").map(\.kind) == [.misheard])
+    }
+
+    @Test func wordsTheSpeakerNeverSaidStayRewritesAndAdditions() {
+        #expect(sorted("The big dog barked.", "The large dog barked.", truth: "the big dog barked").map(\.kind) == [.rewrite])
+        #expect(sorted("Call me", "Call me tomorrow, please.", truth: "call me").map(\.kind) == [.addition])
+        #expect(sorted("So um I think we should go.", "I think we should go.", truth: "so um i think we should go").map(\.kind) == [.cleanup])
+    }
+
+    @Test func aSoundAlikeTheRecordingRejectsTeachesNoWordUntilConfirmed() throws {
+        let span = try #require(sorted("Deploy it to cooper netties today.", "Deploy it to Kubernetes today.", truth: "deploy it to cooper netties today").first)
+        #expect(span.kind == .misheard && span.unclear == true)
+        #expect(Labeller.vocabulary(from: [span], isCommonWord: { _ in false }).isEmpty)
+        #expect(Labeller.vocabulary(from: [span.settled], isCommonWord: { _ in false }).map(\.word) == ["Kubernetes"])
+        // Mumbled, and nothing alike: it would teach nothing, so there is nothing to ask.
+        #expect(sorted("Ask the pig about it.", "Ask the vicar about it.", truth: "", mumbled: "vicar").map(\.unclear) == [nil])
+    }
+
+    @Test func pastedWordsAreFoundInWhatWasHeard() {
+        // "um" was cleaned out, and boosting wrote one word for two.
+        let place = Labeller.places(of: Labeller.words("Send the PyTorch notes over."), in: Labeller.words("send um the pie torch notes over"))
+        #expect(place(0..<1) == 0..<1)
+        #expect(place(1..<2) == 2..<3)
+        #expect(place(2..<3) == 3..<5)
+        #expect(place(3..<5) == 5..<7)
+        #expect(place(5..<5) == 7..<7)  // words added at the end
+        #expect(place(0..<0) == 0..<0)
+    }
 }

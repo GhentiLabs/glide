@@ -69,8 +69,13 @@ public final class Store {
         onRecordsChange?([id], [])
     }
 
-    /// "Looks Right" on a doubted fix: it trains again.
-    public func confirm(_ id: UUID) { update(id) { $0.confirmed = true } }
+    /// "Looks Right" on a doubted fix: it trains again, and what was unclear in it is settled.
+    public func confirm(_ id: UUID) {
+        update(id) {
+            $0.confirmed = true
+            $0.diff = $0.diff.map(\.settled)
+        }
+    }
 
     public func markHardToLearn(_ ids: [UUID]) { for id in ids { update(id) { $0.hardToLearn = true } } }
 

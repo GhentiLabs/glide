@@ -36,6 +36,20 @@ import Testing
         #expect(Labeller.doubt(fix("so um can you send me the report", final: "Hi Dana, attached is the Q3 budget, thanks."), isMisspelled: isMisspelled) == nil)
     }
 
+    @Test func aWordTheRecordingDoesNotBearOutIsAskedAbout() {
+        var record = fix("deploy it to cooper netties today", final: "Deploy it to Kubernetes today.")
+        record.diff[1].unclear = true
+        #expect(record.diff[1].after == "Kubernetes")
+        #expect(Labeller.doubt(record, isMisspelled: isMisspelled) == .unclear("Kubernetes"))
+        record.confirmed = true
+        #expect(Labeller.doubt(record, isMisspelled: isMisspelled) == nil)
+        // An everyday word teaches nothing, so it isn't worth asking about.
+        var everyday = fix("the whether is nice", final: "The weather is nice.")
+        everyday.diff = everyday.diff.map { var span = $0; span.unclear = span.kind == .misheard ? true : nil; return span }
+        #expect(everyday.diff.contains { $0.unclear == true })
+        #expect(Labeller.doubt(everyday, isMisspelled: isMisspelled) == nil)
+    }
+
     @Test func confirmedEditedInGlideOrExcludedFixesAreTrusted() {
         var confirmed = fix("send it to the team uh tomorrow", final: "Send it to the team tomor")
         confirmed.confirmed = true

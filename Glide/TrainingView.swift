@@ -195,6 +195,7 @@ private struct ReviewRow: View {
         case .misspelled(let word): "“\(word)” isn't a word. A typo, or Glide read the field before you finished."
         case .mostlyChanged: "Most of it changed, so Glide may have read the wrong text."
         case .hardToLearn: "Training couldn't learn this. It may disagree with your other fixes."
+        case .unclear(let word): "Glide can't hear “\(word)” in the recording."
         }
     }
 
@@ -208,12 +209,12 @@ private struct ReviewRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Not a Fix") { app.setExcluded(record.id, true) }.buttonStyle(.borderless)
-            Button("Looks Right") { app.store.confirm(record.id) }
+            Button("Looks Right") { app.confirm(record.id) }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Play Recording") { app.player.toggle(record.id, from: app.audio) }
-        .accessibilityAction(named: "Looks Right") { app.store.confirm(record.id) }
+        .accessibilityAction(named: "Looks Right") { app.confirm(record.id) }
         .accessibilityAction(named: "Not a Fix") { app.setExcluded(record.id, true) }
     }
 }

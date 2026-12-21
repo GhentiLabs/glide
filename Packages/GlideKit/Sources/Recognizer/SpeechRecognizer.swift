@@ -33,14 +33,7 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
         vocabularyVersion += 1
         let version = vocabularyVersion
         guard !entries.isEmpty else { return boosting = nil }
-        // One download however many lists arrive while it runs; a failed one is tried again with the next list.
-        let load = ctcLoad ?? Task { try await CtcModels.downloadAndLoad() }
-        ctcLoad = load
-        let ctcModels: CtcModels
-        do { ctcModels = try await load.value } catch {
-            ctcLoad = nil
-            throw error
-        }
+        let ctcModels = try await ctcModels()
         let terms = entries.map { CustomVocabularyTerm(text: $0.word, aliases: $0.heardAs.isEmpty ? nil : $0.heardAs) }
         // FluidAudio's defaults favour recall, and its rescue pass swaps in a term at 30% spelling similarity, so a learned
         // word replaced unrelated short words. In dictation a wrong swap costs more than a miss, so: its dictation
@@ -51,17 +44,32 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
         if version == vocabularyVersion { boosting = session }  // a newer list arrived while this one was building
     }
 
+    /// One download however many callers arrive while it runs; a failed one is tried again with the next.
+    func ctcModels() async throws -> CtcModels {
+        let load = ctcLoad ?? Task { try await CtcModels.downloadAndLoad() }
+        ctcLoad = load
+        do { return try await load.value } catch {
+            ctcLoad = nil
+            throw error
+        }
+    }
+
     // shortcut: context.precedingText is ignored.
     public func transcribe(_ samples: [Float], context: RecognitionContext) async throws -> String {
+        let (result, audio) = try await decode(samples)
+        guard let boosting else { return result.text }
+        let rescored = await boosting.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: audio)
+        return rescored?.text ?? result.text
+    }
+
+    /// The model's own words, before boosting, and the audio it was given.
+    func decode(_ samples: [Float]) async throws -> (ASRResult, [Float]) {
         guard let manager else { throw SessionError.modelUnavailable }
         // Very short clips are padded with silence; FluidAudio rejects them otherwise.
         let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: 16_000)
         let audio = samples.count < minimum ? samples + [Float](repeating: 0, count: minimum - samples.count) : samples
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(audio, decoderState: &state)
-        guard let boosting else { return result.text }
-        let rescored = await boosting.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: audio)
-        return rescored?.text ?? result.text
+        return (try await manager.transcribe(audio, decoderState: &state), audio)
     }
 }
 
