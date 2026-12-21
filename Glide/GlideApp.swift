@@ -107,9 +107,10 @@ private struct MenuBarMenu: View {
         }
         Toggle("Pause Glide", isOn: $app.paused)
         if let meeting = app.meeting {
-            Button("Stop Recording the \(meeting.meeting.app) Call") { app.stopMeeting() }
+            Button(meeting.meeting.title == nil ? "Stop Recording the \(meeting.meeting.app) Call" : "Stop Recording the Meeting") { app.stopMeeting() }
         } else {
             Button("Record a Call") { app.startMeeting(nil) }
+            Button("Record in Person") { app.startMeeting(nil, room: true) }
         }
         Divider()
         if !app.isSetupDone { Button("Set Up Glide…") { app.open("setup") } }

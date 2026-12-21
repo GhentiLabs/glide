@@ -2,7 +2,7 @@ import Foundation
 import GlideCore
 import Observation
 
-/// Recorded calls, one JSON file each, plus the audio of any call not yet transcribed. Readable only by this user and
+/// Recorded meetings, one JSON file each, with a folder of audio beside it. Readable only by this user and
 /// never synced.
 @MainActor @Observable
 public final class MeetingStore {
@@ -22,7 +22,7 @@ public final class MeetingStore {
 
     public nonisolated static var defaultDirectory: URL { Store.defaultDirectory.appendingPathComponent("Meetings", isDirectory: true) }
 
-    /// Where a call's audio is kept until its transcript is made.
+    /// Where a meeting's audio is kept.
     public func audioFolder(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString, isDirectory: true) }
 
     public func save(_ meeting: Meeting) {
@@ -36,14 +36,16 @@ public final class MeetingStore {
         }
     }
 
-    public func rename(_ id: UUID, speaker: Int, to name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, var meeting = meetings.first(where: { $0.id == id }), meeting.speakers.indices.contains(speaker) else { return }
-        meeting.speakers[speaker] = name
+    /// Changes a saved meeting, such as naming a speaker or moving a line.
+    public func update(_ id: UUID, _ change: (inout Meeting) -> Void) {
+        guard var meeting = meetings.first(where: { $0.id == id }) else { return }
+        change(&meeting)
         save(meeting)
     }
 
-    /// The transcript and any audio still waiting.
+    public func rename(_ id: UUID, speaker: Int, to name: String) { update(id) { $0.name(speaker, name) } }
+
+    /// The transcript and its audio.
     public func delete(_ id: UUID) {
         meetings.removeAll { $0.id == id }
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(id.uuidString + ".json"))

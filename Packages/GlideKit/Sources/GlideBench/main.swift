@@ -12,6 +12,46 @@ import Recognizer
 // Usage: glide-bench labels <pairs.jsonl>
 // Each line is {"pasted": ..., "final": ..., "raw": optional}. Prints every labelled span, then counts per label,
 // for checking the labeller's precision by hand. Keep personal pairs on this Mac.
+//
+// Usage: glide-bench speakers <folder> [count]
+// The folder holds recordings each with a same-named .rttm of who spoke when. Prints the diarization error and speaker
+// count per recording, then how far apart the voiceprints of one person in two recordings are, against two people's.
+// With a count, the split is told how many people spoke, as it is when the user redoes one.
+
+if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "speakers" {
+    let folder = URL(fileURLWithPath: CommandLine.arguments[2])
+    let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).sorted { $0.path < $1.path }
+    var known: [(file: String, who: String, print: [Float])] = []
+    for rttm in files where rttm.pathExtension == "rttm" {
+        let name = rttm.deletingPathExtension().lastPathComponent
+        guard let audio = files.first(where: { $0.pathExtension != "rttm" && $0.deletingPathExtension().lastPathComponent == name }) else { continue }
+        let truth = try String(contentsOf: rttm, encoding: .utf8).split(separator: "\n").compactMap { line -> DERSpeakerSegment? in
+            let f = line.split(separator: " ")
+            guard f.count > 7, let start = Double(f[3]), let length = Double(f[4]) else { return nil }
+            return DERSpeakerSegment(speaker: String(f[7]), start: start, end: start + length)
+        }
+        let clock = ContinuousClock.now
+        let (turns, prints) = try await SpeakerDiarizer.split(audio, speakers: CommandLine.arguments.count == 4 ? Int(CommandLine.arguments[3]) : nil)
+        let seconds = (ContinuousClock.now - clock) / .seconds(1)
+        let found = turns.map { DERSpeakerSegment(speaker: $0.speaker, start: $0.start, end: $0.end) }
+        let strict = DiarizationDER.compute(ref: truth, hyp: found), lenient = DiarizationDER.compute(ref: truth, hyp: found, collar: 0.5)
+        print(String(
+            format: "%@  DER %.1f%% (wrong speaker %.1f%%, missed %.1f%%, extra %.1f%%), %.1f%% with a 0.25 s collar, %d speakers found of %d, %.0f s",
+            name, strict.der * 100, strict.confusion / strict.totalRefSpeech * 100, strict.miss / strict.totalRefSpeech * 100,
+            strict.falseAlarm / strict.totalRefSpeech * 100, lenient.der * 100, Set(turns.map(\.speaker)).count, Set(truth.map(\.speaker)).count, seconds))
+        for (label, who) in strict.mapping { if let print = prints[label] { known.append((name, who, print)) } }
+    }
+    var same: [Float] = [], different: [Float] = []
+    for (i, a) in known.enumerated() {
+        for b in known[(i + 1)...] where a.file != b.file {
+            if a.who == b.who { same.append(Voices.distance(a.print, b.print)) } else { different.append(Voices.distance(a.print, b.print)) }
+        }
+    }
+    let list = { (d: [Float]) in d.sorted().map { String(format: "%.2f", $0) }.joined(separator: " ") }
+    print("same person, two recordings: \(list(same))")
+    print("different people: \(list(different))")
+    exit(0)
+}
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "labels" {
     struct Pair: Decodable { var raw: String?; var pasted: String; var final: String }

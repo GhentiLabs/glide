@@ -8,7 +8,8 @@ import os
 
 private let log = Logger(subsystem: "com.ghentilabs.glide", category: "meetings")
 
-/// Calls: noticing one, offering to record it, recording both sides, and turning it into a transcript by speaker.
+/// Meetings: noticing a call, offering to record it, recording it or a room, and turning the audio into a transcript by
+/// speaker, with the people Glide knows by voice named.
 extension AppModel {
     /// Checks every two seconds which call app has the microphone. Offers to record once per call, and stops a recording
     /// a few seconds after its app lets go of the microphone.
@@ -38,19 +39,19 @@ extension AppModel {
             actions: [.init("Not Now") {}, .init("Record", primary: true) { [weak self] in self?.startMeeting(call) }], duration: 30))
     }
 
-    /// `call` nil records whatever this Mac plays, until Stop.
-    func startMeeting(_ call: (name: String, prefix: String)?) {
+    /// `call` nil records whatever this Mac plays, until Stop. `room` records the microphone alone, for people in one place.
+    func startMeeting(_ call: (name: String, prefix: String)?, room: Bool = false) {
         guard meeting == nil else { return }
-        let record = Meeting(app: call?.name ?? "Call")
+        let record = room ? Meeting(app: "In person", title: "In-person meeting") : Meeting(app: call?.name ?? "Call")
         do {
-            let recorder = try MeetingRecorder(folder: meetings.audioFolder(record.id))
+            let recorder = try MeetingRecorder(folder: meetings.audioFolder(record.id), call: !room)
             try recorder.start()
             meeting = (record, recorder, call?.prefix)
             meetings.save(record)
-            log.notice("recording a call in \(record.app, privacy: .public)")
+            log.notice("recording a meeting: \(record.app, privacy: .public)")
         } catch {
             log.error("call recording failed: \(error.localizedDescription, privacy: .public)")
-            bar.show(Toast(symbol: "exclamationmark.triangle", title: "Couldn't record the call", message: error.localizedDescription, duration: 8))
+            bar.show(Toast(symbol: "exclamationmark.triangle", title: "Couldn't record", message: error.localizedDescription, duration: 8))
             meetings.delete(record.id)
         }
     }
@@ -64,40 +65,112 @@ extension AppModel {
         transcribeWaitingMeetings()
     }
 
-    /// Every recorded call without a transcript, oldest first, including any a quit or crash left behind.
+    /// A meeting's track, as recorded or as kept afterwards.
+    func track(_ file: String, of id: UUID) -> URL? {
+        let recorded = meetings.audioFolder(id).appendingPathComponent(file)
+        return [recorded, recorded.deletingPathExtension().appendingPathExtension("m4a")].first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Every meeting without a transcript, oldest first, including any a quit or crash left behind and any that arrive
+    /// while another is being made. One that fails waits for the next launch.
     func transcribeWaitingMeetings() {
-        guard modelProgress == nil, transcribing.isEmpty else { return }
-        let waiting = meetings.meetings.filter { $0.transcribed == nil && $0.id != meeting?.meeting.id }.reversed()
-        guard !waiting.isEmpty else { return }
-        transcribing = Set(waiting.map(\.id))
+        guard modelProgress == nil, transcribing.isEmpty, let first = waiting(besides: []) else { return }
+        transcribing = [first.id]
         Task {
-            for record in waiting { await transcribe(record) }
+            var tried = Set<UUID>()
+            while let record = waiting(besides: tried) {
+                tried.insert(record.id)
+                transcribing = [record.id]
+                await transcribe(record)
+            }
             transcribing = []
         }
     }
 
+    private func waiting(besides tried: Set<UUID>) -> Meeting? {
+        meetings.meetings.last { $0.transcribed == nil && $0.id != meeting?.meeting.id && !tried.contains($0.id) }
+    }
+
     private func transcribe(_ record: Meeting) async {
-        let folder = meetings.audioFolder(record.id)
-        let mic = folder.appendingPathComponent(MeetingRecorder.micFile), call = folder.appendingPathComponent(MeetingRecorder.callFile)
         var record = record
+        let nobody = (turns: [Meeting.Turn](), prints: [String: [Float]]())
         do {
-            let you = FileManager.default.fileExists(atPath: mic.path) ? try await recognizer.words(in: mic) : []
-            let others = FileManager.default.fileExists(atPath: call.path) ? try await recognizer.words(in: call) : []
-            let turns = others.isEmpty ? [] : try await SpeakerDiarizer.turns(in: call)
-            record.transcript(you: you, call: others, turns: turns)
-            // A call cut off by a quit or crash never had its length saved.
-            if record.duration == 0, let file = try? AVAudioFile(forReading: mic) { record.duration = Double(file.length) / 16_000 }
+            if record.title == nil {
+                let mic = track(MeetingRecorder.micFile, of: record.id), call = track(MeetingRecorder.callFile, of: record.id)
+                let you = if let mic { try await recognizer.words(in: mic) } else { [Meeting.Word]() }
+                let others = if let call { try await recognizer.words(in: call) } else { [Meeting.Word]() }
+                let split = if let call, !others.isEmpty { try await SpeakerDiarizer.split(call, speakers: record.speakerCount) } else { nobody }
+                record.transcript(you: you, call: others, turns: split.turns, prints: split.prints)
+                // A call cut off by a quit or crash never had its length saved.
+                if record.duration == 0, let mic, let file = try? AVAudioFile(forReading: mic) { record.duration = Double(file.length) / file.fileFormat.sampleRate }
+                // The user's own voice, from their longest stretches, so a meeting in a room can name them too.
+                let mine = record.lines.filter { $0.speaker == 0 }.compactMap { line in line.end.map { line.start..<$0 } }
+                    .sorted { $0.upperBound - $0.lowerBound > $1.upperBound - $1.lowerBound }.prefix(10)
+                if let mic, mine.reduce(0, { $0 + $1.upperBound - $1.lowerBound }) >= 10,
+                   let print = try? await SpeakerDiarizer.voiceprint(in: mic, spans: Array(mine)) {
+                    record.prints?[0] = print
+                    voices.learn("You", print)
+                }
+            } else {
+                guard let audio = track(MeetingRecorder.roomFile, of: record.id) else { throw CocoaError(.fileNoSuchFile) }
+                let words = try await recognizer.words(in: audio)
+                let split = words.isEmpty ? nobody : try await SpeakerDiarizer.split(audio, speakers: record.speakerCount)
+                record.transcript(you: nil, call: words, turns: split.turns, prints: split.prints)
+            }
         } catch {
             // The audio stays, so the next launch tries again.
             return log.error("meeting transcription failed: \(error.localizedDescription, privacy: .public)")
         }
+        // Last speaker first: naming one after someone already here merges the two and renumbers those after.
+        let known = Voices.match(record.prints ?? [], in: voices.voices)
+        for speaker in known.indices.reversed() { if let voice = known[speaker] { record.name(speaker, voice.name) } }
         record.transcribed = .now
         meetings.save(record)
-        try? FileManager.default.removeItem(at: folder)
         log.notice("meeting transcribed: \(record.lines.count) lines, \(record.speakers.count) speakers")
         bar.show(Toast(
-            .tip, symbol: "text.bubble", title: "Call transcribed", message: "\(record.app), \(Int((record.duration / 60).rounded())) min",
+            .tip, symbol: "text.bubble", title: record.title == nil ? "Call transcribed" : "Transcript ready",
+            message: "\(record.name), \(Int((record.duration / 60).rounded())) min",
             actions: [.init("Open", primary: true) { [weak self] in self?.openMeetings() }], duration: 10))
+        // The audio is kept, compressed, so the split can be redone and a corrected line can teach a voice.
+        let folder = meetings.audioFolder(record.id)
+        await Task.detached {
+            for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "caf" {
+                if (try? MeetingAudio.compress(file)) != nil { try? FileManager.default.removeItem(at: file) }
+            }
+        }.value
+    }
+
+    /// Names a speaker, and remembers their voice under that name for later meetings.
+    func nameSpeaker(_ speaker: Int, in id: UUID, _ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let record = meetings.meetings.first(where: { $0.id == id }), record.speakers.indices.contains(speaker),
+              !name.isEmpty, name != record.speakers[speaker]
+        else { return }
+        if let prints = record.prints, prints.indices.contains(speaker) { voices.learn(name, prints[speaker]) }
+        meetings.rename(id, speaker: speaker, to: name)
+    }
+
+    /// Gives a line to another speaker. If that speaker has a name, the line's audio becomes one more sample of their voice.
+    func moveLine(_ line: Int, in id: UUID, to speaker: Int) {
+        guard let record = meetings.meetings.first(where: { $0.id == id }), record.lines.indices.contains(line),
+              record.speakers.indices.contains(speaker)
+        else { return }
+        let moved = record.lines[line], name = record.speakers[speaker]
+        meetings.update(id) { $0.move(line: line, to: speaker) }
+        let file = record.title != nil ? MeetingRecorder.roomFile : moved.speaker == 0 ? MeetingRecorder.micFile : MeetingRecorder.callFile
+        guard !Meeting.unnamed(name), let end = moved.end, let audio = track(file, of: id) else { return }
+        Task {
+            if let print = try? await SpeakerDiarizer.voiceprint(in: audio, spans: [moved.start..<end]) { voices.learn(name, print) }
+        }
+    }
+
+    /// Makes the transcript again from the kept audio, split into `speakers` voices, or as many as Glide hears when nil.
+    func redoSplit(_ id: UUID, speakers: Int?) {
+        meetings.update(id) {
+            $0.speakerCount = speakers
+            $0.transcribed = nil
+        }
+        transcribeWaitingMeetings()
     }
 
     func openMeetings() {

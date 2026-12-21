@@ -1,26 +1,37 @@
 import Foundation
 
-/// A recorded call: who said what, and when. Kept on this Mac only and never synced.
+/// A recorded call, a meeting in a room, or a file or video brought in: who said what, and when. Kept on this Mac only
+/// and never synced.
 public struct Meeting: Codable, Identifiable, Sendable, Hashable {
     public let id: UUID
     public let start: Date
     /// The call app it was recorded in, as the user knows it, such as Zoom.
     public var app: String
+    /// What a meeting in a room, a file or a video is called. Nil for a call, which is named after its app and is the
+    /// only kind with two tracks.
+    public var title: String?
     public var duration: TimeInterval = 0
-    /// Display names by speaker number. 0 is the user, from the microphone; the rest come from the call's audio.
+    /// Display names by speaker number. In a call 0 is the user, from the microphone; every other speaker comes from
+    /// splitting a track by voice.
     public var speakers: [String] = ["You"]
+    /// A voiceprint per speaker, empty where there is none. Nil in meetings from before voices were kept.
+    public var prints: [[Float]]?
+    /// How many people spoke, once the user has said; nil leaves the count to the diarizer.
+    public var speakerCount: Int?
     public var lines: [Line] = []
     /// Nil until the recording has been transcribed.
     public var transcribed: Date?
 
     public struct Line: Codable, Sendable, Hashable {
-        public let speaker: Int
+        public var speaker: Int
         /// Seconds from the start of the recording.
         public let start: TimeInterval
+        /// Nil in meetings from before line ends were kept.
+        public var end: TimeInterval?
         public let text: String
     }
 
-    /// A transcribed word from one of the two tracks, in seconds from the start of the recording.
+    /// A transcribed word from a track, in seconds from the start of the recording.
     public struct Word: Sendable, Equatable {
         public let text: String
         public let start: TimeInterval
@@ -28,7 +39,7 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
         public init(_ text: String, _ start: TimeInterval, _ end: TimeInterval) { (self.text, self.start, self.end) = (text, start, end) }
     }
 
-    /// A stretch of the call's audio one voice speaks, as the diarizer labels it.
+    /// A stretch of a track one voice speaks, as the diarizer labels it.
     public struct Turn: Sendable, Equatable {
         public let speaker: String
         public let start: TimeInterval
@@ -36,25 +47,37 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
         public init(_ speaker: String, _ start: TimeInterval, _ end: TimeInterval) { (self.speaker, self.start, self.end) = (speaker, start, end) }
     }
 
-    public init(id: UUID = UUID(), start: Date = .now, app: String) { (self.id, self.start, self.app) = (id, start, app) }
+    public init(id: UUID = UUID(), start: Date = .now, app: String, title: String? = nil) {
+        (self.id, self.start, self.app, self.title) = (id, start, app, title)
+        if title != nil { speakers = [] }
+    }
 
-    /// Fills `speakers` and `lines` from the user's words, the call's words and the call's turns. A call word goes to the
-    /// turn it overlaps most, or the nearest one; voices are numbered in the order they first speak.
-    public mutating func transcript(you: [Word], call: [Word], turns: [Turn]) {
+    public var name: String { title ?? "\(app) call" }
+
+    /// The label a speaker has until someone names them.
+    public static func unnamed(_ name: String) -> Bool { name.hasPrefix("Speaker ") && Int(name.dropFirst(8)) != nil }
+
+    /// Fills `speakers`, `prints` and `lines` from the user's words, the other track's words, and that track's turns and
+    /// voiceprints by turn label. `you` nil is a single track with no speaker known beforehand. A word goes to the turn
+    /// it overlaps most, or the nearest one; voices are numbered in the order they first speak.
+    public mutating func transcript(you: [Word]?, call: [Word], turns: [Turn], prints: [String: [Float]] = [:]) {
+        let first = you == nil ? 0 : 1
         var numbers: [String: Int] = [:]
         let called = call.map { word -> (Int, Word) in
             let overlap = { (t: Turn) in min(t.end, word.end) - max(t.start, word.start) }
             let distance = { (t: Turn) in max(t.start - word.end, word.start - t.end, 0) }
             let turn = turns.max { (overlap($0), -distance($0)) < (overlap($1), -distance($1)) }
             let label = turn?.speaker ?? ""
-            if numbers[label] == nil { numbers[label] = numbers.count + 1 }
+            if numbers[label] == nil { numbers[label] = numbers.count + first }
             return (numbers[label]!, word)
         }
-        speakers = ["You"] + (0..<numbers.count).map { "Speaker \($0 + 1)" }
+        let labels = numbers.sorted { $0.value < $1.value }.map(\.key)
+        speakers = (you == nil ? [] : ["You"]) + labels.indices.map { "Speaker \($0 + 1)" }
+        self.prints = (you == nil ? [] : [[]]) + labels.map { prints[$0] ?? [] }
         lines = []
         var text: [String] = [], speaker = -1, start: TimeInterval = 0, end: TimeInterval = 0
-        func flush() { if !text.isEmpty { lines.append(Line(speaker: speaker, start: start, text: text.joined(separator: " "))) } }
-        for (who, word) in (you.map { (0, $0) } + called).sorted(by: { $0.1.start < $1.1.start }) {
+        func flush() { if !text.isEmpty { lines.append(Line(speaker: speaker, start: start, end: end, text: text.joined(separator: " "))) } }
+        for (who, word) in ((you ?? []).map { (0, $0) } + called).sorted(by: { $0.1.start < $1.1.start }) {
             // A long pause starts a new line even when the same person keeps talking.
             if who != speaker || word.start - end > 2 {
                 flush()
@@ -64,6 +87,35 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
             end = word.end
         }
         flush()
+    }
+
+    /// Names a speaker. A name another speaker here already has makes the two one person.
+    public mutating func name(_ speaker: Int, _ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, speakers.indices.contains(speaker), !isYou(speaker) else { return }
+        if let other = speakers.indices.first(where: { $0 != speaker && speakers[$0].caseInsensitiveCompare(name) == .orderedSame }) {
+            for i in lines.indices where lines[i].speaker == speaker { lines[i].speaker = other }
+            remove(speaker)
+        } else {
+            speakers[speaker] = name
+        }
+    }
+
+    /// Gives one line to another speaker. A speaker left with no lines goes.
+    public mutating func move(line: Int, to speaker: Int) {
+        guard lines.indices.contains(line), speakers.indices.contains(speaker) else { return }
+        let old = lines[line].speaker
+        lines[line].speaker = speaker
+        if !isYou(old), !lines.contains(where: { $0.speaker == old }) { remove(old) }
+    }
+
+    /// The user's own microphone in a call, which keeps its place whatever is said.
+    private func isYou(_ speaker: Int) -> Bool { speaker == 0 && title == nil }
+
+    private mutating func remove(_ speaker: Int) {
+        speakers.remove(at: speaker)
+        if prints?.indices.contains(speaker) == true { prints?.remove(at: speaker) }
+        for i in lines.indices where lines[i].speaker > speaker { lines[i].speaker -= 1 }
     }
 
     /// The whole transcript as plain text, one line per turn.
