@@ -74,6 +74,11 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
 }
 
 extension SpeechRecognizer {
+    /// When each word of a dictation was said.
+    public func words(in samples: [Float]) async throws -> [Meeting.Word] {
+        buildWordTimings(from: try await decode(samples).0.tokenTimings ?? []).map { Meeting.Word($0.word, $0.startTime, $0.endTime) }
+    }
+
     /// Every word in a recording, with its time. Long files are read from disk a piece at a time; one under a second has none.
     public func words(in url: URL) async throws -> [Meeting.Word] {
         guard let manager else { throw SessionError.modelUnavailable }

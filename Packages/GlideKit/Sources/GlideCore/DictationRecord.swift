@@ -12,6 +12,8 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var refinedText: String
     /// The field's text once the user stopped editing, if it could be tracked.
     public var finalText: String?
+    /// What the user really said, typed in while checking a fix. Outranks the transcript and the recording.
+    public var saidText: String?
     public var diff: [EditSpan]
     public var verdict: Verdict
     public var skipReason: SkipReason?

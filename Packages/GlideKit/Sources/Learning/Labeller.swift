@@ -69,6 +69,39 @@ public enum Labeller {
         }
     }
 
+    /// Labels an edit whose real words the user typed in: a change was misheard when it brings in words they said and Glide didn't hear.
+    public static func label(raw: String, pasted: String, final: String, said: String) -> [EditSpan] {
+        let said = words(said).map(plain), heard = words(raw).map(plain)
+        return label(raw: raw, pasted: pasted, final: final).map { span in
+            guard !span.after.isEmpty, [.misheard, .rewrite, .addition].contains(span.kind) else { return span }
+            var span = span
+            let after = words(span.after).map(plain)
+            span.kind = contains(said, after) && !contains(heard, after) ? .misheard : span.before.isEmpty ? .addition : .rewrite
+            return span
+        }
+    }
+
+    /// The transcript with the words Glide misheard put right, as a start for the user to correct.
+    public static func likelySaid(_ record: DictationRecord) -> String {
+        if let said = record.saidText { return said }
+        var raw = words(record.rawTranscript)
+        let place = places(of: words(record.refinedText), in: raw)
+        for span in record.diff.filter({ $0.kind == .misheard }).sorted(by: { $0.pastedWords.lowerBound > $1.pastedWords.lowerBound }) {
+            raw.replaceSubrange(place(span.pastedWords), with: words(span.after))
+        }
+        return raw.joined(separator: " ")
+    }
+
+    /// When each word of `pasted` was said, or nil for a word the recording doesn't have.
+    public static func times(of pasted: String, in heard: [Meeting.Word]) -> [Range<Double>?] {
+        let pasted = words(pasted), place = places(of: pasted, in: heard.map(\.text))
+        return pasted.indices.map { i in
+            let range = place(i..<i + 1)
+            guard let first = heard[range].first, let last = heard[range].last, first.start <= last.end else { return nil }
+            return first.start..<last.end
+        }
+    }
+
     /// Where a range of pasted words was heard. Cleanup and boosting change words, so unmatched ones fall between their neighbours.
     static func places(of pasted: [String], in heard: [String]) -> (Range<Int>) -> Range<Int> {
         var at = [Int?](repeating: nil, count: pasted.count)

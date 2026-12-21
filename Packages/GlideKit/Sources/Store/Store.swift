@@ -77,6 +77,9 @@ public final class Store {
         }
     }
 
+    /// What the user says they said.
+    public func setSaid(_ id: UUID, _ text: String) { update(id) { $0.saidText = text } }
+
     public func markHardToLearn(_ ids: [UUID]) { for id in ids { update(id) { $0.hardToLearn = true } } }
 
     private func update(_ id: UUID, _ change: (inout DictationRecord) -> Void) {

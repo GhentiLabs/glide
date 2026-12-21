@@ -36,7 +36,7 @@ final class AppModel {
     var installingDownloader = false
     let account: Account
     let bar = BarModel()
-    let player = RecordingPlayer()
+    @ObservationIgnored private(set) lazy var player = RecordingPlayer(audio: audio, recognizer: recognizer)
     /// 0...1 while the model downloads or loads; nil once it is ready.
     private(set) var modelProgress: Double? = 0 {
         didSet { bar.progress = modelProgress }
@@ -431,15 +431,25 @@ final class AppModel {
     private func sort(_ id: UUID) async {
         guard let record = store.records.first(where: { $0.id == id }), let final = record.finalText, let source = record.finalSource else { return }
         // Its own task, because a new dictation cancels the one that followed this edit.
-        let sorting = Task.detached(priority: .utility) { [audio, recognizer] in
+        let sorting = Task.detached(priority: .utility) { [audio, recognizer] () -> [EditSpan]? in
+            if let said = record.saidText {
+                return Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final, said: said)
+            }
             let samples = audio.load(id).flatMap { try? Opus.decode($0) }
             let hearing = if let samples { try await recognizer.hear(samples) } else { Hearing?.none }
-            return Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final, hearing: hearing)
+            let spans = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final, hearing: hearing)
+            // Saving the same labels again would sync them over those of a Mac that has the recording.
+            return hearing == nil && spans == record.diff ? nil : spans
         }
         do {
-            let spans = try await sorting.value
-            guard store.records.first(where: { $0.id == id })?.finalText == final else { return }  // edited again meanwhile
-            store.setFinal(id, text: final, source: source, diff: spans, labellerVersion: Labeller.version, skipReason: record.skipReason)
+            guard let spans = try await sorting.value,
+                store.records.first(where: { $0.id == id })?.finalText == final  // not edited again meanwhile
+            else { return }
+            // The user has already vouched for these, so nothing in them waits.
+            let settled = record.confirmed == true || source == .history
+            store.setFinal(
+                id, text: final, source: source, diff: settled ? spans.map(\.settled) : spans, labellerVersion: Labeller.version,
+                skipReason: record.skipReason)
         } catch {
             log.error("couldn't check an edit against its recording: \(error.localizedDescription, privacy: .public)")
         }
@@ -450,7 +460,9 @@ final class AppModel {
         let final = store.records.first { $0.id == id }?.finalText
         await sort(id)
         guard let record = store.records.first(where: { $0.id == id }), record.finalText == final else { return }  // that edit does the rest
-        if record.excluded != true { learn(from: id, spans: record.diff, announce: announce) }
+        // What the user says they said teaches words even where the fix itself left them out.
+        let spans = record.saidText.map { Labeller.label(raw: record.rawTranscript, pasted: record.rawTranscript, final: $0, said: $0) }
+        if record.excluded != true { learn(from: id, spans: spans ?? record.diff, announce: announce) }
         countReverts(in: id)
         account.share(id)
     }
@@ -544,8 +556,9 @@ final class AppModel {
     }
 
     /// The user's own fix in history. It replaces what the tracker saw, and takes back words learned from the old version.
-    func correct(_ id: UUID, to text: String) {
+    func correct(_ id: UUID, to text: String, said: String? = nil) {
         guard let record = store.records.first(where: { $0.id == id }) else { return }
+        if let said { store.setSaid(id, said) }
         let spans = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: text)
         store.forgetWords(learnedFrom: id)
         store.setFinal(id, text: text, source: .history, diff: spans, labellerVersion: Labeller.version)

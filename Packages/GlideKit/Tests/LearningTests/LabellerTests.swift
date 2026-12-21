@@ -158,4 +158,32 @@ import Testing
         #expect(place(5..<5) == 7..<7)  // words added at the end
         #expect(place(0..<0) == 0..<0)
     }
+
+    // MARK: With what the user says they said
+
+    @Test func whatTheUserSaysTheySaidDecides() {
+        let pasted = "ask the pig about the big plan", final = "Ask the vicar about the large plan today."
+        let spans = Labeller.label(raw: pasted, pasted: pasted, final: final, said: "ask the vicar about the big plan")
+        #expect(spans.filter { $0.kind == .misheard }.map(\.after) == ["vicar"])
+        #expect(spans.filter { $0.kind == .rewrite }.map(\.after) == ["large"])
+        #expect(spans.filter { $0.kind == .addition }.map(\.after) == ["today."])
+        #expect(!spans.contains { $0.unclear == true })
+    }
+
+    @Test func whatWasSaidStartsFromTheMisheardWordsPutRight() {
+        var record = DictationRecord(
+            app: nil, rawTranscript: "um deploy it to cooper netties on the big cluster", refinedText: "Deploy it to cooper netties on the big cluster.",
+            finalText: "Deploy it to Kubernetes on the large cluster.")
+        record.diff = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: record.finalText!)
+        #expect(Labeller.likelySaid(record) == "um deploy it to Kubernetes on the big cluster")
+        record.saidText = "deploy it to Kubernetes"
+        #expect(Labeller.likelySaid(record) == "deploy it to Kubernetes")
+    }
+
+    @Test func eachPastedWordKnowsWhenItWasSaid() {
+        let heard = ["send", "um", "the", "pie", "torch", "notes"].enumerated().map { Meeting.Word($1, Double($0), Double($0) + 0.5) }
+        let times = Labeller.times(of: "Send the PyTorch notes.", in: heard)
+        #expect(times == [0..<0.5, 2..<2.5, 3..<4.5, 5..<5.5])
+        #expect(Labeller.times(of: "Send it.", in: []) == [nil, nil])
+    }
 }
