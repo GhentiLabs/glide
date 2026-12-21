@@ -16,6 +16,10 @@ public final class MeetingRecorder: @unchecked Sendable {
     // The properties down to `configObserver` are used only on `control`.
     private var engine = AVAudioEngine()
     private var recording = false
+    private var pausedAt: Date?
+    public var elapsed: TimeInterval { control.sync { mic.elapsed(at: pausedAt ?? .now) } }
+    public var microphoneActive: Bool { mic.active }
+    public var callActive: Bool { call?.active == true }
     private let mic: Track
     /// Nil for a meeting in a room.
     private let call: Track?
@@ -45,9 +49,41 @@ public final class MeetingRecorder: @unchecked Sendable {
         }
     }
 
+    public func pause() {
+        control.sync {
+            guard recording else { return }
+            recording = false
+            pausedAt = .now
+            stopMic()
+            stopTap()
+        }
+    }
+
+    public func resume() throws {
+        try control.sync {
+            guard let pausedAt else { return }
+            let now = Date()
+            let gap = now.timeIntervalSince(pausedAt)
+            mic.skip(gap)
+            call?.skip(gap)
+            do {
+                try startTap()
+                try startMic()
+                self.pausedAt = nil
+                recording = true
+            } catch {
+                stopMic()
+                stopTap()
+                self.pausedAt = now
+                throw error
+            }
+        }
+    }
+
     public func stop() {
         control.sync {
             recording = false
+            pausedAt = nil
             stopMic()
             stopTap()
             mic.close()
@@ -64,6 +100,7 @@ public final class MeetingRecorder: @unchecked Sendable {
             try startMic()
             try startTap()
         } catch {
+            stopTap()
             // The next device may not be ready yet, and a stopped engine reports no further changes. A new engine only now:
             // freeing one with voice processing is itself reported as a device change, so doing it every time never settles.
             stopMic()
@@ -119,12 +156,11 @@ public final class MeetingRecorder: @unchecked Sendable {
         var address = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         try check(AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &format), "read the tap's format")
         guard let tapFormat = AVAudioFormat(streamDescription: &format) else { throw CocoaError(.featureUnsupported) }
-        let output = try CallApps.defaultOutputUID()
+        // The tap must be the only input stream. Adding a duplex output device can put its mic first in the buffer list.
         let settings: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Glide meeting", kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: output, kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: description.uuid.uuidString]],
         ]
         try check(AudioHardwareCreateAggregateDevice(settings as CFDictionary, &aggregate), "create the recording device")
@@ -144,7 +180,18 @@ public final class MeetingRecorder: @unchecked Sendable {
 final class Track: @unchecked Sendable {
     private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private let file: AVAudioFile
-    private let origin: Date
+    private var origin: Date
+    private var lastSound = Date.distantPast
+    var active: Bool { lock.withLock { Date.now.timeIntervalSince(lastSound) < 0.6 } }
+    func elapsed(at date: Date) -> TimeInterval { lock.withLock { max(0, date.timeIntervalSince(origin)) } }
+
+    func skip(_ gap: TimeInterval) {
+        lock.withLock {
+            origin.addTimeInterval(gap)
+            converter = nil
+            lastSound = .distantPast
+        }
+    }
     private var converter: AVAudioConverter?
     private let lock = NSLock()
 
@@ -183,6 +230,10 @@ final class Track: @unchecked Sendable {
             if due - file.length > 8_000, let silence = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(due - file.length)) {
                 silence.frameLength = silence.frameCapacity
                 try? file.write(from: silence)
+            }
+            if let samples = out.floatChannelData?[0],
+               UnsafeBufferPointer(start: samples, count: Int(out.frameLength)).contains(where: { abs($0) > 0.001 }) {
+                lastSound = .now
             }
             try? file.write(from: out)
         }
@@ -229,13 +280,6 @@ public enum CallApps {
         var address = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size), &pid, &size, &id)
         return status == noErr && id != kAudioObjectUnknown ? id : nil
-    }
-
-    static func defaultOutputUID() throws -> String {
-        guard let device: AudioObjectID = value(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultSystemOutputDevice),
-              let uid = string(device, kAudioDevicePropertyDeviceUID)
-        else { throw CocoaError(.featureUnsupported) }
-        return uid
     }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

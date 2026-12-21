@@ -27,6 +27,26 @@ import Testing
         #expect(meeting.lines.map(\.speaker) == [1, 1, 2])
     }
 
+    @Test func aLongMonologueBreaksAtSentenceEndsWithoutLosingWords() {
+        var meeting = Meeting(app: "Zoom")
+        let words = (0..<40).map { W($0 == 19 ? "end." : "word", Double($0), Double($0 + 1)) }
+        meeting.transcript(you: words, call: [], turns: [])
+        #expect(meeting.lines.map(\.start) == [0, 20])
+        #expect(meeting.lines.map(\.text).joined(separator: " ") == words.map(\.text).joined(separator: " "))
+    }
+
+    @Test func zoomNeedsRepeatedRemoteEvidence() {
+        var meeting = Meeting(app: "Zoom")
+        meeting.transcript(you: [W("Hello", 0, 3)], call: [W("Yes", 4, 9), W("Later", 10, 15)],
+                           turns: [.init("a", 4, 9), .init("b", 10, 15)])
+        let votes: [(TimeInterval, String)] = [(1, "Me"), (2, "Me"), (3, "Me"), (4, "Ali"), (5, "Ali"), (6, "Ali")]
+        #expect(meeting.zoomNames(votes) == [1: "Ali"])
+        #expect(meeting.zoomNames(votes + [(7, "Sam"), (8, "Sam")]).isEmpty)
+        #expect(meeting.zoomNames(votes + [(10, "Ali"), (11, "Ali"), (12, "Ali")]).isEmpty)
+        meeting.microphoneOnly = true
+        #expect(meeting.zoomNames(votes).isEmpty)
+    }
+
     @Test func noCallAudioLeavesOnlyYou() {
         var meeting = Meeting(app: "Zoom")
         meeting.transcript(you: [W("Just", 0, 0.2), W("me", 0.3, 0.5)], call: [], turns: [])

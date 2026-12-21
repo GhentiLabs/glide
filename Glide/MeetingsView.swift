@@ -18,18 +18,32 @@ struct MeetingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Meetings") {
-                        if app.meeting != nil { Button("Stop Recording", systemImage: "stop.circle") { app.stopMeeting() } }
                         if app.meetings.meetings.contains(where: { $0.transcribed != nil }) {
                             Button("Export All…", systemImage: "square.and.arrow.up") { app.exportMeetings() }
                         }
-                        Menu("New", systemImage: "plus") {
-                            Button("Record a Call", systemImage: "phone") { app.startMeeting(nil) }.disabled(app.meeting != nil)
-                            Button("Record in Person", systemImage: "person.3") { app.startMeeting(nil, room: true) }.disabled(app.meeting != nil)
-                            Divider()
+                        Menu("Import", systemImage: "square.and.arrow.down") {
                             Button("Import a File…", systemImage: "doc") { pickingFile = true }
                             Button("Import from a Link…", systemImage: "link") { askingForLink = true }
                         }
                         .fixedSize()
+                    }
+                    if let current = app.meeting {
+                        HStack {
+                            Text(current.meeting.name).font(.headline).lineLimit(1)
+                            Spacer()
+                            MeetingControls()
+                        }
+                        Text("Green means sound is reaching Glide. The transcript will appear after you finish.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 12) {
+                            Button("Record a Call", systemImage: "phone.fill") { app.startMeeting(nil) }
+                                .buttonStyle(.borderedProminent)
+                            Button("In Person", systemImage: "person.2.fill") { app.startMeeting(nil, room: true) }
+                        }
+                        .controlSize(.large)
+                        Text("Calls record your microphone and all Mac audio. In Person uses one microphone. Transcripts stay on this Mac.")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
                     if app.importing > 0 {
                         HStack(spacing: 8) {
@@ -38,7 +52,7 @@ struct MeetingsView: View {
                         }
                     }
                     if app.meetings.meetings.isEmpty {
-                        EmptyNote("When a call starts in Zoom, Teams, FaceTime or Meet, Glide offers to record it. You can also record a meeting in the room, or bring in a file or a link. Transcripts are made and kept on this Mac.")
+                        EmptyNote("Glide can also offer to record when you join a call.")
                     } else {
                         VStack(spacing: 0) {
                             ForEach(app.meetings.meetings) { meeting in
@@ -110,7 +124,7 @@ private struct KnownVoices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionTitle("Known Voices")
-            Text("People you have named. Glide names them by voice in later meetings.").font(.callout).foregroundStyle(.secondary)
+            Text("Names from you and Zoom stay on this Mac. Glide recognizes these voices in later meetings.").font(.callout).foregroundStyle(.secondary)
             ForEach(app.voices.voices) { voice in
                 HStack(spacing: 10) {
                     Image(systemName: "person.wave.2").foregroundStyle(.secondary)
@@ -130,9 +144,9 @@ private struct MeetingRow: View {
     let open: () -> Void
 
     private var state: String {
-        if app.meeting?.meeting.id == meeting.id { return "Recording" }
+        if app.meeting?.meeting.id == meeting.id { return app.meetingPaused ? "Paused" : "Recording" }
         if meeting.transcribed == nil { return app.transcribing.contains(meeting.id) ? "Transcribing…" : "Waiting to transcribe" }
-        return Duration.seconds(meeting.duration).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        return Duration.seconds(meeting.duration).formatted(.time(pattern: .minuteSecond))
     }
 
     var body: some View {
@@ -159,14 +173,15 @@ private struct MeetingDetail: View {
     @Environment(AppModel.self) private var app
     let meeting: Meeting
     let back: () -> Void
+    @State private var query = ""
     @State private var confirmDelete = false
     /// How many voices to split into again; 0 lets Glide count.
     @State private var count = 0
 
     /// In a call the first speaker is the user's own microphone, which isn't theirs to rename.
-    private var others: Range<Int> { (meeting.title == nil ? 1 : 0)..<meeting.speakers.count }
+    private var others: Range<Int> { (meeting.hasOwnTrack ? 1 : 0)..<meeting.speakers.count }
     private var hasAudio: Bool {
-        [MeetingRecorder.roomFile, MeetingRecorder.callFile].contains { app.track($0, of: meeting.id) != nil }
+        [MeetingRecorder.roomFile, MeetingRecorder.callFile, MeetingRecorder.micFile].contains { app.track($0, of: meeting.id) != nil }
     }
 
     var body: some View {
@@ -186,8 +201,7 @@ private struct MeetingDetail: View {
                     Text(meeting.start.formatted(date: .complete, time: .shortened)).foregroundStyle(.secondary)
                 }
                 if !others.isEmpty || hasAudio {
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionTitle("Speakers")
+                    DisclosureGroup("Speakers (\(meeting.speakers.count))") {
                         ForEach(others, id: \.self) { i in
                             // A new field whenever the name behind it changes, as a merge renumbers the speakers.
                             SpeakerName(meeting: meeting, index: i).id("\(i) \(meeting.speakers[i])")
@@ -203,38 +217,30 @@ private struct MeetingDetail: View {
                                 .fixedSize()
                                 Button("Split Again") { app.redoSplit(meeting.id, speakers: count == 0 ? nil : count) }
                             }
-                            Text("For when two people came out as one. \(meeting.title == nil ? "Count the people on the call, without you. " : "")Glide may find a speaker more than you ask for: give two the same name to join them.")
+                            Text("For when two people came out as one. \(meeting.hasOwnTrack ? "Count the people on the call, without you. " : "")Glide may find a speaker more than you ask for: give two the same name to join them.")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                     }
                     .card(padding: 16)
                 }
-                VStack(alignment: .leading, spacing: 14) {
-                    if meeting.lines.isEmpty { EmptyNote("Nothing was said that Glide could make out.") }
-                    ForEach(Array(meeting.lines.enumerated()), id: \.offset) { number, line in
-                        let name = meeting.speakers.indices.contains(line.speaker) ? meeting.speakers[line.speaker] : "Speaker \(line.speaker)"
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                // The name is a menu: picking someone else there gives them the line.
-                                Menu {
-                                    ForEach(meeting.speakers.indices.filter { $0 != line.speaker }, id: \.self) { speaker in
-                                        Button(meeting.speakers[speaker]) { app.moveLine(number, in: meeting.id, to: speaker) }
-                                    }
-                                } label: {
-                                    Text(name).font(.callout.weight(.semibold))
-                                        .foregroundStyle(name == "You" ? AnyShapeStyle(Tokens.tint) : AnyShapeStyle(.primary))
-                                }
-                                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                                .disabled(meeting.speakers.count < 2)
-                                .help("Give this line to another speaker")
-                                Text(Duration.seconds(line.start).formatted(.time(pattern: .minuteSecond)))
-                                    .font(.caption).monospacedDigit().foregroundStyle(.tertiary)
-                            }
-                            Text(line.text).textSelection(.enabled)
-                        }
+                if meeting.microphoneOnly == true {
+                    Label("No separate call speech was detected. Speakers were identified from the microphone alone.", systemImage: "speaker.slash")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                SectionTitle("Transcript") {
+                    TextField("Find in transcript", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 200)
+                }
+                let matches = meeting.lines.indices.filter { index in
+                    let line = meeting.lines[index]
+                    return query.isEmpty || line.text.localizedCaseInsensitiveContains(query)
+                        || (meeting.speakers.indices.contains(line.speaker) && meeting.speakers[line.speaker].localizedCaseInsensitiveContains(query))
+                }
+                if matches.isEmpty { EmptyNote(query.isEmpty ? "No speech detected." : "No matching lines.") }
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(matches, id: \.self) { number in
+                        turn(number)
                     }
                 }
-                .card(padding: 18)
             }
             .padding([.horizontal, .bottom], 28).padding(.top, 8)
             .frame(maxWidth: Tokens.contentWidth)
@@ -249,6 +255,32 @@ private struct MeetingDetail: View {
             Text("It can't be brought back.")
         }
     }
+    private func turn(_ number: Int) -> some View {
+        let line = meeting.lines[number]
+        let colors: [Color] = [.indigo, .teal, .purple, .orange, .blue, .pink]
+        let color = colors[line.speaker % colors.count]
+        let name = meeting.speakers.indices.contains(line.speaker) ? meeting.speakers[line.speaker] : "Speaker \(line.speaker)"
+        return HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(Duration.seconds(line.start).formatted(.time(pattern: .minuteSecond)))
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 5) {
+                Menu {
+                    ForEach(meeting.speakers.indices.filter { $0 != line.speaker }, id: \.self) { speaker in
+                        Button(meeting.speakers[speaker]) { app.moveLine(number, in: meeting.id, to: speaker) }
+                    }
+                } label: {
+                    Text(name).font(.callout.weight(.semibold)).foregroundStyle(color)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .disabled(meeting.speakers.count < 2)
+                .help("Give this line to another speaker")
+                Text(line.text).textSelection(.enabled).lineSpacing(3)
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
 }
 
 /// A voice in the meeting, named by typing over its label or by picking someone: a person Glide knows, or another
@@ -282,5 +314,70 @@ private struct SpeakerName: View {
     private var choices: [String] {
         let here = meeting.speakers.indices.filter { $0 != index }.map { meeting.speakers[$0] }
         return here + app.voices.voices.map(\.name).filter { !here.contains($0) && $0 != meeting.speakers[index] }
+    }
+}
+
+extension AppModel {
+    func showMeetingPanel() {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 292, height: 48),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.isMovableByWindowBackground = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.contentView = NSHostingView(rootView: MeetingControls().environment(self).frame(width: 292, height: 48))
+        if let frame = NSScreen.main?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: frame.maxX - panel.frame.width - 20, y: frame.minY + 24))
+        }
+        meetingPanel = panel
+        panel.orderFrontRegardless()
+    }
+}
+
+private struct MeetingControls: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let session = app.meeting {
+            let paused = app.meetingPaused
+            TimelineView(.periodic(from: .now, by: paused ? 1 : 0.25)) { _ in
+                HStack(spacing: 12) {
+                    Button { app.openMeetings() } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(paused ? Color.orange : Color.red).frame(width: 8, height: 8)
+                            Text(paused ? "Paused" : Duration.seconds(session.recorder.elapsed).formatted(.time(pattern: .minuteSecond)))
+                                .monospacedDigit().fontWeight(.semibold)
+                        }
+                    }
+                    .help("Open Meetings")
+                    if !paused {
+                        input("mic.fill", "Microphone", session.recorder.microphoneActive)
+                        if session.meeting.title == nil {
+                            input("speaker.wave.2.fill", "Mac audio", session.recorder.callActive)
+                        }
+                    }
+                    Divider().frame(height: 16)
+                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                        app.toggleMeetingPause()
+                    }
+                    .help(paused ? "Resume recording" : "Pause recording")
+                    Button("Finish", systemImage: "stop.fill") { app.stopMeeting() }
+                        .help("Finish and transcribe")
+                }
+                .labelStyle(.iconOnly).buttonStyle(.plain)
+                .padding(.horizontal, 18).frame(height: 38)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
+            }
+        }
+    }
+
+    private func input(_ symbol: String, _ name: String, _ active: Bool) -> some View {
+        Image(systemName: symbol).foregroundStyle(active ? Color.green : Color.secondary)
+            .help(name + (active ? " · Sound detected" : " · No sound"))
+            .accessibilityLabel(name + (active ? " active" : " quiet"))
     }
 }
