@@ -30,10 +30,11 @@ struct MainWindow: View {
 
 /// The Caret and wordmark as in setup, the two pages, and the update and account cards at the bottom.
 private struct Sidebar: View {
+    @Environment(AppModel.self) private var app
     @Binding var section: MainWindow.Section
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 CaretMark(caret: Tokens.tintGraphic).frame(width: 17, height: 17)
                 Text("Glide").font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -42,6 +43,21 @@ private struct Sidebar: View {
             .accessibilityElement(children: .combine)
             NavItem(title: "Home", symbol: "house", selected: section == .home) { section = .home }
             NavItem(title: "Meetings", symbol: "person.2.wave.2", selected: section == .meetings) { section = .meetings }
+            if app.meeting != nil {
+                Button { app.toggleMeetingPause() } label: {
+                    HStack(spacing: 8) {
+                        Circle().fill(app.meetingPaused ? .orange : .red).frame(width: 7, height: 7)
+                        Text(app.meetingPaused ? "Paused" : "Recording")
+                        Spacer()
+                        Image(systemName: app.meetingPaused ? "play.fill" : "pause.fill")
+                    }
+                    .font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                    .padding(.leading, 38).padding(.trailing, 12).frame(height: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(app.meetingPaused ? "Resume meeting" : "Pause meeting")
+            }
             NavItem(title: "Learned", symbol: "sparkles", selected: section == .learned) { section = .learned }
             NavItem(title: "Training", symbol: "moon.stars", selected: section == .training) { section = .training }
             Spacer(minLength: 12)
@@ -70,11 +86,11 @@ private struct NavItem: View {
                 Text(title).font(.system(size: 14, weight: selected ? .semibold : .medium))
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10).frame(height: 34)
+            .padding(.horizontal, 12).frame(height: 37)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 9)
                 if selected {
-                    shape.fill(Tokens.cardFill).overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+                    shape.fill(Tokens.tint.opacity(0.11))
                 } else if hovering {
                     shape.fill(.primary.opacity(0.05))
                 }
@@ -342,7 +358,7 @@ private struct GettingStarted: View {
     }
 }
 
-private struct SearchPill: View {
+struct SearchPill: View {
     @Binding var query: String
 
     var body: some View {

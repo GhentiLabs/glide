@@ -18,8 +18,8 @@ public final class MeetingRecorder: @unchecked Sendable {
     private var recording = false
     private var pausedAt: Date?
     public var elapsed: TimeInterval { control.sync { mic.elapsed(at: pausedAt ?? .now) } }
-    public var microphoneActive: Bool { mic.active }
-    public var callActive: Bool { call?.active == true }
+    public var microphoneLevel: Float { mic.level }
+    public var callLevel: Float { call?.level ?? 0 }
     private let mic: Track
     /// Nil for a meeting in a room.
     private let call: Track?
@@ -182,7 +182,10 @@ final class Track: @unchecked Sendable {
     private let file: AVAudioFile
     private var origin: Date
     private var lastSound = Date.distantPast
-    var active: Bool { lock.withLock { Date.now.timeIntervalSince(lastSound) < 0.6 } }
+    private var peak: Float = 0
+    var level: Float {
+        lock.withLock { Date.now.timeIntervalSince(lastSound) < 0.6 ? min(1, peak.squareRoot() * 2) : 0 }
+    }
     func elapsed(at date: Date) -> TimeInterval { lock.withLock { max(0, date.timeIntervalSince(origin)) } }
 
     func skip(_ gap: TimeInterval) {
@@ -231,9 +234,12 @@ final class Track: @unchecked Sendable {
                 silence.frameLength = silence.frameCapacity
                 try? file.write(from: silence)
             }
-            if let samples = out.floatChannelData?[0],
-               UnsafeBufferPointer(start: samples, count: Int(out.frameLength)).contains(where: { abs($0) > 0.001 }) {
-                lastSound = .now
+            if let samples = out.floatChannelData?[0] {
+                let value = UnsafeBufferPointer(start: samples, count: Int(out.frameLength)).reduce(Float(0)) { max($0, abs($1)) }
+                if value > 0.001 {
+                    peak = value
+                    lastSound = .now
+                }
             }
             try? file.write(from: out)
         }

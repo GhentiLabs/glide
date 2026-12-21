@@ -30,7 +30,22 @@ struct SetupWindow: View {
         .id(step)
         .animation(Tokens.spring, value: step)
         .frame(width: 780, height: 500)
-        .background(Tokens.canvas)
+        .background {
+            Tokens.canvas.overlay(RadialGradient(colors: [Tokens.tintGraphic.opacity(0.09), .clear],
+                                                 center: .topTrailing, startRadius: 0, endRadius: 620))
+        }
+        .safeAreaInset(edge: .top, spacing: 18) {
+            GeometryReader { proxy in
+                Capsule().fill(.quaternary)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(LinearGradient(colors: [Tokens.iconTop, Tokens.tintGraphic, Tokens.tint],
+                                                      startPoint: .leading, endPoint: .trailing))
+                            .frame(width: proxy.size.width * CGFloat(step + 1) / 5)
+                    }
+            }
+            .frame(height: 5).padding(.horizontal, 48).padding(.top, 10)
+            .accessibilityHidden(true)
+        }
         .tint(Tokens.tint)
         .toolbar {
             if step > 0 {
@@ -39,8 +54,10 @@ struct SetupWindow: View {
                         .keyboardShortcut("[").help("Back")
                 }
             }
-            ToolbarItem(placement: .principal) { StepDots(step: step, count: 5) }
-                .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .principal) {
+                Text("Step \(step + 1) of 5").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 6) {
                     CaretMark(caret: Tokens.tintGraphic).frame(width: 15, height: 15)
@@ -52,25 +69,6 @@ struct SetupWindow: View {
             .sharedBackgroundVisibility(.hidden)
         }
         .onAppear { NSApp.activate() }
-    }
-}
-
-/// One segment a step; the current one is longer and the finished ones are dimmer.
-private struct StepDots: View {
-    let step: Int
-    let count: Int
-
-    var body: some View {
-        HStack(spacing: 5) {
-            ForEach(0..<count, id: \.self) { i in
-                Capsule()
-                    .fill(i == step ? AnyShapeStyle(Tokens.tint) : i < step ? AnyShapeStyle(Tokens.tint.opacity(0.45)) : AnyShapeStyle(.quaternary))
-                    .frame(width: i == step ? 22 : 6, height: 6)
-            }
-        }
-        .animation(Tokens.spring, value: step)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Step \(step + 1) of \(count)")
     }
 }
 
@@ -97,6 +95,7 @@ private struct StepPage<Title: View, Stage: View, Footer: View>: View {
                 .padding(.top, 20)
         }
         .padding(.horizontal, 100).padding(.top, 4).padding(.bottom, 28)
+        .buttonBorderShape(.capsule)
     }
 }
 
@@ -153,7 +152,7 @@ private struct PermissionsStep: View {
     var body: some View {
         StepPage(title: "Let Glide listen and type", subtitle: "Both are required.") {
             VStack(spacing: 0) {
-                SetupRow(symbol: "mic.fill", title: "Microphone", detail: "Glide listens only while you hold your hotkey.") {
+                SetupRow(symbol: "mic.fill", title: "Microphone", detail: "For dictation and meetings you choose to record.") {
                     Grant(done: app.hasMicrophone, label: "Allow", action: app.requestMicrophone)
                 }
                 Divider().padding(.leading, 76)

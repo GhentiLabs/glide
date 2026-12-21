@@ -11,7 +11,7 @@ import Testing
         track.skip(30)
         #expect(track.elapsed(at: now) == 0)
         track.append(tone(sampleRate: 48_000))
-        #expect(track.active)
+        #expect(track.level > 0.5)
         track.close()
         #expect(abs(try samples(url).count - 8_000) < 100)
     }

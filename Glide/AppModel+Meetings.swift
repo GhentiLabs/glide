@@ -64,7 +64,7 @@ extension AppModel {
     private func watchZoom(_ id: UUID, _ recorder: MeetingRecorder) async {
         while meeting?.meeting.id == id {
             try? await Task.sleep(for: .seconds(1))
-            guard meeting?.meeting.id == id, !meetingPaused, recorder.callActive, !recorder.microphoneActive,
+            guard meeting?.meeting.id == id, !meetingPaused, recorder.callLevel > 0, recorder.microphoneLevel == 0,
                   CallApps.active()?.prefix == "us.zoom.xos" else { continue }
             let time = recorder.elapsed
             if let name = await Task.detached(operation: { FieldContext.zoomSpeaker() }).value,
