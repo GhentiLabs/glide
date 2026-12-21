@@ -8,7 +8,11 @@ import CoreAudio
 public final class MeetingRecorder: @unchecked Sendable {
     public static let micFile = "mic.caf", callFile = "call.caf"
 
-    private let engine = AVAudioEngine()
+    /// Runs every start, stop and restart. Never the queue a device change is reported on: tearing the engine down there can deadlock.
+    private let control = DispatchQueue(label: "Glide meeting recorder", qos: .userInitiated)
+    // The properties down to `configObserver` are used only on `control`.
+    private var engine = AVAudioEngine()
+    private var recording = false
     private let mic: Track
     private let call: Track
     private var tap = AudioObjectID(kAudioObjectUnknown)
@@ -26,12 +30,11 @@ public final class MeetingRecorder: @unchecked Sendable {
 
     public func start() throws {
         do {
-            try startMic()
-            // A route change (AirPods connecting) stops the engine; start it again on the new device.
-            configObserver = NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-            ) { [weak self] _ in try? self?.startMic() }
-            try startTap()
+            try control.sync {
+                try startMic()
+                try startTap()
+                recording = true
+            }
         } catch {
             stop()
             throw error
@@ -39,30 +42,64 @@ public final class MeetingRecorder: @unchecked Sendable {
     }
 
     public func stop() {
-        configObserver.map(NotificationCenter.default.removeObserver)
+        control.sync {
+            recording = false
+            stopMic()
+            stopTap()
+            mic.close()
+            call.close()
+        }
+    }
+
+    /// Carries on after a device change, which stops the engine. AirPods leaving also take the output the tap is tied to.
+    private func restart() {
+        guard recording, !engine.isRunning else { return }
+        stopMic()
+        stopTap()
+        do {
+            try startMic()
+            try startTap()
+        } catch {
+            // The next device may not be ready yet, and a stopped engine reports no further changes. A new engine only now:
+            // freeing one with voice processing is itself reported as a device change, so doing it every time never settles.
+            stopMic()
+            // Outlives any report of a device change still being delivered, which must not be what frees it.
+            control.asyncAfter(deadline: .now() + 1) { [engine] in withExtendedLifetime(engine) {} }
+            engine = AVAudioEngine()
+            control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.restart() }
+        }
+    }
+
+    private func startMic() throws {
+        let input = engine.inputNode
+        try input.setVoiceProcessingEnabled(true)
+        // Echo cancellation turns other apps down by default, the call among them.
+        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self, control] _ in control.async { [weak self] in self?.restart() } }
+        // nil takes the node's current format, which a device change can alter between reading it and installing the tap.
+        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { [mic] buffer, _ in mic.append(buffer) }
+        engine.prepare()
+        try engine.start()
+    }
+
+    private func stopMic() {
+        guard let configObserver else { return }
+        NotificationCenter.default.removeObserver(configObserver)
+        self.configObserver = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+    }
+
+    private func stopTap() {
         if let procID {
             AudioDeviceStop(aggregate, procID)
             AudioDeviceDestroyIOProcID(aggregate, procID)
         }
         if aggregate != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregate) }
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
-        mic.close()
-        call.close()
-    }
-
-    private func startMic() throws {
-        let input = engine.inputNode
-        input.removeTap(onBus: 0)
-        engine.stop()
-        try input.setVoiceProcessingEnabled(true)
-        // Echo cancellation turns other apps down by default, the call among them.
-        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-        // nil takes the node's current format, which a device change can alter between reading it and installing the tap.
-        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { [mic] buffer, _ in mic.append(buffer) }
-        engine.prepare()
-        try engine.start()
+        (procID, aggregate, tap) = (nil, AudioObjectID(kAudioObjectUnknown), AudioObjectID(kAudioObjectUnknown))
     }
 
     private func startTap() throws {
@@ -96,8 +133,8 @@ public final class MeetingRecorder: @unchecked Sendable {
     }
 }
 
-/// One of the two files. Appended to from one audio thread only.
-private final class Track: @unchecked Sendable {
+/// One of the two files. Appended to from one audio thread at a time.
+final class Track: @unchecked Sendable {
     private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private let file: AVAudioFile
     private let origin: Date
@@ -117,7 +154,8 @@ private final class Track: @unchecked Sendable {
         lock.withLock {
             if converter?.inputFormat != buffer.format {
                 converter = AVAudioConverter(from: buffer.format, to: Self.format)
-                converter?.downmix = true
+                // Echo cancellation delivers the voice in the first of nine channels, and mixing those down gives silence.
+                if buffer.format.channelCount > 2 { converter?.channelMap = [0] } else { converter?.downmix = true }
             }
             guard let converter else { return }
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * 16_000 / buffer.format.sampleRate) + 32
