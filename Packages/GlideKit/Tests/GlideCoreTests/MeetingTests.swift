@@ -106,4 +106,23 @@ import Testing
         #expect(!Meeting.unnamed("Speaker of the House"))
         #expect(!Meeting.unnamed("Priya"))
     }
+
+    @Test func exportNamesAreSafeAndNeverShared() throws {
+        let noon = Date(timeIntervalSince1970: 1_797_854_400)  // 2026-12-21 12:00 UTC
+        func meeting(_ title: String, done: Bool = true) -> Meeting {
+            var meeting = Meeting(start: noon, app: "Import", title: title)
+            meeting.speakers = ["Priya"]
+            meeting.lines = [.init(speaker: 0, start: 0, end: 1, text: "Hello.")]
+            if done { meeting.transcribed = noon }
+            return meeting
+        }
+        let files = Meeting.files(
+            [meeting("Q1/Q2: plan"), meeting("Standup"), meeting("standup"), meeting("Standup 2"), meeting("Waiting", done: false)],
+            timeZone: try #require(TimeZone(identifier: "UTC")))
+        #expect(files.map(\.name) == [
+            "2026-12-21 Q1-Q2- plan.txt", "2026-12-21 Standup.txt", "2026-12-21 standup 2.txt", "2026-12-21 Standup 2 2.txt",
+        ])
+        #expect(files[0].text.hasPrefix("Q1/Q2: plan\n"))
+        #expect(files[0].text.hasSuffix("\n\nPriya: Hello.\n"))
+    }
 }

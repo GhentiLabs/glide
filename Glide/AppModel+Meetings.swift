@@ -1,3 +1,4 @@
+import AppKit
 import AudioCapture
 @preconcurrency import AVFoundation
 import Foundation
@@ -165,6 +166,24 @@ extension AppModel {
     }
 
     /// Makes the transcript again from the kept audio, split into `speakers` voices, or as many as Glide hears when nil.
+    /// Writes every transcript as a text file into a folder the user picks, then shows the folder. A file already there
+    /// with the same name is replaced, so exporting again updates the last export.
+    func exportMeetings() {
+        let panel = NSOpenPanel()
+        (panel.canChooseDirectories, panel.canChooseFiles, panel.canCreateDirectories) = (true, false, true)
+        panel.prompt = "Export"
+        panel.message = "Choose a folder for the transcripts."
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        do {
+            for file in Meeting.files(meetings.meetings) {
+                try file.text.write(to: folder.appendingPathComponent(file.name), atomically: true, encoding: .utf8)
+            }
+            NSWorkspace.shared.open(folder)
+        } catch {
+            bar.show(Toast(symbol: "exclamationmark.triangle", title: "Couldn't export the transcripts", message: error.localizedDescription, duration: 8))
+        }
+    }
+
     func redoSplit(_ id: UUID, speakers: Int?) {
         meetings.update(id) {
             $0.speakerCount = speakers

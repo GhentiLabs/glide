@@ -123,4 +123,18 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
         lines.map { "\(speakers.indices.contains($0.speaker) ? speakers[$0.speaker] : "Speaker \($0.speaker)"): \($0.text)" }
             .joined(separator: "\n")
     }
+
+    /// A text file for each transcribed meeting, for exporting them all to one folder. Names start with the day, are
+    /// safe as file names, and differ even where the disk ignores case.
+    public static func files(_ meetings: [Meeting], timeZone: TimeZone = .current) -> [(name: String, text: String)] {
+        var taken = Set<String>()
+        return meetings.filter { $0.transcribed != nil }.map { meeting in
+            let day = meeting.start.formatted(Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day())
+            let base = String("\(day) \(meeting.name.prefix(120))".map { "/:".contains($0) || $0.isNewline ? "-" : $0 })
+            var name = base, copy = 1
+            while !taken.insert(name.lowercased()).inserted { (copy, name) = (copy + 1, "\(base) \(copy + 1)") }
+            let when = meeting.start.formatted(Date.FormatStyle(date: .long, time: .shortened, timeZone: timeZone))
+            return ("\(name).txt", "\(meeting.name)\n\(when)\n\n\(meeting.plainText)\n")
+        }
+    }
 }

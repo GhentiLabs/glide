@@ -19,6 +19,9 @@ struct MeetingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Meetings") {
                         if app.meeting != nil { Button("Stop Recording", systemImage: "stop.circle") { app.stopMeeting() } }
+                        if app.meetings.meetings.contains(where: { $0.transcribed != nil }) {
+                            Button("Export All…", systemImage: "square.and.arrow.up") { app.exportMeetings() }
+                        }
                         Menu("New", systemImage: "plus") {
                             Button("Record a Call", systemImage: "phone") { app.startMeeting(nil) }.disabled(app.meeting != nil)
                             Button("Record in Person", systemImage: "person.3") { app.startMeeting(nil, room: true) }.disabled(app.meeting != nil)
