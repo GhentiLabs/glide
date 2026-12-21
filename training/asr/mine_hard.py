@@ -28,6 +28,7 @@ def main():
     p.add_argument("model")
     p.add_argument("manifest")
     p.add_argument("--out", help="write misses here as a NeMo manifest")
+    p.add_argument("--transcripts", help="write what the model heard here, for build_cleanup.py requests --speech")
     p.add_argument("--teachers", nargs="*", default=[], help="teacher_labels.py transcripts")
     p.add_argument("--sample", type=int, help="score a random subset of this many clips")
     p.add_argument("--seed", type=int, default=0)
@@ -41,6 +42,9 @@ def main():
     model = fluid_speech.load(a.model)
     hyps = [h.text for h in model.transcribe([r["audio_filepath"] for r in rows], batch_size=a.batch_size, num_workers=a.workers, verbose=False)]
 
+    if a.transcripts:
+        with open(a.transcripts, "w") as f:
+            f.writelines(json.dumps({"id": r["audio_filepath"], "text": h}) + "\n" for r, h in zip(rows, hyps))
     ref_words = sum(len(norm_words(r["text"])) for r in rows)
     errors = sum(wer(h, r["text"]) * len(norm_words(r["text"])) for h, r in zip(hyps, rows))
     if a.out:

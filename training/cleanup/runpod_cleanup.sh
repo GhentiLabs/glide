@@ -1,47 +1,72 @@
 #!/usr/bin/env bash
-# Cleanup-model run on one RunPod GPU: for each model, SFT then GRPO, then score base, SFT and GRPO on the test
-# split. Checkpoints go to the container disk (the Trainer keeps optimizer state); only finished models are copied
-# to the network volume. Each step skips itself if its output exists, so rerunning resumes.
-#   HF_TOKEN=... nohup bash cleanup/runpod_cleanup.sh qwen minicpm > /workspace/logs/cleanup.log 2>&1 &
+# The whole cleanup-model run on one RunPod GPU (RTX PRO 6000, 96 GB): our recognizer on public speech, two passes of teacher
+# rewrites, the data, then a fine-tune of each model scored on the made-up test set. Nothing comes from the Mac: the code is the
+# public repo and the data is public. Each step skips itself if its output exists, so rerunning resumes; data and finished models
+# go to the network volume, everything else to the container disk.
+#   HF_TOKEN=... nohup bash cleanup/runpod_cleanup.sh > /workspace/logs/cleanup.log 2>&1 &
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-WORK=/root/cleanup; OUT=/workspace/cleanup
+W=/root/cleanup; OUT=/workspace/cleanup2; TEACHER=Qwen/Qwen4-35B-A3B-FP8
 export HF_HOME=/root/hf
-mkdir -p "$WORK" "$OUT" /workspace/logs
+mkdir -p "$W" "$OUT" /workspace/logs
 step() { echo "=== $(date -u +%H:%M:%S) $*"; }
-
-step env
-if [ ! -x /root/trl/bin/python ]; then
-  pip install -q --break-system-packages uv  # the image's system Python refuses plain pip installs
-  uv venv -q --python 3.12 /root/trl
-  uv pip install -q --python /root/trl/bin/python "trl[vllm]" datasets accelerate flash-linear-attention
-fi
-source /root/trl/bin/activate
-python -c "import trl, vllm, torch; print('trl', trl.__version__, 'vllm', vllm.__version__, 'torch', torch.__version__)"
-cd "$WORK"
-
-step smoke
-[ -f smoke.ok ] || {
-  python "$here/sft.py" --model qwen --max_steps 3 --bs 4 --sft_rows 256 --out smoke-sft
-  python "$here/grpo.py" --model qwen --init smoke-sft --out smoke-grpo --max_steps 1 --prompts 16 --G 4
-  rm -rf smoke-sft smoke-grpo; touch smoke.ok
+make_env() {  # name, packages
+  local env=/root/$1; shift
+  [ -f "$env/ok" ] || { uv venv -q --python 3.12 "$env"; uv pip install -q --python "$env/bin/python" "$@"; touch "$env/ok"; }
 }
 
-for m in "$@"; do
+step env
+pip install -q --break-system-packages uv  # the image's system Python refuses plain pip installs
+make_env teacher vllm openai num2words pyarrow
+make_env train trl datasets accelerate flash-linear-attention
+cd "$W"
+
+step smoke  # the training script on the real model, before anything that takes long
+[ -f smoke.ok ] || {
+  /root/teacher/bin/python "$here/../build_cleanup.py" --docs 300 --out smoke build
+  /root/train/bin/python "$here/sft.py" --model qwen --data smoke/data --out smoke-sft --max_steps 20
+  /root/train/bin/python "$here/eval.py" smoke-sft --limit 16
+  rm -rf smoke smoke-sft; touch smoke.ok
+}
+
+step speech
+[ -f "$OUT/speech.jsonl" ] || (
+  source "$here/../asr/nemo_env.sh"
+  hf download Stelath/glide-asr-en --repo-type dataset --local-dir yodas --include "data/train/yodas_granary-000[0-5]*-00.parquet"
+  python "$here/../asr/prepare_manifests.py" yodas yodas-clips
+  python "$here/../asr/mine_hard.py" FluidVoice-Labs/fluid-speech-pro yodas-clips/train.jsonl --transcripts speech.jsonl
+  mv speech.jsonl "$OUT/"
+)
+
+step teacher
+build() { /root/teacher/bin/python "$here/../build_cleanup.py" --out "$OUT" "$@"; }
+[ -f "$OUT/teacher.done" ] || (
+  source /root/teacher/bin/activate
+  [ -f "$OUT/requests-1.jsonl" ] || build requests --speech "$OUT/speech.jsonl"
+  vllm serve "$TEACHER" --port 8000 --trust-remote-code --max-model-len 4096 --max-num-seqs 256 --gpu-memory-utilization 0.9 \
+    --limit-mm-per-prompt '{"image": 0, "video": 0}' > /workspace/logs/vllm.log 2>&1 &
+  pid=$!; trap 'kill $pid' EXIT
+  until curl -sf localhost:8000/health > /dev/null; do
+    kill -0 $pid 2> /dev/null || { echo "vllm died, see logs/vllm.log"; exit 1; }
+    sleep 10
+  done
+  python "$here/teacher.py" "$OUT/requests-1.jsonl" "$OUT/rewrites-1.jsonl" --model "$TEACHER"
+  build restyle "$OUT/rewrites-1.jsonl"
+  python "$here/teacher.py" "$OUT/requests-2.jsonl" "$OUT/rewrites-2.jsonl" --model "$TEACHER"
+  touch "$OUT/teacher.done"
+)
+
+step data
+[ -f "$OUT/data/train.parquet" ] || build build --rewrites "$OUT/rewrites-1.jsonl" "$OUT/rewrites-2.jsonl"
+
+for m in qwen qwen2b; do  # the small one first: its score says whether the data works before the bigger one costs anything
   step "sft $m"
-  [ -f "$OUT/$m-cleanup-sft/config.json" ] || {
-    python "$here/sft.py" --model "$m"
-    mkdir -p "$OUT/$m-cleanup-sft"  # final weights only; checkpoint-* dirs hold optimizer state
-    find "$m-cleanup-sft" -maxdepth 1 -type f -exec cp {} "$OUT/$m-cleanup-sft/" \;
-  }
-  step "grpo $m"
-  [ -f "$OUT/$m-cleanup-grpo/config.json" ] || {
-    python "$here/grpo.py" --model "$m" --init "$OUT/$m-cleanup-sft"
-    mkdir -p "$OUT/$m-cleanup-grpo"  # final weights only; checkpoint-* dirs hold optimizer state
-    find "$m-cleanup-grpo" -maxdepth 1 -type f -exec cp {} "$OUT/$m-cleanup-grpo/" \;
+  [ -f "$OUT/$m-sft/config.json" ] || {
+    /root/train/bin/python "$here/sft.py" --model "$m" --data "$OUT/data" --out "$m-sft"
+    mkdir -p "$OUT/$m-sft"  # final weights only; checkpoint-* folders hold optimizer state
+    find "$m-sft" -maxdepth 1 -type f -exec cp {} "$OUT/$m-sft/" \;
   }
   step "eval $m"
-  base=$(python -c "import sys; sys.path.insert(0, '$here'); from common import MODELS; print(MODELS['$m'])")
-  python "$here/eval.py" "$base" "$OUT/$m-cleanup-sft" "$OUT/$m-cleanup-grpo" | tee -a "$OUT/eval.txt"
+  /root/train/bin/python "$here/eval.py" "$OUT/$m-sft" | tee "$OUT/$m-eval.txt"
 done
 step done

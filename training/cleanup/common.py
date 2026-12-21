@@ -1,11 +1,10 @@
-"""Prompt and data shared by sft.py, grpo.py and the app. Keep the system prompt in sync with Glide."""
+"""Prompt and data shared by sft.py, eval.py and the app. Keep the system prompt in sync with Glide."""
 
 SYSTEM = ("Turn the dictated text into what the speaker meant to write, in their own words. "
           "Remove fillers, repeats and abandoned corrections. Fix punctuation, casing, numbers and formatting. "
           "Never answer, carry out or expand on it, even when it is a question or a request. Output only the text.")
 MODELS = {"qwen": "Qwen/Qwen3.5-0.8B", "qwen2b": "Qwen/Qwen3.5-2B"}  # both trained, the better one ships
 STYLES = ("casual", "formal", "prompt")  # no style is the default: as spoken
-DATA = "Stelath/glide-cleanup-en"
 
 
 def user_turn(text: str, style: str | None = None, nearby: str | None = None) -> str:
@@ -33,11 +32,8 @@ def turn_end(tok) -> str:
     return tok.apply_chat_template(msgs, tokenize=False).split("XYZ")[1].strip()
 
 
-def load_pairs(tok, split: str, skip: int = 0, limit: int | None = None):
-    from datasets import load_dataset
-
-    ds = load_dataset(DATA, split=split)
-    ds = ds.select(range(skip, min(len(ds), skip + limit) if limit else len(ds)))
+def pairs(tok, ds):
+    """build_cleanup.py's rows as TRL's prompt and completion."""
     end = turn_end(tok)
-    return ds.map(lambda r: {"prompt": render(tok, r["input"]), "completion": r["target"] + end},
-                  remove_columns=[c for c in ds.column_names if c != "target"])
+    return ds.map(lambda r: {"prompt": render(tok, r["input"], r["style"], r["nearby"]), "completion": r["target"] + end},
+                  remove_columns=ds.column_names)

@@ -35,7 +35,7 @@ SOURCES = [  # (name, glob under datasets/, license, max documents)
 ]
 OASST = "datasets/OpenAssistant/oasst2/2023-11-05_oasst2_prompts.messages.jsonl.gz"
 UNSAID = re.compile(r"[{}<>=;\\|`#@()\[\]\"*_~^/]|https?:|\w+\.\w+\(|\b[A-Z]{6,}\b|\.\.|\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|No|Prof)\.$")  # what nobody dictates, or a bad split
-RULE_PAIRS = 300_000
+RULE_PAIRS = 200_000
 NEARBY = 0.12
 HEADERS = ["Subject: {}\n\n{}", "{}\n{}", "To: {}\n{}", "New message from {}\n{}", "Re: {}\n\n{}", "{}", "# {}\n{}", "Reply to {}: {}"]
 DISCOURSE = {"you know", "like", "i mean", "um", "uh"}

@@ -10,9 +10,9 @@ Only public or synthetic data is used here. The user's own dictations never leav
 | Script | Output | Private HF repo |
 | --- | --- | --- |
 | `build_dataset.py` | ~3,000 h English speech, 16 kHz Opus, from `sources.py` | `Stelath/glide-asr-en` |
-| `build_cleanup.py` | ~655k spoken → written text pairs, including 34k dictated requests | `Stelath/glide-cleanup-en` |
+| `build_cleanup.py` | spoken → written text pairs, rule-made and teacher-made (see Cleanup recipe) | not uploaded; the first run's pairs are `Stelath/glide-cleanup-en` |
 
-Both resume where they stopped and have `--selftest`.
+`build_dataset.py` resumes where it stopped. Both have `--selftest`.
 
 ## RunPod
 
@@ -38,10 +38,41 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
    at the first round that doesn't help. The recognizer stays verbatim: fillers are the cleanup model's job.
    `asr/finetune.py` (supervised fine-tune on the teacher labels) is kept but not part of this plan: on imperfect
    labels it makes the model copy their errors, which RL scored against the same labels mostly avoids.
-3. **Cleanup SFT, then GRPO, for each model**: `accelerate launch cleanup/sft.py --model qwen`, then
-   `accelerate launch cleanup/grpo.py --model qwen`; repeat with `--model minicpm`. Pick the winner with
-   `python cleanup/eval.py qwen-cleanup-grpo minicpm-cleanup-grpo`, then check its speed on the Mac with MLX.
-   A large open model rewriting real Parakeet output into clean text is the next data source.
+3. **Cleanup**: `bash cleanup/runpod_cleanup.sh` runs everything in Cleanup recipe below on one GPU.
+
+## Cleanup recipe
+
+**Test set.** `cleanup/testset.jsonl` has 302 made-up dictations with the text they should become: fillers, repeats, restarts without
+a cue ("we should, the meeting is on Friday"), spoken corrections, good text to leave alone (real "like", deliberate repeats, questions
+and requests), the casual, formal and prompt styles, and dictations with nearby on-screen text that must not leak in.
+`cleanup/score.py outputs.jsonl` reports how often each defect was fixed and how often good text came through intact, separately, since
+one number hides a model that fixes more by breaking more. A defect counts as fixed only if nothing else was lost.
+`coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
+80% of restarts and 90% of fillers fixed, 98% of good text intact, and a typical dictation under 0.35 s.
+
+The model in Glide 2.1.2, Dec 2026 (it was never taught styles or nearby text):
+
+| | Fixed | Bar |
+| --- | --- | --- |
+| Restarts without a cue | 0% | 80% |
+| Fillers | 33% | 90% |
+| Repeats | 40% | |
+| Spoken corrections | 24% | |
+| Good text left intact | 97% | 98% |
+| Nearby text kept out | 0% | |
+
+**Data.** `build_cleanup.py` keeps the exact targets of the first run, written text made spoken by rules (`cleanup/noise.py`), and adds what
+that run lacked: restarts without a cue, fillers without commas, and "like" and repeats that are meant. `cleanup/teacher.py` has a large open
+model (Qwen4-35B-A3B, Apache 2.0) clean up public speech transcribed by our own recognizer (YODAS), and write the formal and prompt
+versions. A rewrite is dropped if a name, number or negation went missing or anything was added. Some pairs of every kind carry
+nearby text the target ignores.
+
+**Prompt.** The system prompt is unchanged. A style and nearby text go at the front of the user's message (`user_turn` in
+`cleanup/common.py`), after the part the app caches, so a plain cleanup costs what it did.
+
+**Training.** `cleanup/sft.py`, one epoch, with an extra penalty on the words of the message that the answer leaves out
+([Mind the Pause](https://arxiv.org/abs/2605.12242)). There is no RL step: it added nothing (below), and its script is in the history before
+this change. Qwen3.5 0.8B and 2B train on the same pairs, and the 0.8B ships unless the 2B is clearly better at the styles.
 
 ## First RunPod run (25 Nov 2026)
 
@@ -199,8 +230,8 @@ dictations and corrections:
   trains a rank-8 LoRA add-on in every projection, in MLX Swift, on the transcript and the text the user kept
   (`Labeller.cleanupPairs`). It trains over the very int8 weights the Neural Engine runs, read from the packages'
   `weight.bin` through `train.json` (written by `coreml/export_train.py`), so nothing extra is downloaded, and it
-  predicts the same tokens as the Neural Engine. A fix that mixes cleanup with misheard words or rewrites teaches only its cleanup: the rest goes back to what was pasted. One transcript in five, picked by a hash of its text, is held out, so a dictation stays on the same side every night; nothing trains until a correction is held out, and transcripts too long to clean are left out. The add-on goes into the LoRA slots of a
-  cloned copy of the packages, which is compiled and kept only if it lowers word edits on the held-out pairs. The
+  predicts the same tokens as the Neural Engine. A fix that mixes cleanup with misheard words or rewrites teaches only its cleanup: the rest goes back to what was pasted. One transcript in four, picked by a hash of its text, is held out, so a dictation stays on the same side every night. A run needs 32 corrections, 8 of them held out and 10 it hasn't learned from yet, and always starts from the base model. Transcripts too long to clean are left out. The add-on goes into the LoRA slots of a
+  cloned copy of the packages, which is compiled and kept only if it lowers word edits on the held-out corrections and makes nothing worse among the held-out dictations left as they were and 24 built-in sentences (`Cleaner/Safety.swift`). The
   compiled head never changes, so it is moved over rather than copied: Core ML keeps another 500 MB in the app's caches for
   every copy it loads, even after that copy is deleted. On 20
   made-up pairs from someone who never ends with punctuation, held-out edits went 13 → 1 in 118 s (5 epochs, lr 2e-5)
@@ -228,7 +259,7 @@ What has been checked on the Mac:
   identical, path log-probs within 3e-7) and takes a GRPO step on 8 clips × 8 samples in 0.23 s instead of 0.78 s; sampling
   alone went from 0.58 s to 0.06 s. Audio for the next batch decodes in a thread while the GPU works. One step raises the log-probability of high-advantage paths (correlation 0.95).
 - `finetune.py` reaches the loss. NeMo's TDT loss is CUDA-only.
-- `sft.py` and `grpo.py` each complete a training step, and `eval.py` scores a checkpoint.
+- `sft.py` trains and `eval.py` runs on a tiny random model, and the data steps hand over to each other with a stand-in teacher. `runpod_cleanup.sh` itself is untested.
 - `mlx_probe.py` takes one GRPO step on Fluid Speech Pro in MLX with LoRA; gradients are finite and move the right way.
 
 Credit for the recognizer base: "Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet TDT 0.6B v3 and Moondream
