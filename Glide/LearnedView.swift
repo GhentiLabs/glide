@@ -34,7 +34,6 @@ struct LearnedView: View {
             }
             .pageInsets().frame(maxWidth: Tokens.contentWidth).frame(maxWidth: .infinity)
         }
-        .onDisappear { app.player.stop() }
         .alert("Add a word", isPresented: $adding) {
             TextField("Name or term", text: $draft)
             Button("Cancel", role: .cancel) { draft = "" }
@@ -167,6 +166,7 @@ private struct FixesSection: View {
                 .card(padding: 6)
             }
         }
+        .onDisappear { app.player.stop() }
     }
 
 }
