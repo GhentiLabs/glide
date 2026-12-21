@@ -15,7 +15,15 @@ import Testing
     @Test func passesTextThroughUntilLoaded() async {
         let cleaner = Cleaner(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         #expect(await cleaner.clean("") == "")
-        #expect(await cleaner.clean("um send it friday") == "um send it friday")
+        #expect(await cleaner.clean("um send it friday") == "send it friday")
+    }
+
+    @Test func hesitationsAndLiteralMentions() {
+        #expect(Cleaner.removingHesitations("Um, send uh um the report.") == "send the report.")
+        #expect(Cleaner.removingHesitations("Uh, um.") == "")
+        #expect(Cleaner.removingHesitations("I like plums and hummus.") == "I like plums and hummus.")
+        #expect(Cleaner.removingHesitations("Say uh and um.") == "Say uh and um.")
+        #expect(Cleaner.removingHesitations("Count “um” and the uhs and ums.") == "Count “um” and the uhs and ums.")
     }
 
     @Test func longDictationsSplitIntoRunsOfWholeSentences() {

@@ -37,12 +37,34 @@ public actor Cleaner {
 
     /// `text` cleaned up, or `text` as it is. A dictation too long for the model's cache is cleaned a few sentences at a time.
     public func clean(_ text: String) async -> String {
-        guard let engine else { return text }
-        return Self.chunks(text, fitting: { (try? engine.fits($0)) == true }).map { chunk in
-            // On an empty transcript the model makes up a sentence.
-            guard Self.hasWords(chunk), let output = try? engine.generate(chunk), Self.accepts(output, for: chunk) else { return chunk }
-            return output
+        let chunks = engine.map { engine in Self.chunks(text, fitting: { (try? engine.fits($0)) == true }) } ?? [text]
+        return chunks.compactMap { chunk -> String? in
+            let input = Self.removingHesitations(chunk)
+            guard !input.isEmpty else { return nil }
+            guard let engine, Self.hasWords(input), let output = try? engine.generate(chunk),
+                  Self.accepts(output, for: chunk) else { return input }
+            // Do not let the model erase a literal example the speaker was discussing.
+            let cleaned = Self.removingHesitations(output)
+            if cleaned.isEmpty || input.matches(of: Self.hesitation).count > cleaned.matches(of: Self.hesitation).count { return input }
+            return cleaned
         }.joined(separator: " ")
+    }
+
+    private static var hesitation: Regex<Substring> { /(?i)\b(?:uh+|um+|uhm+)\b/ }
+
+    static func removingHesitations(_ text: String) -> String {
+        guard text.contains(hesitation) else { return text }
+        var result = text
+        for match in text.matches(of: hesitation).reversed() {
+            let before = text[..<match.range.lowerBound], after = text[match.range.upperBound...]
+            if before.suffix(60).contains(/(?i)(?:["“‘']|\b(?:say|said|saying|type|write|word|words|about|called|literal|include|remove|filler|fillers|an|every|count|of)\s+)(?:(?:uh+|um+|uhm+)[, ]+(?:and |or )?)?$/)
+                || after.contains(/(?i)^(?:["”’']|\s+(?:means|is a filler|and ums?\b|and uhs?\b))/)
+                || before.last == "-" || after.first == "-" { continue }
+            var end = match.range.upperBound
+            while end < text.endIndex, ",.?! ".contains(text[end]) { end = text.index(after: end) }
+            result.removeSubrange(match.range.lowerBound..<end)
+        }
+        return result.trimmingCharacters(in: .whitespaces)
     }
 
     /// `text` whole if it fits, else its sentences packed in order into runs that fit. A sentence too long on its own stays

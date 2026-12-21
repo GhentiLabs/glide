@@ -95,6 +95,12 @@ import Testing
         #expect(Labeller.label(raw: pasted, pasted: pasted, final: Labeller.withoutAppended(pasted: pasted, final: pasted + " https://example.com")).isEmpty)
     }
 
+    @Test func addedContextIsNotACorrection() {
+        #expect(Labeller.withoutAppended(pasted: "Ship it.", final: "Please ship it tomorrow.") == "Ship it.")
+        #expect(Labeller.withoutAppended(pasted: "Ship pie torch now.", final: "Note: Ship PyTorch now. Thanks!") == "Ship PyTorch now.")
+        #expect(kinds("Please send the report.", "Please send the support.") == [.rewrite])
+    }
+
     @Test func aFixedLastWordKeepsWhatFollows() {
         let pasted = "Shipping the upgrade after lunch."
         let final = "Shipping the upgrade after dinner. See https://example.com"
