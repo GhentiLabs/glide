@@ -22,53 +22,56 @@ import Testing
     }
 
     /// Made-up days, so the held-out split has different transcripts to work with.
-    private static let days = (1...60).map { "day \($0)" }
+    private static let days = (1...200).map { "day \($0)" }
 
-    /// `count` corrections, the first held out and the rest trained on.
-    private func corrections(_ count: Int) -> [DictationRecord] {
-        let held = Self.days.first { Labeller.isHeldOut("Could we move uh the standup to \($0)?") }!
+    /// `count` corrections, the first `heldOut` of them held out and the rest trained on.
+    private func corrections(_ count: Int = 32, heldOut: Int = 8) -> [DictationRecord] {
+        let held = Self.days.filter { Labeller.isHeldOut("Could we move uh the standup to \($0)?") }
         let trained = Self.days.filter { !Labeller.isHeldOut("Could we move uh the standup to \($0)?") }
-        return ([held] + trained.prefix(count - 1)).enumerated().map { restored($1, at: $0) }
+        return (held.prefix(heldOut) + trained.prefix(count - heldOut)).enumerated().map { restored($1, at: $0) }
     }
 
     @Test func restoredWordsTeachTheCleanupModel() {
         #expect(restored("Thursday", at: 0).diff.map(\.kind) == [.restored, .formatting])
-        let pairs = Labeller.cleanupPairs(from: corrections(5), isMisspelled: { _ in false })
-        #expect(pairs.count == 5)
+        let pairs = Labeller.cleanupPairs(from: corrections(), isMisspelled: { _ in false })
+        #expect(pairs.count == 32)
         #expect(pairs[0].input == "Could we move uh the standup to \(pairs[0].input.dropFirst(32))")
         #expect(pairs.allSatisfy { $0.target == $0.input.replacingOccurrences(of: "uh ", with: "") })
-        #expect(pairs.filter(\.heldOut).count == 1)
+        #expect(pairs.filter(\.heldOut).count == 8)
     }
 
     @Test func onlyANewOrRefixedCorrectionHasANewFingerprint() {
         let kept = record("Ship it on Friday.", pasted: "Ship it on Friday.", final: nil, at: 100)
-        let before = Labeller.cleanupPairs(from: corrections(5) + [kept], isMisspelled: { _ in false })
-        #expect(before.filter(\.corrected).count == 5)
-        let first = before[0]
-        #expect(Labeller.fingerprint(first.id, target: first.target) != Labeller.fingerprint(first.id, target: first.target + "!"))
-        #expect(Labeller.fingerprint(first.id, target: first.target) != Labeller.fingerprint(kept.id, target: first.target))
+        let before = Labeller.cleanupPairs(from: corrections() + [kept], isMisspelled: { _ in false })
+        #expect(before.filter(\.corrected).count == 32)
+        let first = before[0], learned = Labeller.fingerprint(first.id, target: first.target, model: "a")
+        #expect(learned == Labeller.fingerprint(first.id, target: first.target, model: "a"))
+        #expect(learned != Labeller.fingerprint(first.id, target: first.target + "!", model: "a"))
+        #expect(learned != Labeller.fingerprint(kept.id, target: first.target, model: "a"))
+        // A new base model starts with nothing learned, so every correction counts again.
+        #expect(learned != Labeller.fingerprint(first.id, target: first.target, model: "b"))
     }
 
     @Test func tooFewCorrectionsTrainNothing() {
-        #expect(Labeller.cleanupPairs(from: corrections(4), isMisspelled: { _ in false }).isEmpty)
+        #expect(Labeller.cleanupPairs(from: corrections(31), isMisspelled: { _ in false }).isEmpty)
     }
 
-    @Test func nothingTrainsUntilACorrectionIsHeldOut() {
-        // The run could never show it helped, so it isn't worth the GPU time.
-        let trained = Self.days.filter { !Labeller.isHeldOut("Could we move uh the standup to \($0)?") }.prefix(8)
-        #expect(Labeller.cleanupPairs(from: trained.enumerated().map { restored($1, at: $0) }, isMisspelled: { _ in false }).isEmpty)
+    @Test func nothingTrainsUntilEnoughCorrectionsAreHeldOut() {
+        // With fewer, one word decides whether the run is kept.
+        #expect(Labeller.cleanupPairs(from: corrections(60, heldOut: 7), isMisspelled: { _ in false }).isEmpty)
+        #expect(Labeller.cleanupPairs(from: corrections(60, heldOut: 8), isMisspelled: { _ in false }).count == 60)
     }
 
     @Test func aDictationStaysOnItsSideAsHistoryGrows() {
-        let first = Labeller.cleanupPairs(from: corrections(5), isMisspelled: { _ in false })
-        let later = Labeller.cleanupPairs(from: corrections(12), isMisspelled: { _ in false })
+        let first = Labeller.cleanupPairs(from: corrections(), isMisspelled: { _ in false })
+        let later = Labeller.cleanupPairs(from: corrections(50, heldOut: 12), isMisspelled: { _ in false })
         for pair in first { #expect(later.first { $0.input == pair.input }?.heldOut == pair.heldOut) }
     }
 
     @Test func transcriptsTooLongToCleanAreLeftOut() {
         let long = restored("the day after the one after next", at: 100)
-        let pairs = Labeller.cleanupPairs(from: corrections(5) + [long], isMisspelled: { _ in false }, fits: { !$0.contains("after next") })
-        #expect(pairs.count == 5)
+        let pairs = Labeller.cleanupPairs(from: corrections() + [long], isMisspelled: { _ in false }, fits: { !$0.contains("after next") })
+        #expect(pairs.count == 32)
     }
 
     @Test func misheardRewrittenAndExcludedRecordsAreLeftOut() {
@@ -77,8 +80,8 @@ import Testing
         let rewrite = record("Send the deck.", pasted: "Send the deck.", final: "Please send the slides to the whole team by noon.", at: 11)
         var excluded = restored("Friday", at: 12)
         excluded.excluded = true
-        let pairs = Labeller.cleanupPairs(from: corrections(5) + [misheard, rewrite, excluded], isMisspelled: { _ in false })
-        #expect(pairs.count == 5)
+        let pairs = Labeller.cleanupPairs(from: corrections() + [misheard, rewrite, excluded], isMisspelled: { _ in false })
+        #expect(pairs.count == 32)
     }
 
     @Test func aMixedFixTeachesOnlyItsCleanup() {
@@ -87,7 +90,7 @@ import Testing
                            final: "So tell Diana the build is green.", at: 50)
         #expect(mixed.diff.map(\.kind) == [.cleanup, .rewrite, .formatting])
         #expect(Labeller.teachableTarget(mixed) == "So tell Dana the build is green.")
-        let pairs = Labeller.cleanupPairs(from: corrections(5) + [mixed], isMisspelled: { _ in false })
+        let pairs = Labeller.cleanupPairs(from: corrections() + [mixed], isMisspelled: { _ in false })
         #expect(pairs.last?.target == "So tell Dana the build is green.")
     }
 
@@ -104,10 +107,10 @@ import Testing
     }
 
     @Test func keptDictationsAreMixedInNewestFirstAndCapped() {
-        let kept = (100..<120).map { record("Ship it on Friday \($0).", pasted: "ship it on Friday \($0).", final: nil, at: $0) }
-        let pairs = Labeller.cleanupPairs(from: kept + corrections(5), isMisspelled: { _ in false })
-        #expect(pairs.count == 15)  // 5 corrections and 10 kept dictations
-        #expect(pairs.last?.target == "Ship it on Friday 119.")  // pasted mid-sentence, so the capital comes back
-        #expect(pairs.map(\.input).prefix(5).allSatisfy { $0.hasPrefix("Could") })  // oldest first
+        let kept = (100..<200).map { record("Ship it on Friday \($0).", pasted: "ship it on Friday \($0).", final: nil, at: $0) }
+        let pairs = Labeller.cleanupPairs(from: kept + corrections(), isMisspelled: { _ in false })
+        #expect(pairs.count == 96)  // 32 corrections and 64 kept dictations
+        #expect(pairs.last?.target == "Ship it on Friday 199.")  // pasted mid-sentence, so the capital comes back
+        #expect(pairs.map(\.input).prefix(32).allSatisfy { $0.hasPrefix("Could") })  // oldest first
     }
 }

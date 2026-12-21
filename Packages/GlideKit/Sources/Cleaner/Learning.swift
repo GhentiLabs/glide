@@ -12,17 +12,21 @@ extension Cleaner {
         public let id: UUID?
         /// Judges the add-on instead of teaching it.
         public let heldOut: Bool
-        public init(input: String, target: String, id: UUID? = nil, heldOut: Bool = false) {
-            (self.input, self.target, self.id, self.heldOut) = (input, target, id, heldOut)
+        /// The user fixed this one; otherwise they left it as it was pasted.
+        public let corrected: Bool
+        public init(input: String, target: String, id: UUID? = nil, heldOut: Bool = false, corrected: Bool = true) {
+            (self.input, self.target, self.id, self.heldOut, self.corrected) = (input, target, id, heldOut, corrected)
         }
     }
 
-    /// Word edits from the model's output to the kept text, summed over the held-out pairs.
     public struct Report: Sendable, Codable {
         public let trained: Int
         public let heldOut: Int
+        /// Word edits from what gets pasted to the text the user kept, summed over the held-out corrections.
         public let before: Int
         public let after: Int
+        /// Held-out dictations the user left alone, and safety sentences, that the add-on made worse. Nil in runs from before 2.2.
+        public let broken: Int?
         /// Mean training loss of each epoch. Falling means it is learning your examples.
         public let epochLosses: [Float]
         /// Loss on the held-out pairs with the base model and with the new add-on. Falling means what it learned carries over
@@ -31,7 +35,7 @@ extension Cleaner {
         public let heldOutLossAfter: Float
         /// Training pairs whose loss stayed high while the rest fell: likely mistakes, or fixes that disagree with the rest.
         public let hardToLearn: [UUID]
-        public var kept: Bool { after < before }
+        public var kept: Bool { after < before && broken ?? 0 == 0 }
     }
 
     /// Why a run ended without a result.
@@ -57,8 +61,8 @@ extension Cleaner {
     /// 1e-3 and 1e-4 diverge with an add-on in every layer (training/README.md, training probe).
     static let learningRate: Float = 2e-5
 
-    /// Trains a fresh add-on on `pairs` and keeps it only if it beats the current model on held-out pairs, so a bad
-    /// night changes nothing. Ends early once `shouldStop` gives a reason.
+    /// Trains a fresh add-on on `pairs`, always from the base model and never from the last add-on, and keeps it only if the
+    /// held-out corrections need fewer fixes than now and nothing that was fine got worse. Ends early once `shouldStop` gives a reason.
     public func learn(from pairs: [Pair], shouldStop: @escaping @Sendable () -> Stop?) async -> Result<Report, Stop> {
         guard let engine, !learning else { return .failure(.failed) }
         learning = true
@@ -68,7 +72,10 @@ extension Cleaner {
         defer { try? FileManager.default.removeItem(at: staging) }
         let checkStop: @Sendable () throws -> Void = { if let reason = shouldStop() { throw reason } }
         do {
-            let before = try Self.edits(heldOut, engine, checkStop: checkStop)
+            let measure = { (engine: NeuralEngine) in
+                (heldOut: try Self.edits(heldOut, engine, checkStop: checkStop), safety: try Self.edits(Self.safety, engine, wordsOnly: true, checkStop: checkStop))
+            }
+            let before = try measure(engine)
             let tokenize = { (pair: Pair) in (prompt: try engine.promptIDs(pair.input), answer: engine.tokens(pair.target + "<|im_end|>")) }
             let examples = try train.map(tokenize), heldOutExamples = try heldOut.map(tokenize)
             let epochLosses: [Float], heldOutLoss: (before: Float, after: Float), hardToLearn: [UUID]
@@ -93,7 +100,10 @@ extension Cleaner {
             }
             try checkStop()
             let tuned = try await NeuralEngine(directory: staging, head: engine.head)
-            let report = Report(trained: train.count, heldOut: heldOut.count, before: before, after: try Self.edits(heldOut, tuned, checkStop: checkStop),
+            let after = try measure(tuned)
+            let verdict = Self.judge(heldOut, before: before.heldOut, after: after.heldOut)
+            let unsafe = Self.judge(Self.safety, before: before.safety, after: after.safety)
+            let report = Report(trained: train.count, heldOut: heldOut.count, before: verdict.before, after: verdict.after, broken: verdict.broken + unsafe.broken,
                                 epochLosses: epochLosses, heldOutLossBefore: heldOutLoss.before, heldOutLossAfter: heldOutLoss.after,
                                 hardToLearn: hardToLearn)
             guard report.kept else { return .success(report) }
@@ -121,12 +131,25 @@ extension Cleaner {
         return losses.filter { $0.loss > bar }.compactMap(\.id)
     }
 
-    static func edits(_ pairs: [Pair], _ engine: NeuralEngine, checkStop: () throws -> Void) throws -> Int {
-        try pairs.reduce(0) { total, pair in
+    /// Word edits from what gets pasted to the target, for each pair. `wordsOnly` leaves out case and punctuation, for the
+    /// safety sentences: how the user likes those is theirs to teach.
+    static func edits(_ pairs: [Pair], _ engine: NeuralEngine, wordsOnly: Bool = false, checkStop: () throws -> Void) throws -> [Int] {
+        try pairs.map { pair in
             try checkStop()
-            let output = try engine.generate(pair.input)
-            return total + wordEdits(output.flatMap { accepts($0, for: pair.input) ? $0 : nil } ?? pair.input, pair.target)
+            let pasted = clean(chunk: pair.input, engine)
+            return wordsOnly ? wordEdits(plain(pasted), plain(pair.target)) : wordEdits(pasted, pair.target)
         }
+    }
+
+    /// Totals over the corrections, and how many of the rest got worse.
+    static func judge(_ pairs: [Pair], before: [Int], after: [Int]) -> (before: Int, after: Int, broken: Int) {
+        let corrected = pairs.indices.filter { pairs[$0].corrected }
+        return (corrected.reduce(0) { $0 + before[$1] }, corrected.reduce(0) { $0 + after[$1] },
+                pairs.indices.count { !pairs[$0].corrected && after[$0] > before[$0] })
+    }
+
+    static func plain(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber || $0.isWhitespace || $0 == "'" }
     }
 
     /// Edit distance over whitespace-split words, so punctuation and case count.

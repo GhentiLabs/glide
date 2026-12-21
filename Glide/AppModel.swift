@@ -208,18 +208,19 @@ final class AppModel {
         let fitting = await cleaner.fitting(store.records.map(\.rawTranscript))
         let examples = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
         guard !examples.isEmpty else { return }
-        // The same corrections would only give the same result.
-        let corrections = examples.filter(\.corrected).map { Labeller.fingerprint($0.id, target: $0.target) }
+        // The same corrections would only give the same result, and a few more hardly a different one.
+        let corrections = examples.filter(\.corrected).map { Labeller.fingerprint($0.id, target: $0.target, model: Cleaner.modelRevision) }
         let learned = Set(UserDefaults.standard.stringArray(forKey: "trainedCorrections") ?? [])
         let fresh = corrections.filter { !learned.contains(String($0)) }.count
-        guard fresh > 0 else {
-            if !automatic { trainingNote = "No new corrections since the last run." }
+        guard fresh >= Labeller.minimumNew else {
+            if !automatic { trainingNote = "\(fresh) of \(Labeller.minimumNew) new corrections since the last run." }
             return
         }
-        guard !automatic || fresh >= Labeller.minimumCorrections else { return }
         let start = Date.now
         nonisolated(unsafe) let nightly = nightly  // shouldDefer may be read from any thread
-        let result = await cleaner.learn(from: examples.map { .init(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut) }) {
+        let result = await cleaner.learn(from: examples.map {
+            .init(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut, corrected: $0.corrected)
+        }) {
             Cleaner.stopReason(automatic: automatic, externalPower: { Self.externalPower }, shouldDefer: { nightly.shouldDefer })
         }
         let report = try? result.get()
@@ -231,7 +232,7 @@ final class AppModel {
         UserDefaults.standard.set(corrections.map(String.init), forKey: "trainedCorrections")
         store.markHardToLearn(report.hardToLearn)
         log.notice("""
-            cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \
+            cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \(report.broken ?? 0) broken, \
             training loss \(report.epochLosses.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), \
             held-out loss \(report.heldOutLossBefore) → \(report.heldOutLossAfter), \
             \(report.kept ? "kept" : "discarded", privacy: .public)

@@ -2,8 +2,9 @@ import Foundation
 import GlideCore
 
 extension Labeller {
-    /// Fewer corrections than this is too little to learn from.
-    public static let minimumCorrections = 5
+    /// A run needs this many corrections, this many of them held out to judge it, and this many it hasn't learned from yet.
+    /// With fewer, one word decides whether a run is kept.
+    public static let minimumCorrections = 32, minimumHeldOut = 8, minimumNew = 10
 
     /// Edits the cleanup model can learn from the transcript alone.
     static let teaches: Set<EditSpan.Kind> = [.cleanup, .formatting, .restored]
@@ -14,7 +15,7 @@ extension Labeller {
     /// can't know them from the transcript. Dictations kept as pasted are mixed in, up to twice as many as the corrections,
     /// so the add-on doesn't forget what already worked. Doubted records wait until the user checks them, and transcripts
     /// the model doesn't `fit` are left out: it passes those through without cleaning. Nothing is returned until there are
-    /// enough corrections, one of them held out.
+    /// enough corrections, and enough of them held out.
     public static func cleanupPairs(
         from records: [DictationRecord], isMisspelled: (String) -> Bool, fits: (String) -> Bool = { _ in true }
     ) -> [(id: UUID, input: String, target: String, heldOut: Bool, corrected: Bool)] {
@@ -29,7 +30,8 @@ extension Labeller {
             return (record, target)
         }
         let corrected = Set(corrections.map(\.0.id))
-        guard corrections.count >= minimumCorrections, corrections.contains(where: { isHeldOut($0.0.rawTranscript) }) else { return [] }
+        guard corrections.count >= minimumCorrections,
+            corrections.count(where: { isHeldOut($0.0.rawTranscript) }) >= minimumHeldOut else { return [] }
         let kept = usable.filter { $0.verdict == .untouched }.sorted { $0.time > $1.time }.prefix(2 * corrections.count)
             .map { ($0, written($0.refinedText, for: $0)) }
         return (corrections + kept).sorted { $0.0.time < $1.0.time }.map { record, target in
@@ -44,12 +46,13 @@ extension Labeller {
         return first.uppercased() + text.dropFirst()
     }
 
-    /// One transcript in five judges training rather than teaching it. Decided by the text, so a dictation stays on the same
+    /// One transcript in four judges training rather than teaching it. Decided by the text, so a dictation stays on the same
     /// side every night (a kept add-on is never judged on what it trained on) and repeats of one sentence never straddle.
-    static func isHeldOut(_ transcript: String) -> Bool { stableHash(transcript) % 5 == 0 }
+    static func isHeldOut(_ transcript: String) -> Bool { stableHash(transcript) % 4 == 0 }
 
-    /// Tells a correction from the ones an earlier run already learned from; fixing the same dictation again makes a new one.
-    public static func fingerprint(_ id: UUID, target: String) -> UInt64 { stableHash(id.uuidString + target) }
+    /// Tells a correction from the ones an earlier run already learned from. Fixing the same dictation again makes a new one, and so
+    /// does a new base `model`, which starts without anything learned.
+    public static func fingerprint(_ id: UUID, target: String, model: String) -> UInt64 { stableHash(id.uuidString + target + model) }
 
     /// FNV-1a: Swift's own hash is seeded per launch.
     private static func stableHash(_ text: String) -> UInt64 {

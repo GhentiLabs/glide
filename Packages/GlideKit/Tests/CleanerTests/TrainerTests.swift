@@ -72,6 +72,39 @@ struct TrainerTests {
     }
 }
 
+@Suite struct KeepingTests {
+    private func report(_ verdict: (before: Int, after: Int, broken: Int)) -> Cleaner.Report {
+        Cleaner.Report(trained: 24, heldOut: 10, before: verdict.before, after: verdict.after, broken: verdict.broken, epochLosses: [1, 0.5],
+                       heldOutLossBefore: 1, heldOutLossAfter: 0.5, hardToLearn: [])
+    }
+
+    @Test func aRunIsKeptOnlyIfFixesFallAndNothingFineGotWorse() {
+        let fix = Cleaner.Pair(input: "um send it", target: "Send it", heldOut: true)
+        let fine = Cleaner.Pair(input: "see you soon", target: "See you soon.", heldOut: true, corrected: false)
+        let pairs = [fix, fix, fine, fine]
+        // Fewer fixes over the corrections, even with one of them worse; the dictations left alone stay as good.
+        #expect(Cleaner.judge(pairs, before: [3, 1, 0, 2], after: [0, 2, 0, 1]) == (4, 2, 0))
+        #expect(report(Cleaner.judge(pairs, before: [3, 1, 0, 2], after: [0, 2, 0, 1])).kept)
+        // One dictation the user was happy with got worse: not kept, however much the corrections gained.
+        #expect(!report(Cleaner.judge(pairs, before: [3, 1, 0, 2], after: [0, 0, 1, 0])).kept)
+        #expect(!report(Cleaner.judge(pairs, before: [3, 1, 0, 0], after: [2, 2, 0, 0])).kept)
+    }
+
+    /// Runs saved before `broken` existed still load, or the history would vanish.
+    @Test func runsSavedByEarlierVersionsStillLoad() throws {
+        let saved = #"{"trained":12,"heldOut":3,"before":4,"after":4,"epochLosses":[0.1],"heldOutLossBefore":0.056,"heldOutLossAfter":0.052,"hardToLearn":[]}"#
+        let old = try JSONDecoder().decode(Cleaner.Report.self, from: Data(saved.utf8))
+        #expect(old.broken == nil && !old.kept)
+    }
+
+    /// Punctuation habits are the user's to teach; words are not.
+    @Test func safetyComparesWordsOnly() {
+        #expect(Cleaner.plain("Don't open it, yet!") == Cleaner.plain("don't open it yet"))
+        #expect(Cleaner.wordEdits(Cleaner.plain("Open it yet."), Cleaner.plain("Don't open it yet.")) == 1)
+        #expect(Cleaner.safety.allSatisfy { !$0.corrected && $0.heldOut })
+    }
+}
+
 @Suite struct FrozenWeightTests {
     /// int8 rows times a per-row scale, held in MLX's 8-bit affine format, give back the same weights.
     @Test func int8RowsRoundTripThroughMLXFormat() throws {

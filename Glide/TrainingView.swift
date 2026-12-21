@@ -41,18 +41,18 @@ struct TrainingView: View {
                         Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
                             .popover(isPresented: $showSchedule, arrowEdge: .top) {
-                                Text("Glide trains by itself on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days.")
+                                Text("Glide trains by itself on external power after \(Labeller.minimumNew) new corrections, at most once every three days. It keeps a run only if your fixes improve and nothing else gets worse.")
                                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                                     .frame(width: 260, alignment: .leading).padding(16)
                             }
                         Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
                             .buttonStyle(GlideButton())
                             .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
-                            .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
+                            .help(examples == 0 ? "Training needs at least \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
                     }
                     if app.trainingRuns.isEmpty {
                         EmptyNote(examples == 0
-                            ? "Training starts after you fix punctuation, fillers or formatting in \(Labeller.minimumCorrections) dictations."
+                            ? "Training starts after you fix punctuation, fillers or formatting in at least \(Labeller.minimumCorrections) dictations."
                             : "Automatic training waits for idle time on external power.")
                     } else {
                         // Only the newest run is worth a row when it stopped; older ones share a line.
@@ -331,6 +331,9 @@ extension Cleaner.Report {
         }
         if heldOutLossAfter >= heldOutLossBefore {
             return "It learned your examples but did worse on dictations it hadn't seen, so it memorized them. More fixes will help."
+        }
+        if let broken, broken > 0 {
+            return "It made \(broken) \(broken == 1 ? "dictation" : "dictations") worse that \(broken == 1 ? "was" : "were") fine before, so it wasn't kept."
         }
         if !kept {
             return "It got closer on dictations it hadn't seen, but not enough yet to change what it writes."
