@@ -4,9 +4,13 @@
 public final class AudioRecorder: @unchecked Sendable {
     public static let sampleRate = 16_000.0
 
+    private static let outFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
+
     private let engine = AVAudioEngine()
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var converter: AVAudioConverter?
     /// Called on the audio thread with the RMS of each buffer.
     public var onLevel: (@Sendable (Float) -> Void)?
 
@@ -32,22 +36,21 @@ public final class AudioRecorder: @unchecked Sendable {
     }
 
     public func start() throws {
-        lock.withLock { samples.removeAll(keepingCapacity: true) }
+        lock.withLock {
+            samples.removeAll(keepingCapacity: true)
+            converter = nil
+        }
         let input = engine.inputNode
         if let microphoneID, var device = Self.deviceID(forUID: microphoneID), let unit = input.audioUnit {
             AudioUnitSetProperty(
                 unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device,
                 UInt32(MemoryLayout<AudioDeviceID>.size))
         }
-        let inFormat = input.outputFormat(forBus: 0)
-        let outFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false)!
-        guard let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
+        guard AVAudioConverter(from: input.outputFormat(forBus: 0), to: Self.outFormat) != nil else {
             throw CocoaError(.featureUnsupported)
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in
-            self?.consume(buffer, converter: converter, outFormat: outFormat)
-        }
+        // nil takes the node's current format; a stale one, after AirPods change the input's rate, raises an uncatchable exception.
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in self?.consume(buffer) }
         engine.prepare()
         do { try engine.start() } catch {
             input.removeTap(onBus: 0)
@@ -76,9 +79,16 @@ public final class AudioRecorder: @unchecked Sendable {
         return status == noErr && device != kAudioObjectUnknown ? device : nil
     }
 
-    func consume(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter, outFormat: AVAudioFormat) {
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * outFormat.sampleRate / buffer.format.sampleRate) + 1
-        guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }
+    func consume(_ buffer: AVAudioPCMBuffer) {
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * Self.sampleRate / buffer.format.sampleRate) + 1
+        guard let out = AVAudioPCMBuffer(pcmFormat: Self.outFormat, frameCapacity: capacity) else { return }
+        let converter = lock.withLock {
+            if converter?.inputFormat != buffer.format {
+                converter = AVAudioConverter(from: buffer.format, to: Self.outFormat)
+            }
+            return converter
+        }
+        guard let converter else { return }
         nonisolated(unsafe) var fed = false  // the input block runs synchronously inside convert
         converter.convert(to: out, error: nil) { _, status in
             if fed {
