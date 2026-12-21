@@ -63,6 +63,7 @@ final class FakeGhenti: HTTPTransport, WebAuthenticator, @unchecked Sendable {
         let parts = url.path.split(separator: "/").map(String.init).drop { $0 != "v1" }.dropFirst()
         return lock.withLock { () -> (Data, HTTPURLResponse) in
             switch (request.httpMethod!, parts.first, parts.dropFirst().first.flatMap(UUID.init(uuidString:))) {
+            case ("POST", "links", .some): return reply(201)
             case ("GET", "account", _):
                 return json(GlideAPI.Account(keyKid: keyKid, records: records.count, audioBytes: 0, training: .init(enabled: false, items: 0)))
             case ("GET", "records", nil):

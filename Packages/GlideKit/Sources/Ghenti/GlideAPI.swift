@@ -88,6 +88,20 @@ public struct GlideAPI: Sendable {
         try await empty("DELETE", "training/items/\(id.uuidString.lowercased())")
     }
 
+    public func registerInbox(_ address: String) async throws {
+        try await empty("PUT", "inbox/address", json: ["address": address])
+    }
+
+    public func inbox() async throws -> [InboxItem] { try await json("GET", "inbox") }
+
+    public func sendMeeting(_ id: UUID, address: String, sealed: Data) async throws {
+        try await empty("POST", "inbox/\(id.uuidString.lowercased())", json: ["address": address, "sealed": sealed.base64EncodedString()])
+    }
+
+    public func removeMeeting(_ id: UUID) async throws {
+        try await empty("DELETE", "inbox/\(id.uuidString.lowercased())")
+    }
+
     // MARK: Transport
 
     private func json<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:], body: (any Encodable)? = nil) async throws -> T {
@@ -95,7 +109,7 @@ public struct GlideAPI: Sendable {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    private func empty(_ method: String, _ path: String, query: [String: String] = [:], json: (any Encodable)? = nil, raw: Data? = nil) async throws {
+    func empty(_ method: String, _ path: String, query: [String: String] = [:], json: (any Encodable)? = nil, raw: Data? = nil) async throws {
         _ = try await send(method, path, query: query, json: json, raw: raw)
     }
 
