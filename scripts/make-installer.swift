@@ -1,13 +1,12 @@
 // Draw the DMG window's background, at 1x and 2x in one TIFF: an arrow between the icons and the app's ribbon below them.
-// A 400 pt window shows 368 pt of it, and Finder's path bar covers the last 28. The ribbon runs off the bottom, with half
-// of it above that bar. Icon positions are in release.sh.
+// A 400 pt window shows 368 pt of it, and Finder's path bar covers the last 28. The ribbon comes in
+// low at the left edge, still above that bar, and rises to the right. Icon positions are in release.sh.
 // Usage: swift scripts/make-installer.swift from the repo root.
 import AppKit
 import Metal
 
 let size = CGSize(width: 600, height: 400)
-// Upside down (negative height), which puts both folds in the half that shows.
-var ribbon = SIMD4<Float>(-20, 424, 640, -200)
+var ribbon = SIMD4<Float>(-125, 238, 860, 160)
 let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func bitmap(_ width: Int, _ height: Int) -> CGContext {
@@ -39,6 +38,9 @@ func texture(_ width: Int, _ height: Int) -> MTLTexture {
 
 let art = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: "Glide/Assets.xcassets/RibbonPalette.imageset/Light.png")))!.cgImage!
 let colors = bitmap(art.width, art.height)
+// Upside down, so the strip that shows at the left edge is blue and red instead of cream.
+colors.translateBy(x: 0, y: CGFloat(art.height))
+colors.scaleBy(x: 1, y: -1)
 colors.draw(art, in: CGRect(x: 0, y: 0, width: art.width, height: art.height))
 let palette = texture(art.width, art.height)
 palette.replace(region: MTLRegionMake2D(0, 0, art.width, art.height), mipmapLevel: 0, withBytes: colors.data!, bytesPerRow: colors.bytesPerRow)
