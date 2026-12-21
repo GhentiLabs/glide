@@ -22,7 +22,6 @@ target/
 *.png
 !assets/icons/*.png
 !assets/screenshots/*.png
-!scripts/installer.png
 
 # Environment / secrets
 .env
