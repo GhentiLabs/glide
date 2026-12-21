@@ -5,7 +5,7 @@
 
 A case has `input` and `targets` (any one is right), or, where many answers are right, `keep` (facts that must survive;
 "a|b" takes either), `avoid` (words that must be gone) and `items` (how many list items a prompt needs).
-Fixed: every word the target takes out is gone. Broken: a word the target keeps is lost, moved or changed, or one nobody
+Fixed: every word the target takes out is gone, and none it keeps. Broken: a word the target keeps is lost, moved or changed, or one nobody
 said appears. Case and punctuation count only towards `exact`.
 """
 
@@ -64,6 +64,7 @@ def judge(case: dict, output: str) -> dict:
         defect = s - w
         fixed = all(o[x] <= w[x] for x in defect) if defect else None
         lost, added = list((w - o).elements()), [x for x in o if o[x] > max(w[x], s[x])]
+        fixed = fixed and not lost  # deleting the whole sentence fixes nothing
         broken = ", ".join([f"lost {x}" for x in lost] + [f"added {x}" for x in added])
         if not broken and o == w and out != want:
             broken = "reordered"
@@ -78,7 +79,7 @@ def judge(case: dict, output: str) -> dict:
         if len(out) > 1.5 * len(said) + 5:
             broken = broken or "too long"
         items = len(re.findall(r"^\s*(?:[-*•]|\d+[.)])\s", output, re.M))
-        fixed = not any(has(a, out) for a in case.get("avoid", [])) and items >= case.get("items", 0)
+        fixed = not lost and not any(has(a, out) for a in case.get("avoid", [])) and items >= case.get("items", 0)
         exact = None
     return {"fixed": fixed, "broken": broken, "exact": exact,
             "copied": sorted(x for x in set(out) & nearby - set(said) if len(x) > 3 and not any(x in words(t) for t in case.get("targets", [])))}
@@ -130,6 +131,7 @@ def selftest():
     assert left["fixed"] is False and not left["broken"], "leaving the restart in breaks nothing"
     wrong = judge(case, "Send it to Tom by five.")
     assert wrong["fixed"] is False and wrong["broken"] == "lost sarah"
+    assert judge(case, "Sent.")["fixed"] is False, "a sentence thrown away is not fixed"
     assert "added thanks" in judge(case, "Send it to Sarah by five, thanks.")["broken"]
     good = {"input": "Is it at one or two?", "targets": ["Is it at one or two?"]}
     assert judge(good, "Is it at 1 or 2?") == {"fixed": None, "broken": "", "exact": False, "copied": []}

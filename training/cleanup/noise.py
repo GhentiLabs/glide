@@ -1,0 +1,240 @@
+"""Written text -> what a recognizer hears when someone says it, by rule, so the written text is the exact target.
+
+What the first version of this data got wrong, and today's model with it: every correction had a cue ("no wait"), the word
+taken back was a random capitalised one, and fillers nearly always sat between commas. So here most restarts have no cue,
+the word taken back is one the speaker could have meant, and half the fillers have no punctuation at all.
+
+    python training/cleanup/noise.py            # selftest
+    python training/cleanup/noise.py "Send the file to Sarah by 5 today."
+"""
+
+import random
+import re
+import sys
+
+from num2words import num2words
+
+FILLERS = ["um"] * 8 + ["uh"] * 8 + ["er", "er", "ah", "hmm"] + ["like"] * 6 + ["you know"] * 4 + ["I mean"] * 3 + ["um like", "like you know", "uh um"]
+CUES = ["no wait", "no", "wait no", "sorry", "no sorry", "actually", "actually no", "I mean", "or rather", "scratch that", "make that", "hmm no"]
+SENTENCE_CUES = ["no wait", "actually no", "scratch that", "never mind", "wait", "sorry"]
+# Words that carry no meaning alone, so a restart usually goes back to one: "to Tom to Sarah".
+FUNCTION = set("""the a an to at on in for with from by of into about after before my your his her our their this that these those
+    i you we they he she it i'll we'll you'll they'll i'm we're they're it's i'd we'd let's is are was were be will would can could
+    should must have has had do does did don't didn't can't and or but if when where what how who than as no not""".split())
+# A word is only ever mistaken for one from its own row.
+CLASSES = [set(row.split()) for row in """monday tuesday wednesday thursday friday saturday sunday tomorrow tonight
+january february march april june july august september october november december
+one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty fifty sixty hundred
+morning afternoon evening night week month year weekend hour minute
+first second third fourth last next previous
+brother sister mother father son daughter wife husband cousin friend boss manager neighbour colleague teacher doctor nurse client customer
+kitchen bedroom bathroom garage office hallway basement garden room floor door window wall table chair desk shelf
+red blue green yellow black white grey orange purple brown
+left right top bottom front back inside outside up down
+bread milk cheese butter eggs rice pasta soup salad coffee tea water sugar salt flour chicken fish
+car bus train bike plane ferry truck taxi
+email message letter report document file folder invoice contract form list note page chapter draft slide deck spreadsheet
+phone laptop tablet screen keyboard printer camera server browser app website database
+button menu header footer sidebar field label icon link tab
+bug test function class method variable branch commit build release version feature module package
+send email call text write show give bring tell ask
+buy order sell return rent borrow
+open close start stop finish cancel move change update delete remove add create
+went came left stayed called wrote sent bought sold told asked said
+big small long short old new fast slow cheap expensive easy hard early late better worse
+school hospital library station airport hotel restaurant bakery museum church park beach bank store market
+john sarah tom anna james maria david laura peter emma paul julia mark nina daniel sophie simon clara oscar ingrid""".splitlines()]
+NAMES = CLASSES[-1]
+OPENINGS = """I was going to|I think we should|I was thinking|I wanted to|I need to|I'm trying to|I don't know if|I just|we need to|we were|we should
+we could maybe|we have a|the problem is|the thing is|the reason is|the main|the first|the other|the best way is|there's a|there are some|it would be
+it's a|it was|if we|if you|when I|when you|what if we|what I want is|can you|could you|do you|did you|is there|are you|how do I|how can we|why is the
+where is the|my|our|this is|that's the|so the|so we|because|maybe we|you could|you should|he said|she was|they were|they want|let's|let me|one of the
+the last time|as far as I|in the|for the|with the|after the""".replace("\n", "|").split("|")
+# Where a new clause starts mid-sentence, so an abandoned one can sit in front of it.
+CLAUSE = {"but", "because", "so", "and"}
+DOUBLES = {"had", "that", "very", "really", "no", "bye", "so", "much", "many", "knock", "again", "ha"}
+
+
+def say_number(tok: str) -> str:
+    m = re.fullmatch(r"(\$?)(\d+(?:\.\d+)?)(%?)([.,!?]?)", tok)
+    if clock := re.fullmatch(r"(\d{1,2}):([1-5]\d)([.,!?]?)", tok):
+        return f"{num2words(int(clock[1]))} {num2words(int(clock[2]))}".replace("-", " ") + clock[3]
+    if not m:
+        return tok
+    dollar, n, pct, p = m.groups()
+    if "." in n:
+        a, b = n.split(".")
+        said = f"{num2words(int(a))} point {' '.join(num2words(int(d)) for d in b)}"
+    else:
+        year = len(n) == 4 and 1900 <= int(n) <= 2099 and not dollar
+        said = num2words(int(n), to="year") if year else num2words(int(n))
+    return said.replace("-", " ").replace(",", "") + (" dollars" if dollar else "") + (" percent" if pct else "") + p
+
+
+def usable(sentence: str) -> bool:
+    """False for a target that itself holds what cleanup removes: a hesitation, a filler set off by commas, a doubled word."""
+    s = sentence.lower()
+    if re.search(r"\b(u+h+m*|u+m+|erm?|h+m+)\b|(^|[,.] )(you know|like|i mean),|, (you know|like|i mean)[,.]", s):
+        return False
+    return all(a in DOUBLES for a in re.findall(r"\b([a-z']+),? \1\b", s))
+
+
+def tricky(sentence: str) -> bool:
+    """Good text that looks like something to clean: real uses of "like" and the cue words, doubled words, parallel phrases."""
+    s = sentence.lower()
+    return bool(re.search(r"\b(like|you know|i mean|actually|sorry|rather|wait|no)\b|\b(\w+),? \2\b|\b(\w+) \w+(,| or| and| then)+ \3 \w+", s))
+
+
+def bare(w: str) -> str:
+    return w.lower().strip(".,!?;:\"'()")
+
+
+def alternative(w: str, rng: random.Random, names: set[str] = frozenset()) -> str | None:
+    """A word the speaker could have said by mistake for `w`, written like it."""
+    b = bare(w)
+    row = next((c for c in CLASSES if b in c), None) or (NAMES if w[:1].isupper() and b in names else None)
+    if row is None:
+        return None
+    wrong = rng.choice(sorted(row - {b}))
+    return wrong.capitalize() if w[:1].isupper() else wrong
+
+
+def decapitalize(w: str, names: set[str]) -> str:
+    return w if w == "I" or w.startswith("I'") or bare(w) in names or w[1:2].isupper() else w[:1].lower() + w[1:]
+
+
+def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool) -> bool:
+    """Says a wrong word first, usually backing up to the function words before it: "to Tom to Sarah". True if it could."""
+    spots = [(i, a) for i, w in enumerate(words) if (i or not w[:1].isupper()) and (a := alternative(w, rng, names))]
+    if not spots:
+        return False
+    i, wrong = rng.choice(spots)
+    k = 0
+    while k < 3 and i - k > 0 and bare(words[i - k - 1]) in FUNCTION and words[i - k - 1][-1].isalpha():
+        k += 1
+    if k == 0 and not cue:  # "the kitchen bedroom" alone reads as one phrase
+        return False
+    back = rng.randint(1, k) if k else 0
+    lead = words[i - back:i]
+    said = lead + [wrong]
+    if cue:
+        said[-1] += rng.choice(["", ","])
+        said += (rng.choice(CUES) + rng.choice(["", ","])).split()
+        again = lead if rng.random() < 0.6 else []
+        if i - back == 0 and said[0][:1].isupper() and again:
+            again = [decapitalize(again[0], names)] + again[1:]
+        words[i - back:i] = said + again
+    else:
+        said[-1] += rng.choice(["", "", "", ","])
+        if i - back == 0:
+            words[0] = decapitalize(words[0], names)
+        words[i - back:i - back] = said
+    return True
+
+
+def abandon(words: list[str], rng: random.Random, names: set[str], openings: dict[str, list[str]], cue: bool):
+    """Starts another sentence, drops it and says this one: "I was going to I decided to stay home"."""
+    at = 0
+    clauses = [i + 1 for i, w in enumerate(words[:-3]) if w.lower() in CLAUSE and i > 2]
+    if clauses and rng.random() < 0.25:
+        at = rng.choice(clauses)
+    same = openings.get(bare(words[at]), [])
+    fragment = (rng.choice(same) if same and rng.random() < 0.4 else rng.choice(OPENINGS)).split()
+    if fragment == words[at:at + len(fragment)]:
+        return
+    if at == 0:
+        fragment[0] = fragment[0][:1].upper() + fragment[0][1:]
+    fragment[-1] += rng.choice(["", "", "", "", "", ",", ",", ",", "...", " -", "."])
+    if cue:
+        fragment += (rng.choice(SENTENCE_CUES) + rng.choice(["", ","])).split()
+    if fragment[-1][-1] != ".":
+        words[at] = decapitalize(words[at], names)
+    words[at:at] = fragment
+
+
+def opening(sentence: str, rng: random.Random) -> str | None:
+    """The first few words of a sentence, cut where someone might give up: after a function word."""
+    w = sentence.split()[:7]
+    cuts = [n for n in range(2, len(w)) if bare(w[n - 1]) in FUNCTION and all(x[-1].isalnum() for x in w[:n])]
+    return " ".join(w[:rng.choice(cuts)]) if cuts else None
+
+
+def spoken(clean: str, rng: random.Random, names: set[str] = frozenset(), openings: dict[str, list[str]] = {}) -> str:
+    """`clean` as a recognizer might give it back. About one in four has nothing to remove, only format to fix."""
+    text = clean.replace("&", "and")
+    if rng.random() < 0.7:
+        text = " ".join(say_number(t) for t in text.split())
+    sents = [s.split() for s in re.split(r"(?<=[.!?])\s+", text)]
+    if rng.random() < 0.85:
+        for words in sents:
+            r = rng.random()
+            if r < 0.22:
+                take_back(words, rng, names, cue=False) or abandon(words, rng, names, openings, cue=False)
+            elif r < 0.40:
+                abandon(words, rng, names, openings, cue=False)
+            elif r < 0.52:
+                take_back(words, rng, names, cue=True)
+            elif r < 0.55:
+                abandon(words, rng, names, openings, cue=True)
+        fill, repeat = rng.choice([0, 0.04, 0.08, 0.15]), rng.choice([0, 0.02, 0.06])
+        commas = rng.choice(["none", "none", "after", "both"])
+        for n, words in enumerate(sents):
+            out: list[str] = []
+            for i, w in enumerate(words):
+                if rng.random() < fill * (2 if i == 0 else 1):
+                    f = rng.choice(FILLERS) + ("," if commas != "none" else "")
+                    if i == 0:
+                        f, w = f[:1].upper() + f[1:], decapitalize(w, names)
+                    elif commas == "both" and out[-1][-1].isalnum():
+                        out[-1] += ","
+                    out.append(f)
+                if rng.random() < repeat and w[-1].isalpha():
+                    phrase = [w] if rng.random() < 0.6 else words[i:i + rng.choice([2, 3])]
+                    if all(x[-1].isalpha() for x in phrase) and all(bare(x) not in DOUBLES for x in phrase):
+                        # Said twice, now and then three times; the copy that follows is the sentence's own.
+                        out += phrase * (2 if rng.random() < 0.1 else 1)
+                        w = decapitalize(w, names) if i == 0 else w
+                out.append(w)
+            sents[n] = out
+    text = " ".join(" ".join(s) for s in sents)
+    style = rng.random()
+    if style < 0.25:  # a recognizer with no punctuation or casing at all
+        text = re.sub(r"[.,!?;:]+(?=\s|$)", "", text).lower()
+    elif style < 0.45:
+        text = re.sub(r"[.!?]$", "", text)
+    elif style < 0.6:
+        text = re.sub(r",(?= )", "", text)
+    return text
+
+
+def selftest():
+    assert say_number("3.5") == "three point five"
+    assert say_number("2026,") == "twenty twenty six,"
+    assert say_number("40%") == "forty percent" and say_number("$40.") == "forty dollars."
+    assert say_number("9:30") == "nine thirty" and say_number("v2") == "v2"
+    assert usable("She had had enough of tools like hammers.") and not usable("It was, you know, fine.")
+    assert not usable("Take the the bus.") and not usable("Um, yes.") and usable("I like that, you know that.")
+    assert tricky("It tastes like tea.") and tricky("To Rome or to Pisa.") and not tricky("Close the door.")
+    clean, sentence = "Send the file to Sarah by 5 today.", "send the file to sarah by"
+    seen = {"swap": 0, "fragment": 0, "same": 0}
+    for seed in range(400):
+        s = spoken(clean, random.Random(seed), {"sarah"}, {"send": ["Send the"]})
+        low = re.sub(r"[^a-z0-9 ]", "", s.lower())
+        assert "sarah" in low and "today" in low, s  # the right words always survive
+        seen["swap"] += bool(re.search(r"\bto (?!sarah)\w+ to sarah", low))
+        seen["fragment"] += low.endswith(("5 today", "five today")) and sentence in low and not low.startswith(("send", "um", "uh"))
+        seen["same"] += low.replace("five", "5") == "send the file to sarah by 5 today"
+    assert all(n >= 15 for n in seen.values()), seen
+    # The last take is always the right one, whatever was taken back.
+    for seed in range(200):
+        words = "The meeting is on Monday.".split()
+        assert take_back(words, random.Random(seed), set(), cue=False) and words[-1] == "Monday.", words
+    print("noise ok", seen)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 2:
+        for seed in range(12):
+            print(spoken(sys.argv[1], random.Random(seed)))
+    else:
+        selftest()

@@ -1,14 +1,17 @@
-"""Converts the cleanup model to stateful Core ML packages, fp16 or 8-bit linear weights, LoRA slots kept in fp16.
+"""Converts a cleanup model to the folder the app downloads: 8-bit bodies for the Neural Engine with their LoRA slots in fp16,
+the fp16 head, the embedding and the tokenizer.
 
-    python convert.py <hf_model_dir> <out_prefix> [K] [MAX] [bits: 8 or 16]
+    python convert.py <hf_model_dir> <out_dir> [--parts 2] [--max 512] [--bits 8]
 
-Writes <out_prefix>-body0/-body1.mlpackage (layers 0-11 and 12-23 with their state; the Neural Engine takes at most 12) and
-<out_prefix>-head.mlpackage (hidden states to the greedy next token). The embedding lookup is a row read the app does
-itself, from the same matrix as the head.
+body0, body1, ... .mlpackage hold the layers in order with their state (the Neural Engine takes at most 12 of the 0.8B's a
+model), head.mlpackage turns hidden states into the greedy next token, and embed.bin is the embedding's fp16 rows, which the
+app reads itself. Then run export_train.py on the folder for the nightly trainer.
 """
 
+import argparse
 import functools
-import sys
+import shutil
+from pathlib import Path
 
 import coremltools as ct
 import coremltools.models.utils as ct_utils
@@ -16,6 +19,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from safetensors import safe_open
 
 from qwen35 import Qwen35, inputs_for
 
@@ -65,15 +69,15 @@ def save(ml, out, bits, lora=()):
     ml.save(out)
 
 
-def convert(model_dir, prefix, K=16, MAX=512, bits=16):
-    m = Qwen35(model_dir, K=K, MAX=MAX).eval()
-    np.save(f"{prefix}-embed.npy", m.embed.detach().numpy().astype(np.float16))
-
-    ex = (torch.zeros(K, m.embed.shape[1]), *inputs_for(list(range(K)), K, K, MAX))
+def convert(model_dir, out, parts=2, MAX=512, bits=8, K=16):
+    out.mkdir(parents=True, exist_ok=True)
     names = ["x", "cos", "sin", "mask", "write", "active", "pick"]
-    inputs = [ct.TensorType(name=n, shape=t.shape, dtype=np.float16) for n, t in zip(names, ex)]
-    n_lora = 0
-    for part, (start, stop) in enumerate([(0, 12), (12, len(m.layers))]):
+    n_lora, n_layers = 0, len(Qwen35(model_dir, K, MAX, only=range(0)).layers)
+    for part in range(parts):
+        start, stop = n_layers * part // parts, n_layers * (part + 1) // parts
+        m = Qwen35(model_dir, K, MAX, only=range(start, stop)).eval()
+        ex = (torch.zeros(K, m.width), *inputs_for(list(range(K)), K, K, MAX))
+        inputs = [ct.TensorType(name=n, shape=t.shape, dtype=np.float16) for n, t in zip(names, ex)]
         m.forward = functools.partial(m.body, start=start, stop=stop)
         with torch.no_grad():
             traced = torch.jit.trace(m, ex)
@@ -84,18 +88,31 @@ def convert(model_dir, prefix, K=16, MAX=512, bits=16):
                         pass_pipeline=pipeline(), skip_model_load=True)
         lora = [op.name for f in ml._mil_program.functions.values() for op in f.operations if op.op_type == "const" and "lora" in op.name]
         n_lora += len(lora)
-        save(ml, f"{prefix}-body{part}.mlpackage", bits, lora)
+        save(ml, str(out / f"body{part}.mlpackage"), bits, lora)
+        print(f"body{part}: layers {start}-{stop - 1}", flush=True)
+        del m, traced, ml
 
-    head = Head(m.embed.detach()).eval()
+    with safe_open(str(Path(model_dir) / "model.safetensors"), "pt") as f:
+        embed = f.get_tensor(next(k for k in f.keys() if k.endswith("embed_tokens.weight"))).float()
+    embed.numpy().astype(np.float16).tofile(out / "embed.bin")
+    head = Head(embed).eval()
     with torch.no_grad():
-        traced = torch.jit.trace(head, (torch.zeros(K, m.embed.shape[1]),))
-    ml = ct.convert(traced, inputs=[ct.TensorType(name="h", shape=(K, m.embed.shape[1]), dtype=np.float16)],
+        traced = torch.jit.trace(head, (torch.zeros(K, embed.shape[1]),))
+    ml = ct.convert(traced, inputs=[ct.TensorType(name="h", shape=(K, embed.shape[1]), dtype=np.float16)],
                     outputs=[ct.TensorType(name="next", dtype=np.int32)], minimum_deployment_target=ct.target.macOS15,
                     compute_precision=ct.precision.FLOAT16, skip_model_load=True)
-    save(ml, f"{prefix}-head.mlpackage", bits)
-    print(f"saved {prefix}-body0/-body1/-head.mlpackage and -embed.npy: {n_lora} LoRA consts left in fp16")
+    ml.save(str(out / "head.mlpackage"))  # fp16: 8-bit made the head slower on the GPU
+    for name in ("chat_template.jinja", "tokenizer.json", "tokenizer_config.json"):
+        shutil.copy(Path(model_dir) / name, out / name)
+    print(f"saved {out}: {parts} bodies, head and embedding, {n_lora} LoRA consts left in fp16")
 
 
 if __name__ == "__main__":
-    a = sys.argv
-    convert(a[1], a[2], *(int(x) for x in a[3:6]))
+    p = argparse.ArgumentParser()
+    p.add_argument("model_dir", type=Path)
+    p.add_argument("out", type=Path)
+    p.add_argument("--parts", type=int, default=2)
+    p.add_argument("--max", type=int, default=512)
+    p.add_argument("--bits", type=int, choices=(8, 16), default=8)
+    a = p.parse_args()
+    convert(a.model_dir, a.out, a.parts, a.max, a.bits)
