@@ -40,8 +40,9 @@ class Runner:
         self.run(a[: self.prefix], 0)
         self.cached, self.load_all = save_all(), load_all
 
-    def clean(self, tok, text, speculate=True):
-        ids = prompt_ids(tok, text)
+    def clean(self, tok, text, speculate=True, turn=None):
+        """`turn` is the whole user message when it holds more than the transcript (a style, nearby text)."""
+        ids = prompt_ids(tok, turn or text)
         pos = len(ids)
         if getattr(self, "cached", None) is not None:
             self.load_all(self.cached)

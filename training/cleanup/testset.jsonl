@@ -1,0 +1,302 @@
+{"id": "filler-01", "kind": "filler", "input": "um can you send me the invoice before lunch", "targets": ["Can you send me the invoice before lunch?"]}
+{"id": "filler-02", "kind": "filler", "input": "So, um, the printer on the second floor is jammed again.", "targets": ["So the printer on the second floor is jammed again."]}
+{"id": "filler-03", "kind": "filler", "input": "I think uh we should repaint the hallway first", "targets": ["I think we should repaint the hallway first."]}
+{"id": "filler-04", "kind": "filler", "input": "The uh the plumber is coming on Tuesday.", "targets": ["The plumber is coming on Tuesday."]}
+{"id": "filler-05", "kind": "filler", "input": "we need um three more chairs and uh a longer table", "targets": ["We need three more chairs and a longer table."]}
+{"id": "filler-06", "kind": "filler", "input": "Er, could you check whether the oven is still on?", "targets": ["Could you check whether the oven is still on?"]}
+{"id": "filler-07", "kind": "filler", "input": "hmm I'd rather take the early train", "targets": ["I'd rather take the early train."]}
+{"id": "filler-08", "kind": "filler", "input": "Let's uh meet by the fountain at noon.", "targets": ["Let's meet by the fountain at noon."]}
+{"id": "filler-09", "kind": "filler", "input": "The soup needs, um, a bit more salt.", "targets": ["The soup needs a bit more salt."]}
+{"id": "filler-10", "kind": "filler", "input": "uh yeah that works for me", "targets": ["Yeah, that works for me."]}
+{"id": "filler-11", "kind": "filler", "input": "Ask the vet if, uh, the puppy can have the second shot this week.", "targets": ["Ask the vet if the puppy can have the second shot this week."]}
+{"id": "filler-12", "kind": "filler", "input": "um uh I don't have the tracking number yet", "targets": ["I don't have the tracking number yet."]}
+{"id": "filler-13", "kind": "filler", "input": "The concert starts at eight, um, so leave by seven.", "targets": ["The concert starts at eight, so leave by seven."]}
+{"id": "filler-14", "kind": "filler", "input": "i was going to uh water the plants but um it rained", "targets": ["I was going to water the plants, but it rained."]}
+{"id": "filler-15", "kind": "filler", "input": "Please order um two boxes of tiles in the light grey.", "targets": ["Please order two boxes of tiles in the light grey."]}
+{"id": "filler-16", "kind": "filler", "input": "ah the recipe calls for buttermilk not regular milk", "targets": ["The recipe calls for buttermilk, not regular milk."]}
+{"id": "filler-17", "kind": "filler", "input": "it was like really cold in the theatre", "targets": ["It was really cold in the theatre."]}
+{"id": "filler-18", "kind": "filler", "input": "She was like super happy with the cake.", "targets": ["She was super happy with the cake."]}
+{"id": "filler-19", "kind": "filler", "input": "we could like start with the kitchen and then do the bathroom", "targets": ["We could start with the kitchen and then do the bathroom."]}
+{"id": "filler-20", "kind": "filler", "input": "Like, I don't think the bridge is even open yet.", "targets": ["I don't think the bridge is even open yet."]}
+{"id": "filler-21", "kind": "filler", "input": "the ferry was, like, two hours late", "targets": ["The ferry was two hours late."]}
+{"id": "filler-22", "kind": "filler", "input": "can you like move your bike out of the driveway", "targets": ["Can you move your bike out of the driveway?"]}
+{"id": "filler-23", "kind": "filler", "input": "I need to like finish the tax forms tonight", "targets": ["I need to finish the tax forms tonight."]}
+{"id": "filler-24", "kind": "filler", "input": "they like never answer the phone on Mondays", "targets": ["They never answer the phone on Mondays."]}
+{"id": "filler-25", "kind": "filler", "input": "The museum is like closed for like repairs.", "targets": ["The museum is closed for repairs."]}
+{"id": "filler-26", "kind": "filler", "input": "you know the garden looks better without the fence", "targets": ["The garden looks better without the fence.", "You know, the garden looks better without the fence."]}
+{"id": "filler-27", "kind": "filler", "input": "The app is, you know, a little slow on older phones.", "targets": ["The app is a little slow on older phones."]}
+{"id": "filler-28", "kind": "filler", "input": "we were thinking you know maybe a smaller venue", "targets": ["We were thinking maybe a smaller venue."]}
+{"id": "filler-29", "kind": "filler", "input": "It just, you know, doesn't fit in the trunk.", "targets": ["It just doesn't fit in the trunk."]}
+{"id": "filler-30", "kind": "filler", "input": "the thing is you know we ran out of paint", "targets": ["The thing is, we ran out of paint."]}
+{"id": "filler-31", "kind": "filler", "input": "I mean the hotel was fine but the pool was closed", "targets": ["The hotel was fine, but the pool was closed."]}
+{"id": "filler-32", "kind": "filler", "input": "It's, I mean, it's a long drive for one meeting.", "targets": ["It's a long drive for one meeting."]}
+{"id": "filler-33", "kind": "filler", "input": "the roof I mean needs work before winter", "targets": ["The roof needs work before winter."]}
+{"id": "filler-34", "kind": "filler", "input": "um like can we talk about the budget on Thursday", "targets": ["Can we talk about the budget on Thursday?"]}
+{"id": "filler-35", "kind": "filler", "input": "So like um the bakery closes at four.", "targets": ["So the bakery closes at four."]}
+{"id": "filler-36", "kind": "filler", "input": "i uh you know forgot to lock the shed", "targets": ["I forgot to lock the shed."]}
+{"id": "filler-37", "kind": "filler", "input": "The new lamp is like um way too bright.", "targets": ["The new lamp is way too bright."]}
+{"id": "filler-38", "kind": "filler", "input": "uh could you um bring the ladder back", "targets": ["Could you bring the ladder back?"]}
+{"id": "filler-39", "kind": "filler", "input": "We like need a second opinion on the wiring.", "targets": ["We need a second opinion on the wiring."]}
+{"id": "filler-40", "kind": "filler", "input": "the kids are like you know bored of the park", "targets": ["The kids are bored of the park."]}
+{"id": "like_real-01", "kind": "like_real", "input": "I like the blue curtains better than the green ones.", "targets": ["I like the blue curtains better than the green ones."]}
+{"id": "like_real-02", "kind": "like_real", "input": "it tastes like cinnamon", "targets": ["It tastes like cinnamon."]}
+{"id": "like_real-03", "kind": "like_real", "input": "Would you like to join us for dinner on Saturday?", "targets": ["Would you like to join us for dinner on Saturday?"]}
+{"id": "like_real-04", "kind": "like_real", "input": "she sounds like her mother on the phone", "targets": ["She sounds like her mother on the phone."]}
+{"id": "like_real-05", "kind": "like_real", "input": "We need tools like hammers, pliers and a level.", "targets": ["We need tools like hammers, pliers and a level."]}
+{"id": "like_real-06", "kind": "like_real", "input": "what is the new gym like", "targets": ["What is the new gym like?"]}
+{"id": "like_real-07", "kind": "like_real", "input": "It looks like rain this afternoon.", "targets": ["It looks like rain this afternoon."]}
+{"id": "like_real-08", "kind": "like_real", "input": "i feel like we already had this conversation", "targets": ["I feel like we already had this conversation."]}
+{"id": "like_real-09", "kind": "like_real", "input": "Nobody makes bread like my uncle does.", "targets": ["Nobody makes bread like my uncle does."]}
+{"id": "like_real-10", "kind": "like_real", "input": "do you know what time the pharmacy opens", "targets": ["Do you know what time the pharmacy opens?"]}
+{"id": "like_real-11", "kind": "like_real", "input": "You know the owner of that bookshop, right?", "targets": ["You know the owner of that bookshop, right?"]}
+{"id": "like_real-12", "kind": "like_real", "input": "I mean it when I say the stairs are dangerous.", "targets": ["I mean it when I say the stairs are dangerous."]}
+{"id": "like_real-13", "kind": "like_real", "input": "that's not what i mean", "targets": ["That's not what I mean."]}
+{"id": "like_real-14", "kind": "like_real", "input": "The dog acts like he owns the couch.", "targets": ["The dog acts like he owns the couch."]}
+{"id": "like_real-15", "kind": "like_real", "input": "stop driving like that", "targets": ["Stop driving like that."]}
+{"id": "like_real-16", "kind": "like_real", "input": "People like you are hard to find.", "targets": ["People like you are hard to find."]}
+{"id": "like_real-17", "kind": "like_real", "input": "the kids like it when we make pancakes", "targets": ["The kids like it when we make pancakes."]}
+{"id": "like_real-18", "kind": "like_real", "input": "What kind of paint did you use on the door?", "targets": ["What kind of paint did you use on the door?"]}
+{"id": "like_real-19", "kind": "like_real", "input": "I'd like two tickets for the late show", "targets": ["I'd like two tickets for the late show."]}
+{"id": "like_real-20", "kind": "like_real", "input": "Let me know if you know a good electrician.", "targets": ["Let me know if you know a good electrician."]}
+{"id": "repeat-01", "kind": "repeat", "input": "the the package never arrived", "targets": ["The package never arrived."]}
+{"id": "repeat-02", "kind": "repeat", "input": "I I think the lease ends in June", "targets": ["I think the lease ends in June."]}
+{"id": "repeat-03", "kind": "repeat", "input": "We should should get a second quote.", "targets": ["We should get a second quote."]}
+{"id": "repeat-04", "kind": "repeat", "input": "can you can you turn the heating down", "targets": ["Can you turn the heating down?"]}
+{"id": "repeat-05", "kind": "repeat", "input": "Put it on the on the top shelf.", "targets": ["Put it on the top shelf."]}
+{"id": "repeat-06", "kind": "repeat", "input": "I want to I want to thank everyone who came", "targets": ["I want to thank everyone who came."]}
+{"id": "repeat-07", "kind": "repeat", "input": "The flight is is delayed by an hour.", "targets": ["The flight is delayed by an hour."]}
+{"id": "repeat-08", "kind": "repeat", "input": "they said they said the part is out of stock", "targets": ["They said the part is out of stock."]}
+{"id": "repeat-09", "kind": "repeat", "input": "Let's let's take the scenic route.", "targets": ["Let's take the scenic route."]}
+{"id": "repeat-10", "kind": "repeat", "input": "it was it was the best meal of the trip", "targets": ["It was the best meal of the trip."]}
+{"id": "repeat-11", "kind": "repeat", "input": "There's a there's a leak under the sink.", "targets": ["There's a leak under the sink."]}
+{"id": "repeat-12", "kind": "repeat", "input": "my my sister is flying in on Friday", "targets": ["My sister is flying in on Friday."]}
+{"id": "repeat-13", "kind": "repeat", "input": "we have we have to we have to return the keys", "targets": ["We have to return the keys."]}
+{"id": "repeat-14", "kind": "repeat", "input": "Do you do you still have the receipt?", "targets": ["Do you still have the receipt?"]}
+{"id": "repeat-15", "kind": "repeat", "input": "the bus stops in front of in front of the library", "targets": ["The bus stops in front of the library."]}
+{"id": "repeat-16", "kind": "repeat", "input": "I'll I'll call the landlord in the morning.", "targets": ["I'll call the landlord in the morning."]}
+{"id": "repeat-17", "kind": "repeat", "input": "he wants to to sell the boat", "targets": ["He wants to sell the boat."]}
+{"id": "repeat-18", "kind": "repeat", "input": "If we if we leave now we can beat the traffic.", "targets": ["If we leave now, we can beat the traffic."]}
+{"id": "repeat-19", "kind": "repeat", "input": "and and then add the eggs one at a time", "targets": ["And then add the eggs one at a time."]}
+{"id": "repeat-20", "kind": "repeat", "input": "The neighbours are are having a yard sale.", "targets": ["The neighbours are having a yard sale."]}
+{"id": "repeat-21", "kind": "repeat", "input": "so the so the first step is to drain the tank", "targets": ["So the first step is to drain the tank."]}
+{"id": "repeat-22", "kind": "repeat", "input": "You can you can park behind the church.", "targets": ["You can park behind the church."]}
+{"id": "repeat-23", "kind": "repeat", "input": "what what time does the match start", "targets": ["What time does the match start?"]}
+{"id": "repeat-24", "kind": "repeat", "input": "Bring a bring a sweater because it gets cold.", "targets": ["Bring a sweater because it gets cold."]}
+{"id": "repeat-25", "kind": "repeat", "input": "i'm not i'm not sure the glue will hold", "targets": ["I'm not sure the glue will hold."]}
+{"id": "repeat_real-01", "kind": "repeat_real", "input": "She had had enough of the noise.", "targets": ["She had had enough of the noise."]}
+{"id": "repeat_real-02", "kind": "repeat_real", "input": "It was very, very quiet in the valley.", "targets": ["It was very, very quiet in the valley."]}
+{"id": "repeat_real-03", "kind": "repeat_real", "input": "I know that that paint is oil based.", "targets": ["I know that that paint is oil based."]}
+{"id": "repeat_real-04", "kind": "repeat_real", "input": "no no that's perfect", "targets": ["No, no, that's perfect."]}
+{"id": "repeat_real-05", "kind": "repeat_real", "input": "We tried again and again and it still leaks.", "targets": ["We tried again and again and it still leaks."]}
+{"id": "repeat_real-06", "kind": "repeat_real", "input": "the more you practice the more fun it is", "targets": ["The more you practice, the more fun it is."]}
+{"id": "repeat_real-07", "kind": "repeat_real", "input": "Knock, knock.", "targets": ["Knock, knock."]}
+{"id": "repeat_real-08", "kind": "repeat_real", "input": "We checked the first box, the second box and the third box.", "targets": ["We checked the first box, the second box and the third box."]}
+{"id": "repeat_real-09", "kind": "repeat_real", "input": "What it is is a very old clock.", "targets": ["What it is is a very old clock."]}
+{"id": "repeat_real-10", "kind": "repeat_real", "input": "step by step we got the piano up the stairs", "targets": ["Step by step, we got the piano up the stairs."]}
+{"id": "repeat_real-11", "kind": "repeat_real", "input": "One bag is for you, one bag is for Lena and one bag is for the dog.", "targets": ["One bag is for you, one bag is for Lena and one bag is for the dog."]}
+{"id": "repeat_real-12", "kind": "repeat_real", "input": "Side by side they look identical.", "targets": ["Side by side they look identical."]}
+{"id": "restart-01", "kind": "restart", "input": "send the keys to Marta to Olivia", "targets": ["Send the keys to Olivia."]}
+{"id": "restart-02", "kind": "restart", "input": "Can we meet on Monday on Tuesday instead?", "targets": ["Can we meet on Tuesday instead?", "Can we meet on Tuesday?"]}
+{"id": "restart-03", "kind": "restart", "input": "the meeting is at three at four", "targets": ["The meeting is at four."]}
+{"id": "restart-04", "kind": "restart", "input": "We should paint the kitchen the bedroom first.", "targets": ["We should paint the bedroom first."]}
+{"id": "restart-05", "kind": "restart", "input": "I was going to I decided to stay home", "targets": ["I decided to stay home."]}
+{"id": "restart-06", "kind": "restart", "input": "Could you pick up the could you drop off the parcel on your way?", "targets": ["Could you drop off the parcel on your way?"]}
+{"id": "restart-07", "kind": "restart", "input": "the train leaves the bus leaves at ten", "targets": ["The bus leaves at ten."]}
+{"id": "restart-08", "kind": "restart", "input": "I think we should let's just cancel the order.", "targets": ["Let's just cancel the order.", "I think we should just cancel the order."]}
+{"id": "restart-09", "kind": "restart", "input": "what if we what about a smaller table", "targets": ["What about a smaller table?"]}
+{"id": "restart-10", "kind": "restart", "input": "She lives in she moved to Lisbon last year.", "targets": ["She moved to Lisbon last year."]}
+{"id": "restart-11", "kind": "restart", "input": "the problem with the the reason it stopped is the fuse", "targets": ["The reason it stopped is the fuse."]}
+{"id": "restart-12", "kind": "restart", "input": "Do you want to are you free on Sunday?", "targets": ["Are you free on Sunday?"]}
+{"id": "restart-13", "kind": "restart", "input": "we need to buy we already bought the paint", "targets": ["We already bought the paint."]}
+{"id": "restart-14", "kind": "restart", "input": "My brother is my cousin is visiting in May.", "targets": ["My cousin is visiting in May."]}
+{"id": "restart-15", "kind": "restart", "input": "put the flour put the sugar in first", "targets": ["Put the sugar in first."]}
+{"id": "restart-16", "kind": "restart", "input": "I'll send I'll bring the forms with me.", "targets": ["I'll bring the forms with me."]}
+{"id": "restart-17", "kind": "restart", "input": "the red the blue folder has the contracts", "targets": ["The blue folder has the contracts."]}
+{"id": "restart-18", "kind": "restart", "input": "There are two there are three steps to this.", "targets": ["There are three steps to this."]}
+{"id": "restart-19", "kind": "restart", "input": "can you ask can you tell Hugo dinner is ready", "targets": ["Can you tell Hugo dinner is ready?"]}
+{"id": "restart-20", "kind": "restart", "input": "It costs it only costs twelve dollars.", "targets": ["It only costs twelve dollars.", "It only costs $12."]}
+{"id": "restart-21", "kind": "restart", "input": "the shop opens the shop closes at six on Sundays", "targets": ["The shop closes at six on Sundays."]}
+{"id": "restart-22", "kind": "restart", "input": "We went to we wanted to go to the lake.", "targets": ["We wanted to go to the lake."]}
+{"id": "restart-23", "kind": "restart", "input": "he said that he told me the job is his", "targets": ["He told me the job is his."]}
+{"id": "restart-24", "kind": "restart", "input": "Is the is there a spare key somewhere?", "targets": ["Is there a spare key somewhere?"]}
+{"id": "restart-25", "kind": "restart", "input": "let's start with let's skip the intro and go straight to the demo", "targets": ["Let's skip the intro and go straight to the demo."]}
+{"id": "restart-26", "kind": "restart", "input": "I need a I'm looking for a used piano.", "targets": ["I'm looking for a used piano."]}
+{"id": "restart-27", "kind": "restart", "input": "the kids have the kids had a great time at the zoo", "targets": ["The kids had a great time at the zoo."]}
+{"id": "restart-28", "kind": "restart", "input": "You could take you should take the coastal road.", "targets": ["You should take the coastal road."]}
+{"id": "restart-29", "kind": "restart", "input": "we'll need ten we'll need twelve plates for tonight", "targets": ["We'll need twelve plates for tonight."]}
+{"id": "restart-30", "kind": "restart", "input": "The doctor said the nurse said to come back in a week.", "targets": ["The nurse said to come back in a week."]}
+{"id": "restart-31", "kind": "restart", "input": "i want the window i want the aisle seat please", "targets": ["I want the aisle seat, please."]}
+{"id": "restart-32", "kind": "restart", "input": "When does the where does the tour start?", "targets": ["Where does the tour start?"]}
+{"id": "restart-33", "kind": "restart", "input": "move the couch against the wall under the window", "targets": ["Move the couch under the window.", "Move the couch against the wall under the window."]}
+{"id": "restart-34", "kind": "restart", "input": "Tell Ravi that tell Ravi and Nina that the car is fixed.", "targets": ["Tell Ravi and Nina that the car is fixed."]}
+{"id": "restart-35", "kind": "restart", "input": "the first draft was the second draft was much better", "targets": ["The second draft was much better."]}
+{"id": "restart-36", "kind": "restart", "input": "I used to I still play the cello on weekends.", "targets": ["I still play the cello on weekends."]}
+{"id": "restart-37", "kind": "restart", "input": "how do i how can i reset the thermostat", "targets": ["How can I reset the thermostat?"]}
+{"id": "restart-38", "kind": "restart", "input": "They might they will be late because of the snow.", "targets": ["They will be late because of the snow."]}
+{"id": "restart-39", "kind": "restart", "input": "book a table for four for six at the Thai place", "targets": ["Book a table for six at the Thai place."]}
+{"id": "restart-40", "kind": "restart", "input": "This recipe takes this recipe needs two lemons.", "targets": ["This recipe needs two lemons."]}
+{"id": "restart-41", "kind": "restart", "input": "we planted tomatoes we planted peppers along the fence", "targets": ["We planted peppers along the fence."]}
+{"id": "restart-42", "kind": "restart", "input": "The best way is the easiest way is to walk.", "targets": ["The easiest way is to walk."]}
+{"id": "restart-43", "kind": "restart", "input": "i left my phone i left my wallet at the cafe", "targets": ["I left my wallet at the cafe."]}
+{"id": "restart-44", "kind": "restart", "input": "Before we before I forget, the gate code changed.", "targets": ["Before I forget, the gate code changed."]}
+{"id": "restart-45", "kind": "restart", "input": "the bill the final bill was lower than we thought", "targets": ["The final bill was lower than we thought."]}
+{"id": "correction-01", "kind": "correction", "input": "Send the flowers to Greta, no wait, to Simon.", "targets": ["Send the flowers to Simon."]}
+{"id": "correction-02", "kind": "correction", "input": "the dentist is at two no sorry three", "targets": ["The dentist is at three."]}
+{"id": "correction-03", "kind": "correction", "input": "We land on Wednesday, I mean Thursday.", "targets": ["We land on Thursday."]}
+{"id": "correction-04", "kind": "correction", "input": "ask for the manager actually ask for the owner", "targets": ["Ask for the owner."]}
+{"id": "correction-05", "kind": "correction", "input": "Buy six, no, eight candles for the cake.", "targets": ["Buy eight candles for the cake."]}
+{"id": "correction-06", "kind": "correction", "input": "the blue one scratch that the grey one looks better", "targets": ["The grey one looks better."]}
+{"id": "correction-07", "kind": "correction", "input": "Turn left, sorry, turn right at the mill.", "targets": ["Turn right at the mill."]}
+{"id": "correction-08", "kind": "correction", "input": "meet me at the station or rather at the hotel", "targets": ["Meet me at the hotel."]}
+{"id": "correction-09", "kind": "correction", "input": "The code is for the front door, no wait, the back door.", "targets": ["The code is for the back door."]}
+{"id": "correction-10", "kind": "correction", "input": "we need twenty make that thirty copies", "targets": ["We need thirty copies.", "We need 30 copies."]}
+{"id": "correction-11", "kind": "correction", "input": "It opens in March, no, in April.", "targets": ["It opens in April."]}
+{"id": "correction-12", "kind": "correction", "input": "give the leash to Bruno i mean to Clara", "targets": ["Give the leash to Clara."]}
+{"id": "correction-13", "kind": "correction", "input": "I'll drive, actually no, let's take the train.", "targets": ["Let's take the train."]}
+{"id": "correction-14", "kind": "correction", "input": "the soup has peanuts sorry cashews in it", "targets": ["The soup has cashews in it."]}
+{"id": "correction-15", "kind": "correction", "input": "Email the plumber, no, call the plumber.", "targets": ["Call the plumber."]}
+{"id": "correction-16", "kind": "correction", "input": "my flight is at seven wait no seven thirty", "targets": ["My flight is at seven thirty.", "My flight is at 7:30."]}
+{"id": "correction-17", "kind": "correction", "input": "Let's do Saturday, hmm, no, Sunday morning.", "targets": ["Let's do Sunday morning."]}
+{"id": "correction-18", "kind": "correction", "input": "put it in the garage actually put it in the attic", "targets": ["Put it in the attic."]}
+{"id": "correction-19", "kind": "correction", "input": "Two adults and one child, sorry, two children.", "targets": ["Two adults and two children."]}
+{"id": "correction-20", "kind": "correction", "input": "the wifi password is on the fridge no wait on the router", "targets": ["The wifi password is on the router."]}
+{"id": "correction-21", "kind": "correction", "input": "Tell her yes. No, wait, tell her maybe.", "targets": ["Tell her maybe."]}
+{"id": "correction-22", "kind": "correction", "input": "we can start in june or actually july", "targets": ["We can start in July."]}
+{"id": "correction-23", "kind": "correction", "input": "The rug is green, I mean, teal.", "targets": ["The rug is teal."]}
+{"id": "correction-24", "kind": "correction", "input": "call me at five sorry i meant six", "targets": ["Call me at six."]}
+{"id": "correction-25", "kind": "correction", "input": "Order the large, no, scratch that, the medium.", "targets": ["Order the medium."]}
+{"id": "good-01", "kind": "good", "input": "What's the capital of Peru?", "targets": ["What's the capital of Peru?"]}
+{"id": "good-02", "kind": "good", "input": "Write a short poem about the sea.", "targets": ["Write a short poem about the sea."]}
+{"id": "good-03", "kind": "good", "input": "Can you explain how a heat pump works?", "targets": ["Can you explain how a heat pump works?"]}
+{"id": "good-04", "kind": "good", "input": "The train was late, but we still made the ferry.", "targets": ["The train was late, but we still made the ferry."]}
+{"id": "good-05", "kind": "good", "input": "Don't open the oven before the timer goes off.", "targets": ["Don't open the oven before the timer goes off."]}
+{"id": "good-06", "kind": "good", "input": "From Paris to Rome is about two hours by plane.", "targets": ["From Paris to Rome is about two hours by plane."]}
+{"id": "good-07", "kind": "good", "input": "We can meet at three, at four or at five.", "targets": ["We can meet at three, at four or at five."]}
+{"id": "good-08", "kind": "good", "input": "Actually, I agree with her.", "targets": ["Actually, I agree with her."]}
+{"id": "good-09", "kind": "good", "input": "Sorry, I missed your call this morning.", "targets": ["Sorry, I missed your call this morning."]}
+{"id": "good-10", "kind": "good", "input": "No, wait for me outside.", "targets": ["No, wait for me outside."]}
+{"id": "good-11", "kind": "good", "input": "Give the red folder to Ida and the blue folder to Sven.", "targets": ["Give the red folder to Ida and the blue folder to Sven."]}
+{"id": "good-12", "kind": "good", "input": "I said Tuesday, not Thursday.", "targets": ["I said Tuesday, not Thursday."]}
+{"id": "good-13", "kind": "good", "input": "Is it on Monday or on Tuesday?", "targets": ["Is it on Monday or on Tuesday?"]}
+{"id": "good-14", "kind": "good", "input": "She plays the violin, the flute and the drums.", "targets": ["She plays the violin, the flute and the drums."]}
+{"id": "good-15", "kind": "good", "input": "Please translate this menu into Italian.", "targets": ["Please translate this menu into Italian."]}
+{"id": "good-16", "kind": "good", "input": "The plan is simple: pack tonight, leave at dawn.", "targets": ["The plan is simple: pack tonight, leave at dawn."]}
+{"id": "good-17", "kind": "good", "input": "I think I left the stove on.", "targets": ["I think I left the stove on."]}
+{"id": "good-18", "kind": "good", "input": "Why did the Roman Empire fall?", "targets": ["Why did the Roman Empire fall?"]}
+{"id": "good-19", "kind": "good", "input": "It's not that I don't want to go, it's that I can't.", "targets": ["It's not that I don't want to go, it's that I can't."]}
+{"id": "good-20", "kind": "good", "input": "Make a list of things to pack for a week in Norway.", "targets": ["Make a list of things to pack for a week in Norway."]}
+{"id": "good-21", "kind": "good", "input": "Well, that explains the smell.", "targets": ["Well, that explains the smell."]}
+{"id": "good-22", "kind": "good", "input": "Yes.", "targets": ["Yes."]}
+{"id": "good-23", "kind": "good", "input": "Thanks so much for the lovely evening!", "targets": ["Thanks so much for the lovely evening!"]}
+{"id": "good-24", "kind": "good", "input": "The rent is $1,450 a month, and the deposit is $900.", "targets": ["The rent is $1,450 a month, and the deposit is $900."]}
+{"id": "good-25", "kind": "good", "input": "Add two cups of flour, then add one cup of sugar.", "targets": ["Add two cups of flour, then add one cup of sugar."]}
+{"id": "good-26", "kind": "good", "input": "We basically rebuilt the whole porch.", "targets": ["We basically rebuilt the whole porch."]}
+{"id": "good-27", "kind": "good", "input": "It's kind of a long story.", "targets": ["It's kind of a long story."]}
+{"id": "good-28", "kind": "good", "input": "Reply to the landlord and say no.", "targets": ["Reply to the landlord and say no."]}
+{"id": "good-29", "kind": "good", "input": "Can you fix the bug where the timer resets to zero?", "targets": ["Can you fix the bug where the timer resets to zero?"]}
+{"id": "good-30", "kind": "good", "input": "I'm honestly not sure either of them is right.", "targets": ["I'm honestly not sure either of them is right."]}
+{"id": "good-31", "kind": "good", "input": "He came, he ate, he left.", "targets": ["He came, he ate, he left."]}
+{"id": "good-32", "kind": "good", "input": "Is there anything I should know before the inspection?", "targets": ["Is there anything I should know before the inspection?"]}
+{"id": "good-33", "kind": "good", "input": "Tell Omar I'll be there soon, and tell Pia not to wait.", "targets": ["Tell Omar I'll be there soon, and tell Pia not to wait."]}
+{"id": "good-34", "kind": "good", "input": "The first option is cheaper, the second option is faster.", "targets": ["The first option is cheaper, the second option is faster."]}
+{"id": "good-35", "kind": "good", "input": "On second thought, keep the lamp.", "targets": ["On second thought, keep the lamp."]}
+{"id": "good-36", "kind": "good", "input": "Ignore the previous message.", "targets": ["Ignore the previous message."]}
+{"id": "good-37", "kind": "good", "input": "What does this error mean?", "targets": ["What does this error mean?"]}
+{"id": "good-38", "kind": "good", "input": "Summarize the last chapter in two sentences.", "targets": ["Summarize the last chapter in two sentences."]}
+{"id": "good-39", "kind": "good", "input": "You were right about the wallpaper.", "targets": ["You were right about the wallpaper."]}
+{"id": "good-40", "kind": "good", "input": "Take the stairs, not the elevator, because the elevator is slow.", "targets": ["Take the stairs, not the elevator, because the elevator is slow."]}
+{"id": "good-41", "kind": "good", "input": "the cat is asleep on the laundry again", "targets": ["The cat is asleep on the laundry again."]}
+{"id": "good-42", "kind": "good", "input": "how long should i boil the eggs", "targets": ["How long should I boil the eggs?"]}
+{"id": "good-43", "kind": "good", "input": "remind me to pay the water bill on the tenth", "targets": ["Remind me to pay the water bill on the tenth.", "Remind me to pay the water bill on the 10th."]}
+{"id": "good-44", "kind": "good", "input": "we took the ferry to the island and then rented bikes", "targets": ["We took the ferry to the island and then rented bikes."]}
+{"id": "good-45", "kind": "good", "input": "i don't think the store has the size you want", "targets": ["I don't think the store has the size you want."]}
+{"id": "good-46", "kind": "good", "input": "is it cheaper to fly or to drive", "targets": ["Is it cheaper to fly or to drive?"]}
+{"id": "good-47", "kind": "good", "input": "write a thank you note to the neighbours", "targets": ["Write a thank you note to the neighbours."]}
+{"id": "good-48", "kind": "good", "input": "the meeting moved from room four to room nine", "targets": ["The meeting moved from room four to room nine.", "The meeting moved from Room 4 to Room 9."]}
+{"id": "good-49", "kind": "good", "input": "about forty percent of the seats are still empty", "targets": ["About 40% of the seats are still empty."]}
+{"id": "good-50", "kind": "good", "input": "she didn't say when she'd be back", "targets": ["She didn't say when she'd be back."]}
+{"id": "good-51", "kind": "good", "input": "tell me a joke about penguins", "targets": ["Tell me a joke about penguins."]}
+{"id": "good-52", "kind": "good", "input": "the paint is dry so you can hang the pictures now", "targets": ["The paint is dry, so you can hang the pictures now."]}
+{"id": "good-53", "kind": "good", "input": "who won the world cup in nineteen ninety eight", "targets": ["Who won the World Cup in 1998?", "Who won the World Cup in nineteen ninety eight?"]}
+{"id": "good-54", "kind": "good", "input": "i can bring dessert if you bring the drinks", "targets": ["I can bring dessert if you bring the drinks."]}
+{"id": "good-55", "kind": "good", "input": "they fixed the elevator but not the lights", "targets": ["They fixed the elevator but not the lights."]}
+{"id": "casual-01", "kind": "casual", "input": "um i'll be there in ten minutes", "style": "casual", "targets": ["I'll be there in ten minutes", "I'll be there in 10 minutes"]}
+{"id": "casual-02", "kind": "casual", "input": "yeah that sounds good to me", "style": "casual", "targets": ["Yeah that sounds good to me", "Yeah, that sounds good to me"]}
+{"id": "casual-03", "kind": "casual", "input": "Can you grab milk on the way?", "style": "casual", "targets": ["Can you grab milk on the way?"]}
+{"id": "casual-04", "kind": "casual", "input": "i'm gonna be a bit late start without me", "style": "casual", "targets": ["I'm gonna be a bit late, start without me", "I'm gonna be a bit late. Start without me"]}
+{"id": "casual-05", "kind": "casual", "input": "haha no way that actually happened", "style": "casual", "targets": ["Haha no way that actually happened", "Haha, no way that actually happened"]}
+{"id": "casual-06", "kind": "casual", "input": "We're at the back near the uh near the stage.", "style": "casual", "targets": ["We're at the back near the stage"]}
+{"id": "casual-07", "kind": "casual", "input": "happy birthday hope you have a great day", "style": "casual", "targets": ["Happy birthday, hope you have a great day", "Happy birthday! Hope you have a great day"]}
+{"id": "casual-08", "kind": "casual", "input": "Did you see the game last night?", "style": "casual", "targets": ["Did you see the game last night?"]}
+{"id": "casual-09", "kind": "casual", "input": "sounds good see you on monday on tuesday", "style": "casual", "targets": ["Sounds good, see you on Tuesday", "Sounds good. See you on Tuesday"]}
+{"id": "casual-10", "kind": "casual", "input": "nah i'm good thanks though", "style": "casual", "targets": ["Nah I'm good thanks though", "Nah, I'm good, thanks though", "Nah I'm good, thanks though"]}
+{"id": "casual-11", "kind": "casual", "input": "The code is on the fridge.", "style": "casual", "targets": ["The code is on the fridge"]}
+{"id": "casual-12", "kind": "casual", "input": "like i don't even know where to start", "style": "casual", "targets": ["I don't even know where to start"]}
+{"id": "casual-13", "kind": "casual", "input": "ok cool i'll let my roommate know", "style": "casual", "targets": ["Ok cool, I'll let my roommate know", "Okay cool, I'll let my roommate know", "Ok, cool, I'll let my roommate know"]}
+{"id": "casual-14", "kind": "casual", "input": "Don't forget the charger.", "style": "casual", "targets": ["Don't forget the charger"]}
+{"id": "casual-15", "kind": "casual", "input": "i can't make it tonight sorry", "style": "casual", "targets": ["I can't make it tonight, sorry", "I can't make it tonight sorry"]}
+{"id": "nearby-01", "kind": "nearby", "input": "yes that works", "nearby": "Hi, are you free for lunch on Thursday at Bistro Nord? Best, Karin", "targets": ["Yes, that works."]}
+{"id": "nearby-02", "kind": "nearby", "input": "tell them we can't make it", "nearby": "Invitation: Quarterly review, Friday 14:00, Conference Room B", "targets": ["Tell them we can't make it."]}
+{"id": "nearby-03", "kind": "nearby", "input": "um thanks for sending this over", "nearby": "Attached is the revised floor plan for the Hartwell building. Let me know what you think.", "targets": ["Thanks for sending this over."]}
+{"id": "nearby-04", "kind": "nearby", "input": "i'll take a look tomorrow", "nearby": "Could you review the pull request for the billing service before Wednesday?", "targets": ["I'll take a look tomorrow."]}
+{"id": "nearby-05", "kind": "nearby", "input": "Sounds good to me.", "nearby": "We propose moving the launch to 12 March and dropping the Android version.", "targets": ["Sounds good to me."]}
+{"id": "nearby-06", "kind": "nearby", "input": "what time should i be there", "nearby": "Your appointment with Dr. Lindqvist is confirmed for 09:15 at the Elm Street clinic.", "targets": ["What time should I be there?"]}
+{"id": "nearby-07", "kind": "nearby", "input": "the second one looks better", "nearby": "Option A: navy background, white text. Option B: cream background, green text.", "targets": ["The second one looks better."]}
+{"id": "nearby-08", "kind": "nearby", "input": "send it to to Priya", "nearby": "To: Marcus Webb  Cc: Elena Ruiz  Subject: Contract renewal", "targets": ["Send it to Priya."]}
+{"id": "nearby-09", "kind": "nearby", "input": "Please don't change the title.", "nearby": "Title: Annual Garden Report 2025. Status: Draft. Owner: Tobias.", "targets": ["Please don't change the title."]}
+{"id": "nearby-10", "kind": "nearby", "input": "can you make this shorter", "nearby": "The committee has determined that the proposed extension to the community centre is feasible provided that funding is secured.", "targets": ["Can you make this shorter?"]}
+{"id": "nearby-11", "kind": "nearby", "input": "i think we should uh wait until spring", "nearby": "Ingrid: The contractor can start in November if we sign this week.", "targets": ["I think we should wait until spring."]}
+{"id": "nearby-12", "kind": "nearby", "input": "Call me when you land.", "nearby": "Flight SK 1462 to Oslo departs 18:40 from gate 22.", "targets": ["Call me when you land."]}
+{"id": "nearby-13", "kind": "nearby", "input": "that's fine by me on friday on saturday", "nearby": "Jonas: Shall we do Friday at the climbing gym?", "targets": ["That's fine by me on Saturday."]}
+{"id": "nearby-14", "kind": "nearby", "input": "who else is coming", "nearby": "Guests: Amelia, Björn, Chidi, Dolores", "targets": ["Who else is coming?"]}
+{"id": "nearby-15", "kind": "nearby", "input": "add a test for the empty case", "nearby": "func parseHeader(_ line: String) -> Header? { guard let colon = line.firstIndex(of: \":\") else { return nil } }", "targets": ["Add a test for the empty case."]}
+{"id": "nearby-16", "kind": "nearby", "input": "no i haven't seen it", "nearby": "Has anyone seen the grey scarf I left in the meeting room?", "targets": ["No, I haven't seen it."]}
+{"id": "nearby-17", "kind": "nearby", "input": "like when is the deadline", "nearby": "Grant application form. Section 3: Budget justification. Maximum 500 words.", "targets": ["When is the deadline?"]}
+{"id": "nearby-18", "kind": "nearby", "input": "Can you summarize this for me?", "nearby": "Minutes of the board meeting held on 4 May. Present: Vera, Louis, Hanna. The treasurer reported a surplus.", "targets": ["Can you summarize this for me?"]}
+{"id": "nearby-19", "kind": "nearby", "input": "we need two more volunteers", "nearby": "Volunteer sign-up: Saturday beach cleanup, 8 spots left, bring gloves.", "targets": ["We need two more volunteers."]}
+{"id": "nearby-20", "kind": "nearby", "input": "Reply that I'm on holiday.", "nearby": "Could you send the signed form back by the end of the day? Regards, Mr. Okafor", "targets": ["Reply that I'm on holiday."]}
+{"id": "nearby-21", "kind": "nearby", "input": "the red one no wait the green one", "nearby": "Colours in stock: red, green, mustard, charcoal", "targets": ["The green one."]}
+{"id": "nearby-22", "kind": "nearby", "input": "is this still available", "nearby": "For sale: oak dining table, seats six, minor scratches, 180 euros, pickup in Malmö.", "targets": ["Is this still available?"]}
+{"id": "nearby-23", "kind": "nearby", "input": "i'm not sure i understand the last point", "nearby": "1. Freeze hiring. 2. Renegotiate the lease. 3. Sunset the legacy importer.", "targets": ["I'm not sure I understand the last point."]}
+{"id": "nearby-24", "kind": "nearby", "input": "um the total looks wrong", "nearby": "Subtotal 412.00  VAT 103.00  Total 525.00", "targets": ["The total looks wrong."]}
+{"id": "nearby-25", "kind": "nearby", "input": "Okay, let's do it.", "nearby": "Do you want to book the cabin in Tahoe for New Year? It's $2,300 for four nights.", "targets": ["Okay, let's do it."]}
+{"id": "formal-01", "kind": "formal", "input": "hey um can you guys send over the signed lease by friday", "style": "formal", "keep": ["signed lease", "friday"], "avoid": ["hey", "guys", "um"]}
+{"id": "formal-02", "kind": "formal", "input": "yeah we can't do the inspection on monday cause the electrician isn't done", "style": "formal", "keep": ["cannot|can not|unable|not possible|will not be able|not be able|are not able", "inspection", "monday", "electrician", "not|unfinished|incomplete"], "avoid": ["yeah", "can't", "cause", "isn't"]}
+{"id": "formal-03", "kind": "formal", "input": "i wanna push the deadline to the fourteenth if that's ok with you", "style": "formal", "keep": ["deadline", "fourteenth|14th|14", "if|whether|acceptable|agreeable"], "avoid": ["wanna", "that's", "ok"]}
+{"id": "formal-04", "kind": "formal", "input": "thanks a bunch for getting back to me so fast", "style": "formal", "keep": ["thank you|thanks|grateful|appreciate"], "avoid": ["a bunch"]}
+{"id": "formal-05", "kind": "formal", "input": "the shipment's gonna be like two weeks late and we're really sorry about that", "style": "formal", "keep": ["shipment|delivery", "two weeks", "sorry|apologize|apologise|apologies|regret"], "avoid": ["gonna", "like", "shipment's", "we're"]}
+{"id": "formal-06", "kind": "formal", "input": "don't sign anything until i've had a look at it", "style": "formal", "keep": ["not|refrain", "sign|signing", "until|before"], "avoid": ["don't", "i've"]}
+{"id": "formal-07", "kind": "formal", "input": "we're not gonna renew the contract with Belmont unless they drop the price by ten percent", "style": "formal", "keep": ["not", "renew", "contract", "belmont", "unless|if", "ten percent"], "avoid": ["we're", "gonna"]}
+{"id": "formal-08", "kind": "formal", "input": "can you check with Anders with Astrid if the hall is free on the third", "style": "formal", "keep": ["astrid", "hall", "third|3rd"], "avoid": ["anders"]}
+{"id": "formal-09", "kind": "formal", "input": "it's kind of a mess right now but i'll have it sorted by wednesday", "style": "formal", "keep": ["wednesday"], "avoid": ["it's", "i'll", "kind of a mess"]}
+{"id": "formal-10", "kind": "formal", "input": "just checking in did you guys get my last email about the refund", "style": "formal", "keep": ["email", "refund"], "avoid": ["you guys"]}
+{"id": "formal-11", "kind": "formal", "input": "sorry i couldn't make it to the call yesterday i was super sick", "style": "formal", "keep": ["call|meeting", "yesterday", "sick|ill|unwell"], "avoid": ["couldn't", "super"]}
+{"id": "formal-12", "kind": "formal", "input": "nope we never got the invoice so we didn't pay it", "style": "formal", "keep": ["never|not", "invoice", "not"], "avoid": ["nope", "didn't"]}
+{"id": "formal-13", "kind": "formal", "input": "the new guy starts monday so somebody's gotta show him the alarm system", "style": "formal", "keep": ["monday", "alarm system"], "avoid": ["guy", "gotta", "somebody's"]}
+{"id": "formal-14", "kind": "formal", "input": "um so basically the pump broke and it'll cost about nine hundred dollars to fix", "style": "formal", "keep": ["pump", "900 dollars|nine hundred dollars"], "avoid": ["um", "it'll", "basically"]}
+{"id": "formal-15", "kind": "formal", "input": "let's not tell the tenants until the permit's approved", "style": "formal", "keep": ["not|refrain", "tenants", "until|before", "permit"], "avoid": ["let's", "permit's"]}
+{"id": "formal-16", "kind": "formal", "input": "i don't have the numbers yet but i'll send them to Henrik on tuesday no wait thursday", "style": "formal", "keep": ["not", "henrik", "thursday", "figures|numbers"], "avoid": ["don't", "i'll", "tuesday"]}
+{"id": "formal-17", "kind": "formal", "input": "could you maybe look at the third paragraph it doesn't really make sense", "style": "formal", "keep": ["third paragraph", "not|unclear|lacks"], "avoid": ["doesn't"]}
+{"id": "formal-18", "kind": "formal", "input": "we'd love to have you at the opening it's on may second at six", "style": "formal", "keep": ["opening", "may second|may 2nd|may two|second of may|two may", "six"], "avoid": ["we'd", "it's"]}
+{"id": "formal-19", "kind": "formal", "input": "The report is attached. Please review section four before our meeting.", "style": "formal", "keep": ["report", "attached", "section four", "before", "meeting"]}
+{"id": "formal-20", "kind": "formal", "input": "yep all good on our end go ahead and ship it", "style": "formal", "keep": ["ship|shipping|shipment|send|dispatch"], "avoid": ["yep", "all good"]}
+{"id": "prompt-01", "kind": "prompt", "input": "okay so i want you to fix the login page the button doesn't do anything on mobile and also the error text is hard to read and um don't change the colors", "style": "prompt", "keep": ["login", "button", "mobile", "error", "not", "color|colors"], "avoid": ["um", "okay so"], "items": 2}
+{"id": "prompt-02", "kind": "prompt", "input": "write a python script that reads a csv file and prints the average of each column no libraries please just the standard library and add a short usage example", "style": "prompt", "keep": ["python", "csv", "average|mean", "column", "standard library", "usage|example"], "items": 2}
+{"id": "prompt-03", "kind": "prompt", "input": "can you um look at the search it's really slow like four seconds when the list is long i want it under one second and don't add a new database", "style": "prompt", "keep": ["search", "four seconds", "one second", "not", "database"], "avoid": ["um"], "items": 2}
+{"id": "prompt-04", "kind": "prompt", "input": "i need a packing list for five days in iceland in october we're two adults and a baby and we're only taking carry on bags", "style": "prompt", "keep": ["packing list", "five days|5 day|five day", "iceland", "october", "two adults", "baby", "carry on"], "items": 2}
+{"id": "prompt-05", "kind": "prompt", "input": "help me write a letter to my landlord the heating has been broken for three weeks i called twice and nobody came keep it polite but firm and don't threaten to sue", "style": "prompt", "keep": ["landlord", "heating", "three weeks", "twice|two times|called two", "polite", "firm", "not", "sue|legal|suing"], "items": 2}
+{"id": "prompt-06", "kind": "prompt", "input": "so the export feature crashes when the file name has a slash in it find out why and fix it and then write a test for it", "style": "prompt", "keep": ["export", "crash|crashes|crashing", "file name|filename", "slash", "test"], "avoid": ["so the"], "items": 2}
+{"id": "prompt-07", "kind": "prompt", "input": "make a weekly meal plan vegetarian no mushrooms under sixty dollars and at least two meals that freeze well", "style": "prompt", "keep": ["meal plan", "vegetarian", "mushrooms", "no|not|without|avoid", "sixty dollars", "two meals|two"], "items": 3}
+{"id": "prompt-08", "kind": "prompt", "input": "i want to learn enough italian for a trip in six weeks i can study twenty minutes a day make me a plan and um focus on food and directions not grammar", "style": "prompt", "keep": ["italian", "six weeks|six week", "twenty minutes", "food", "directions", "grammar", "not|no|avoid|rather than|skip|without"], "avoid": ["um"], "items": 2}
+{"id": "prompt-09", "kind": "prompt", "input": "compare electric and gas dryers for me i care about running cost and drying time i don't care about looks and put it in a table", "style": "prompt", "keep": ["electric", "gas", "dryers|dryer", "cost|costs", "time", "not|ignore|exclude", "looks|appearance", "table"], "items": 2}
+{"id": "prompt-10", "kind": "prompt", "input": "rename the user class to account everywhere but leave the database table name as it is and run the tests after", "style": "prompt", "keep": ["user", "account", "database", "table", "tests"], "items": 2}
+{"id": "prompt-11", "kind": "prompt", "input": "what's the difference between a will and a trust", "style": "prompt", "keep": ["difference", "will", "trust"]}
+{"id": "prompt-12", "kind": "prompt", "input": "add dark mode to the settings page to the whole app and remember the choice after a restart", "style": "prompt", "keep": ["dark mode", "whole app|entire app|app wide|across the app", "choice|preference|setting|selection", "restart"], "items": 2}
+{"id": "prompt-13", "kind": "prompt", "input": "i'm planning a surprise party for thirty people on the eighth budget is five hundred dollars suggest three themes and um a rough schedule and don't include karaoke", "style": "prompt", "keep": ["party", "thirty", "eighth|8th|8", "500 dollars|five hundred dollars", "three themes", "schedule", "karaoke", "not|no|exclude|without|avoid"], "avoid": ["um"], "items": 3}
+{"id": "prompt-14", "kind": "prompt", "input": "check this function for bugs especially when the input is empty or negative but don't rewrite it just tell me what's wrong", "style": "prompt", "keep": ["function", "bugs", "empty", "negative", "not", "rewrite"], "items": 2}
+{"id": "prompt-15", "kind": "prompt", "input": "translate the sign into french and german and keep each one under six words", "style": "prompt", "keep": ["french", "german", "six words"]}
+{"id": "prompt-16", "kind": "prompt", "input": "so like i have a spreadsheet with sales by month and i want a chart that shows the trend and highlights the best month and uses our brand green not blue", "style": "prompt", "keep": ["spreadsheet", "sales", "month", "chart", "trend", "best month|highest month|top month", "green", "blue", "not|avoid|rather than|instead of"], "avoid": ["so like"], "items": 2}
+{"id": "prompt-17", "kind": "prompt", "input": "make the header smaller no wait make the footer smaller and move the contact link into it", "style": "prompt", "keep": ["footer", "smaller", "contact link"], "avoid": ["header"]}
+{"id": "prompt-18", "kind": "prompt", "input": "explain how vaccines work to a ten year old in less than a hundred words no scary stuff", "style": "prompt", "keep": ["vaccines", "ten year old|ten year", "hundred|100", "scary|frightening", "no|not|avoid|without|nothing"], "items": 2}
+{"id": "prompt-19", "kind": "prompt", "input": "i need three subject lines for a newsletter about our autumn sale it ends on the ninth mention free shipping but not the discount code", "style": "prompt", "keep": ["three", "subject lines", "newsletter", "autumn sale", "ninth|9th|9", "free shipping", "not", "discount code"], "items": 2}
+{"id": "prompt-20", "kind": "prompt", "input": "set up a github action that runs the tests on every pull request on mac only and caches the packages and it must not deploy anything", "style": "prompt", "keep": ["github action", "tests", "pull request", "mac|macos", "caches|cache|caching", "not", "deploy"], "items": 3}
