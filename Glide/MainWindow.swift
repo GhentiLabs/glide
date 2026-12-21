@@ -629,11 +629,9 @@ struct PageTabs: View {
 
 /// A quiet illustration of sound crossing the page, separate from live input meters.
 struct SoundRibbon: View {
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
         Rectangle().fill(.white)
-            .colorEffect(ShaderLibrary.soundRibbon(.boundingRect, .float(scheme == .dark ? 1 : 0)))
+            .colorEffect(ShaderLibrary.soundRibbon(.boundingRect, .image(Image("RibbonPalette"))))
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
