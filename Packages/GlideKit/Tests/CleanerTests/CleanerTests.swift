@@ -12,6 +12,23 @@ import Testing
         #expect(Cleaner.hasWords("42"))
     }
 
+    @Test func onlyIdenticalWeightsShareStorage() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source"), compiled = dir.appendingPathComponent("compiled")
+        try Data([1]).write(to: source)
+        try Data([2]).write(to: compiled)
+        NeuralEngine.shareIdenticalWeights(source, compiled)
+        #expect(try Data(contentsOf: compiled) == Data([2]))
+        try Data([1]).write(to: compiled)
+        NeuralEngine.shareIdenticalWeights(source, compiled)
+        #expect(try fm.attributesOfItem(atPath: source.path)[.referenceCount] as? Int == 2)
+        try fm.removeItem(at: compiled)
+        #expect(try Data(contentsOf: source) == Data([1]))
+    }
+
     @Test func passesTextThroughUntilLoaded() async {
         let cleaner = Cleaner(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         #expect(await cleaner.clean("") == "")

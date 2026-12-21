@@ -194,7 +194,8 @@ private struct MeetingDetail: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(meeting.plainText, forType: .string)
                     }
-                    Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    Button("Delete…", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                        .disabled(meeting.transcribed == nil || app.transcribing.contains(meeting.id))
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(meeting.name).font(.system(size: 24, weight: .semibold, design: .rounded))
@@ -246,13 +247,23 @@ private struct MeetingDetail: View {
             .frame(maxWidth: Tokens.contentWidth)
             .frame(maxWidth: .infinity)
         }
-        .confirmationDialog("Delete this transcript and its audio?", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) {
+        .confirmationDialog("What would you like to delete?", isPresented: $confirmDelete) {
+            if hasAudio {
+                Button("Delete Audio Only", role: .destructive) {
+                    do {
+                        try FileManager.default.removeItem(at: app.meetings.audioFolder(meeting.id))
+                        back()
+                    } catch {
+                        NSApp.presentError(error)
+                    }
+                }
+            }
+            Button("Delete Meeting", role: .destructive) {
                 app.meetings.delete(meeting.id)
                 back()
             }
         } message: {
-            Text("It can't be brought back.")
+            Text("Deleting audio keeps the transcript but prevents splitting voices again. Deleting the meeting removes both. This can’t be undone.")
         }
     }
     private func turn(_ number: Int) -> some View {
