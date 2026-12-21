@@ -24,6 +24,8 @@
 	<string>public.app-category.productivity</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Glide records the other side of a call you choose to record, to transcribe it on this Mac.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Ghenti Labs</string>
 	<key>NSMicrophoneUsageDescription</key>

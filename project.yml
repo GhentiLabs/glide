@@ -74,6 +74,7 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         LSUIElement: true
         NSMicrophoneUsageDescription: Glide listens while you hold the hotkey and turns what you say into text.
+        NSAudioCaptureUsageDescription: Glide records the other side of a call you choose to record, to transcribe it on this Mac.
         NSHumanReadableCopyright: © 2026 Ghenti Labs
         # Sparkle reads the feed from the newest published GitHub release; drafts aren't served there.
         SUFeedURL: https://github.com/GhentiLabs/glide/releases/latest/download/appcast.xml
