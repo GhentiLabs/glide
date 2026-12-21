@@ -24,8 +24,12 @@ final class AppModel {
     let meetings = MeetingStore(directory: MeetingStore.defaultDirectory)
     /// The call being recorded, and the app it is in; nil when none is.
     var meeting: (meeting: Meeting, recorder: MeetingRecorder, app: String?)?
-    /// Meetings waiting for or in transcription.
+    /// The meeting whose transcript is being made.
     var transcribing: Set<UUID> = []
+    let voices = VoiceStore(url: VoiceStore.defaultURL)
+    /// Files and links whose audio is still being fetched.
+    var importing = 0
+    var installingDownloader = false
     let account: Account
     let bar = BarModel()
     let player = RecordingPlayer()

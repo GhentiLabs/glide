@@ -5,8 +5,11 @@ import CoreAudio
 /// stays out of it, and what the Mac plays (all but Glide) through a Core Audio process tap. Everything rather than the call
 /// app alone, since FaceTime and Safari play through system processes. Both are padded to wall-clock time, so a
 /// word at 12 s in one file is at 12 s in the other.
+///
+/// A meeting in a room is one file from the plain microphone: echo cancellation is tuned for one close voice and thins
+/// out the people across the table.
 public final class MeetingRecorder: @unchecked Sendable {
-    public static let micFile = "mic.caf", callFile = "call.caf"
+    public static let micFile = "mic.caf", callFile = "call.caf", roomFile = "audio.caf"
 
     /// Runs every start, stop and restart. Never the queue a device change is reported on: tearing the engine down there can deadlock.
     private let control = DispatchQueue(label: "Glide meeting recorder", qos: .userInitiated)
@@ -14,18 +17,19 @@ public final class MeetingRecorder: @unchecked Sendable {
     private var engine = AVAudioEngine()
     private var recording = false
     private let mic: Track
-    private let call: Track
+    /// Nil for a meeting in a room.
+    private let call: Track?
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
     private var configObserver: NSObjectProtocol?
 
-    public init(folder: URL) throws {
+    public init(folder: URL, call: Bool = true) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let origin = Date()
-        mic = try Track(url: folder.appendingPathComponent(Self.micFile), origin: origin)
-        call = try Track(url: folder.appendingPathComponent(Self.callFile), origin: origin)
+        mic = try Track(url: folder.appendingPathComponent(call ? Self.micFile : Self.roomFile), origin: origin)
+        self.call = call ? try Track(url: folder.appendingPathComponent(Self.callFile), origin: origin) : nil
     }
 
     public func start() throws {
@@ -47,7 +51,7 @@ public final class MeetingRecorder: @unchecked Sendable {
             stopMic()
             stopTap()
             mic.close()
-            call.close()
+            call?.close()
         }
     }
 
@@ -72,9 +76,11 @@ public final class MeetingRecorder: @unchecked Sendable {
 
     private func startMic() throws {
         let input = engine.inputNode
-        try input.setVoiceProcessingEnabled(true)
-        // Echo cancellation turns other apps down by default, the call among them.
-        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        if call != nil {
+            try input.setVoiceProcessingEnabled(true)
+            // Echo cancellation turns other apps down by default, the call among them.
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        }
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self, control] _ in control.async { [weak self] in self?.restart() } }
@@ -103,6 +109,7 @@ public final class MeetingRecorder: @unchecked Sendable {
     }
 
     private func startTap() throws {
+        guard let call else { return }
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: CallApps.ownProcess().map { [$0] } ?? [])
         description.isPrivate = true
         description.muteBehavior = .unmuted

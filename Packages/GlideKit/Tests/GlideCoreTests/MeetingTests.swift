@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import GlideCore
 
@@ -31,5 +32,97 @@ import Testing
         meeting.transcript(you: [W("Just", 0, 0.2), W("me", 0.3, 0.5)], call: [], turns: [])
         #expect(meeting.speakers == ["You"])
         #expect(meeting.lines.map(\.text) == ["Just me"])
+    }
+
+    @Test func oneTrackHasNoYouAndKeepsEachVoiceprint() {
+        var meeting = Meeting(app: "Import", title: "Interview")
+        let words = [W("Welcome", 0, 0.5), W("back", 0.6, 0.9), W("Thanks", 2, 2.4)]
+        meeting.transcript(you: nil, call: words, turns: [Meeting.Turn("S2", 0, 1), Meeting.Turn("S1", 1.9, 3)], prints: ["S1": [1, 0], "S2": [0, 1]])
+        #expect(meeting.name == "Interview")
+        #expect(meeting.speakers == ["Speaker 1", "Speaker 2"])
+        #expect(meeting.prints == [[0, 1], [1, 0]])
+        #expect(meeting.lines.map(\.speaker) == [0, 1])
+        #expect(meeting.lines[0].end == 0.9)
+    }
+
+    @Test func aCallKeepsAnEmptyVoiceprintForYou() {
+        var meeting = Meeting(app: "Zoom")
+        meeting.transcript(you: [W("Hi", 0, 0.2)], call: [W("Hello", 1, 1.3)], turns: [Meeting.Turn("S1", 1, 2)], prints: ["S1": [1, 0]])
+        #expect(meeting.name == "Zoom call")
+        #expect(meeting.prints == [[], [1, 0]])
+    }
+
+    /// Three voices, the third of them really the first again.
+    private func three() -> Meeting {
+        var meeting = Meeting(app: "Import", title: "Panel")
+        let words = [W("a", 0, 1), W("b", 2, 3), W("c", 4, 5), W("d", 6, 7)]
+        let turns = [Meeting.Turn("A", 0, 1), Meeting.Turn("B", 2, 3), Meeting.Turn("C", 4, 5), Meeting.Turn("B", 6, 7)]
+        meeting.transcript(you: nil, call: words, turns: turns, prints: ["A": [1], "B": [2], "C": [3]])
+        return meeting
+    }
+
+    @Test func namingTwoSpeakersTheSameMakesThemOne() {
+        var meeting = three()
+        meeting.name(0, " Priya ")
+        meeting.name(2, "priya")
+        #expect(meeting.speakers == ["Priya", "Speaker 2"])
+        #expect(meeting.prints == [[1], [2]])
+        #expect(meeting.lines.map(\.speaker) == [0, 1, 0, 1])
+        meeting.name(1, "  ")  // a blank name keeps the last one
+        #expect(meeting.speakers == ["Priya", "Speaker 2"])
+    }
+
+    @Test func movingASpeakersOnlyLineRemovesThem() {
+        var meeting = three()
+        meeting.move(line: 0, to: 1)
+        #expect(meeting.speakers == ["Speaker 2", "Speaker 3"])
+        #expect(meeting.prints == [[2], [3]])
+        #expect(meeting.lines.map(\.speaker) == [0, 0, 1, 0])
+        meeting.move(line: 9, to: 0)  // no such line
+        meeting.move(line: 0, to: 9)  // no such speaker
+        #expect(meeting.lines.map(\.speaker) == [0, 0, 1, 0])
+    }
+
+    @Test func youStayInACallWithNothingLeftToSay() {
+        var meeting = Meeting(app: "Zoom")
+        meeting.transcript(you: [W("Hi", 0, 0.2)], call: [W("Hello", 1, 1.3)], turns: [Meeting.Turn("S1", 1, 2)])
+        meeting.move(line: 0, to: 1)
+        meeting.name(0, "Someone")  // the microphone's speaker is not renamed
+        #expect(meeting.speakers == ["You", "Speaker 1"])
+        #expect(meeting.lines.map(\.speaker) == [1, 1])
+    }
+
+    @Test func aMeetingSavedBeforeVoicesWereKeptStillOpens() throws {
+        let saved = #"{"id":"6F1B3C1E-0000-4000-8000-000000000001","start":0,"app":"Zoom","duration":60,"speakers":["You","Priya"],"lines":[{"speaker":1,"start":2,"text":"Hello"}],"transcribed":10}"#
+        let meeting = try JSONDecoder().decode(Meeting.self, from: Data(saved.utf8))
+        #expect(meeting.name == "Zoom call")
+        #expect(meeting.prints == nil)
+        #expect(meeting.lines.first?.end == nil)
+        #expect(meeting.plainText == "Priya: Hello")
+    }
+
+    @Test func onlyUntouchedLabelsCountAsUnnamed() {
+        #expect(Meeting.unnamed("Speaker 3"))
+        #expect(!Meeting.unnamed("Speaker of the House"))
+        #expect(!Meeting.unnamed("Priya"))
+    }
+
+    @Test func exportNamesAreSafeAndNeverShared() throws {
+        let noon = Date(timeIntervalSince1970: 1_797_854_400)  // 2026-12-21 12:00 UTC
+        func meeting(_ title: String, done: Bool = true) -> Meeting {
+            var meeting = Meeting(start: noon, app: "Import", title: title)
+            meeting.speakers = ["Priya"]
+            meeting.lines = [.init(speaker: 0, start: 0, end: 1, text: "Hello.")]
+            if done { meeting.transcribed = noon }
+            return meeting
+        }
+        let files = Meeting.files(
+            [meeting("Q1/Q2: plan"), meeting("Standup"), meeting("standup"), meeting("Standup 2"), meeting("Waiting", done: false)],
+            timeZone: try #require(TimeZone(identifier: "UTC")))
+        #expect(files.map(\.name) == [
+            "2026-12-21 Q1-Q2- plan.txt", "2026-12-21 Standup.txt", "2026-12-21 standup 2.txt", "2026-12-21 Standup 2 2.txt",
+        ])
+        #expect(files[0].text.hasPrefix("Q1/Q2: plan\n"))
+        #expect(files[0].text.hasSuffix("\n\nPriya: Hello.\n"))
     }
 }
