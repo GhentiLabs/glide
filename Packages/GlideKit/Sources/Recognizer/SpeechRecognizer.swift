@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Foundation
 import FluidAudio
 import GlideCore
@@ -61,6 +62,17 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
         guard let boosting else { return result.text }
         let rescored = await boosting.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: audio)
         return rescored?.text ?? result.text
+    }
+}
+
+extension SpeechRecognizer {
+    /// Every word in a recording, with its time. Long files are read from disk a piece at a time; one under a second has none.
+    public func words(in url: URL) async throws -> [Meeting.Word] {
+        guard let manager else { throw SessionError.modelUnavailable }
+        guard try AVAudioFile(forReading: url).length >= 16_000 else { return [] }
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(url, decoderState: &state)
+        return buildWordTimings(from: result.tokenTimings ?? []).map { Meeting.Word($0.word, $0.startTime, $0.endTime) }
     }
 }
 

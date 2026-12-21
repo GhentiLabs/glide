@@ -21,6 +21,11 @@ import os
 final class AppModel {
     let store = Store(directory: Store.defaultDirectory)
     let audio = AudioStore(directory: AudioStore.defaultDirectory, key: AppModel.audioKey())
+    let meetings = MeetingStore(directory: MeetingStore.defaultDirectory)
+    /// The call being recorded, and the app it is in; nil when none is.
+    var meeting: (meeting: Meeting, recorder: MeetingRecorder, app: String?)?
+    /// Meetings waiting for or in transcription.
+    var transcribing: Set<UUID> = []
     let account: Account
     let bar = BarModel()
     let player = RecordingPlayer()
@@ -66,7 +71,7 @@ final class AppModel {
 
     @ObservationIgnored private lazy var barPanel = BarPanel(model: bar)
     @ObservationIgnored private let recorder = AudioRecorder()
-    @ObservationIgnored private let recognizer = SpeechRecognizer()
+    @ObservationIgnored let recognizer = SpeechRecognizer()
     @ObservationIgnored private let cleaner = Cleaner()
     /// Lets macOS pick an idle time each day to tune the cleanup model on the user's corrections.
     @ObservationIgnored private let nightly = NSBackgroundActivityScheduler(identifier: "com.ghentilabs.glide.cleanup-learning")
@@ -126,6 +131,7 @@ final class AppModel {
         boost(store.dictionary)
         Task { await loadModel() }
         scheduleLearning()
+        Task { await watchForCalls() }
         await waitForAccessibility()
     }
 
@@ -138,6 +144,7 @@ final class AppModel {
                 Task { @MainActor in if self?.modelProgress != nil { self?.modelProgress = fraction } }
             }
             modelProgress = nil
+            transcribeWaitingMeetings()
         } catch {
             log.error("model load failed: \(error.localizedDescription, privacy: .public)")
             modelFailed = true

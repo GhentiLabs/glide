@@ -3,9 +3,10 @@ import GlideCore
 import SwiftUI
 
 struct MainWindow: View {
-    enum Section: Hashable { case home, learned, training }
+    enum Section: String { case home, meetings, learned, training }
 
-    @State private var section: Section = .home
+    /// Stored so a toast's Open can land on a page.
+    @AppStorage("mainSection") private var section: Section = .home
 
     var body: some View {
         HStack(spacing: 0) {
@@ -14,6 +15,7 @@ struct MainWindow: View {
             Group {
                 switch section {
                 case .home: HomeView()
+                case .meetings: MeetingsView()
                 case .learned: LearnedView()
                 case .training: TrainingView()
                 }
@@ -39,6 +41,7 @@ private struct Sidebar: View {
             .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 14)
             .accessibilityElement(children: .combine)
             NavItem(title: "Home", symbol: "house", selected: section == .home) { section = .home }
+            NavItem(title: "Meetings", symbol: "person.2.wave.2", selected: section == .meetings) { section = .meetings }
             NavItem(title: "Learned", symbol: "sparkles", selected: section == .learned) { section = .learned }
             NavItem(title: "Training", symbol: "moon.stars", selected: section == .training) { section = .training }
             Spacer(minLength: 12)

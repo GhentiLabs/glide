@@ -106,6 +106,11 @@ private struct MenuBarMenu: View {
             ForEach(app.microphones) { Text($0.name).tag($0.id) }
         }
         Toggle("Pause Glide", isOn: $app.paused)
+        if let meeting = app.meeting {
+            Button("Stop Recording the \(meeting.meeting.app) Call") { app.stopMeeting() }
+        } else {
+            Button("Record a Call") { app.startMeeting(nil) }
+        }
         Divider()
         if !app.isSetupDone { Button("Set Up Glide…") { app.open("setup") } }
         Button("Open Glide") { app.open("main") }
