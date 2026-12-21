@@ -23,11 +23,12 @@ extension Labeller {
         // fixes bring in names a spell checker doesn't know, so there a misspelling counts only when it is the start of a
         // word that was said: the field was read mid-word, and the vocabulary would learn the stub.
         let said = words(record.rawTranscript).map(plain)
-        for span in teaching {
+        // A truncated word can look like a rewrite, even alongside a genuine formatting fix.
+        for span in record.diff where span.kind != .addition {
             for word in words(span.after) {
                 let bare = word.trimmingCharacters(in: .punctuationCharacters.union(.symbols)), key = plain(bare)
                 guard bare.contains(where: \.isLetter), !bare.contains(where: \.isNumber), !said.contains(key), isMisspelled(bare) else { continue }
-                if span.kind != .misheard || said.contains(where: { $0.count > key.count && $0.hasPrefix(key) }) { return .misspelled(bare) }
+                if teaches.contains(span.kind) || said.contains(where: { $0.count > key.count && $0.hasPrefix(key) }) { return .misspelled(bare) }
             }
         }
         let pasted = words(record.refinedText).map(plain)
