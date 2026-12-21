@@ -27,8 +27,8 @@ xcodebuild -exportArchive -archivePath build/Glide.xcarchive -exportOptionsPlist
 version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" build/export/Glide.app/Contents/Info.plist)
 mkdir -p build/release
 dmg="build/release/Glide-$version.dmg"
-create-dmg --volname Glide --background scripts/installer.tiff --window-size 600 400 --icon-size 112 --icon Glide.app 134 102 \
-  --app-drop-link 466 102 --no-internet-enable "$dmg" build/export/Glide.app
+create-dmg --volname Glide --background scripts/installer.tiff --window-size 600 400 --icon-size 112 --icon Glide.app 134 142 \
+  --app-drop-link 466 142 --no-internet-enable "$dmg" build/export/Glide.app
 codesign --sign "Developer ID Application" --timestamp "$dmg"
 xcrun notarytool submit "$dmg" --keychain-profile "$notary" --wait
 xcrun stapler staple "$dmg"

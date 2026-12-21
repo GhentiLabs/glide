@@ -1,11 +1,13 @@
 // Draw the DMG window's background, at 1x and 2x in one TIFF: an arrow between the icons and the app's ribbon below them.
-// A 400 pt window shows 368 pt of it, and Finder's path bar covers the last 28, so the ribbon ends above y 340.
-// Icon positions are in release.sh.
+// A 400 pt window shows 368 pt of it, and Finder's path bar covers the last 28. The ribbon runs off the bottom, with half
+// of it above that bar. Icon positions are in release.sh.
 // Usage: swift scripts/make-installer.swift from the repo root.
 import AppKit
 import Metal
 
-let size = CGSize(width: 600, height: 400), ribbon = CGRect(x: -20, y: 212, width: 640, height: 122)
+let size = CGSize(width: 600, height: 400)
+// Upside down (negative height), which puts both folds in the half that shows.
+var ribbon = SIMD4<Float>(-20, 424, 640, -200)
 let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func bitmap(_ width: Int, _ height: Int) -> CGContext {
@@ -47,10 +49,10 @@ func drawRibbon(scale: Int) -> CGImage {
     pass.colorAttachments[0].texture = target
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].storeAction = .store
-    var bounds = SIMD4<Float>(Float(ribbon.minX), Float(ribbon.minY), Float(ribbon.width), Float(ribbon.height)), points = Float(scale)
+    var points = Float(scale)
     let commands = gpu.makeCommandQueue()!.makeCommandBuffer()!, encoder = commands.makeRenderCommandEncoder(descriptor: pass)!
     encoder.setRenderPipelineState(state)
-    encoder.setFragmentBytes(&bounds, length: 16, index: 0)
+    encoder.setFragmentBytes(&ribbon, length: 16, index: 0)
     encoder.setFragmentBytes(&points, length: 4, index: 1)
     encoder.setFragmentTexture(palette, index: 0)
     encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -62,16 +64,16 @@ func drawRibbon(scale: Int) -> CGImage {
 }
 
 let arrow = CGMutablePath()
-arrow.move(to: CGPoint(x: 214, y: 98))
-arrow.addCurve(to: CGPoint(x: 257, y: 132), control1: CGPoint(x: 222.5, y: 120), control2: CGPoint(x: 239, y: 132))
-arrow.addCurve(to: CGPoint(x: 309.5, y: 84), control1: CGPoint(x: 290, y: 132), control2: CGPoint(x: 309.5, y: 105))
-arrow.addCurve(to: CGPoint(x: 299.5, y: 69.5), control1: CGPoint(x: 309.5, y: 74), control2: CGPoint(x: 305.5, y: 69.5))
-arrow.addCurve(to: CGPoint(x: 283, y: 91.5), control1: CGPoint(x: 290, y: 69.5), control2: CGPoint(x: 283, y: 80))
-arrow.addCurve(to: CGPoint(x: 320, y: 119.5), control1: CGPoint(x: 283, y: 108), control2: CGPoint(x: 296, y: 119.5))
-arrow.addCurve(to: CGPoint(x: 385.5, y: 94.5), control1: CGPoint(x: 341, y: 119.5), control2: CGPoint(x: 362.5, y: 109))
-arrow.move(to: CGPoint(x: 353, y: 90))
-arrow.addCurve(to: CGPoint(x: 385.5, y: 94.5), control1: CGPoint(x: 364, y: 89), control2: CGPoint(x: 375, y: 92))
-arrow.addCurve(to: CGPoint(x: 370, y: 121), control1: CGPoint(x: 379, y: 104), control2: CGPoint(x: 373, y: 112))
+arrow.move(to: CGPoint(x: 214, y: 138))
+arrow.addCurve(to: CGPoint(x: 257, y: 172), control1: CGPoint(x: 222.5, y: 160), control2: CGPoint(x: 239, y: 172))
+arrow.addCurve(to: CGPoint(x: 309.5, y: 124), control1: CGPoint(x: 290, y: 172), control2: CGPoint(x: 309.5, y: 145))
+arrow.addCurve(to: CGPoint(x: 299.5, y: 109.5), control1: CGPoint(x: 309.5, y: 114), control2: CGPoint(x: 305.5, y: 109.5))
+arrow.addCurve(to: CGPoint(x: 283, y: 131.5), control1: CGPoint(x: 290, y: 109.5), control2: CGPoint(x: 283, y: 120))
+arrow.addCurve(to: CGPoint(x: 320, y: 159.5), control1: CGPoint(x: 283, y: 148), control2: CGPoint(x: 296, y: 159.5))
+arrow.addCurve(to: CGPoint(x: 385.5, y: 134.5), control1: CGPoint(x: 341, y: 159.5), control2: CGPoint(x: 362.5, y: 149))
+arrow.move(to: CGPoint(x: 353, y: 130))
+arrow.addCurve(to: CGPoint(x: 385.5, y: 134.5), control1: CGPoint(x: 364, y: 129), control2: CGPoint(x: 375, y: 132))
+arrow.addCurve(to: CGPoint(x: 370, y: 161), control1: CGPoint(x: 379, y: 144), control2: CGPoint(x: 373, y: 152))
 
 let reps = [1, 2].map { scale in
     let page = bitmap(Int(size.width) * scale, Int(size.height) * scale)
