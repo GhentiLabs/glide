@@ -6,18 +6,20 @@
 
 Most pairs start from written English in public-domain and CC sources, made spoken by the rules in cleanup/noise.py, so the target
 is exact. disfl_qa and DisfluencySpeech add disfluencies people made. A large open model (cleanup/teacher.py, on a rented GPU) adds
-public spontaneous speech from our own recognizer, cleaned up, and the formal and prompt styles. Some of every kind carries nearby
-on-screen text, which the target ignores.
+public spontaneous speech from our own recognizer, cleaned up, and the formal and prompt styles. Names our recognizer got wrong on
+labelled public speech teach the model to spell a word the user is known to use, and to leave a similar one alone. Some of every
+kind carries nearby on-screen text, which the target ignores.
 
 Only public or made-up data goes in. The user's own dictations never do.
 
     uv run training/build_cleanup.py requests --speech transcripts.jsonl     # what the teacher should rewrite
     uv run training/build_cleanup.py restyle rewrites-1.jsonl                # its made-up messages, to restyle in a second pass
-    uv run training/build_cleanup.py build --rewrites rewrites-1.jsonl rewrites-2.jsonl
+    uv run training/build_cleanup.py build --rewrites rewrites-1.jsonl rewrites-2.jsonl --heard transcripts.jsonl
     uv run training/build_cleanup.py --selftest
 """
 
 import argparse
+import difflib
 import gzip
 import json
 import random
@@ -27,7 +29,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "cleanup"))
-from noise import NAMES, bare, opening, spoken, tricky, usable
+from noise import decapitalize, NAMES, bare, opening, spoken, tricky, usable
 
 SOURCES = [  # (name, glob under datasets/, license, max documents)
     ("stackexchange", "common-pile/stackexchange/*.stackexchange.com/documents/00000_se.jsonl.gz", "cc-by-sa-4.0", 40_000),
@@ -37,6 +39,8 @@ OASST = "datasets/OpenAssistant/oasst2/2023-11-05_oasst2_prompts.messages.jsonl.
 UNSAID = re.compile(r"[{}<>=;\\|`#@()\[\]\"*_~^/]|https?:|\w+\.\w+\(|\b[A-Z]{6,}\b|\.\.|\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|No|Prof)\.$")  # what nobody dictates, or a bad split
 RULE_PAIRS = 200_000
 NEARBY = 0.12
+KNOWN = 0.10
+LEADS = ["Never mind,", "Actually,", "Sorry,", "Wait,", "No,", "Oh,", "Okay,", "Okay, so", "Yeah,", "Also,", "No wait,", "Oh wait,"]
 HEADERS = ["Subject: {}\n\n{}", "{}\n{}", "To: {}\n{}", "New message from {}\n{}", "Re: {}\n\n{}", "{}", "# {}\n{}", "Reply to {}: {}"]
 DISCOURSE = {"you know", "like", "i mean", "um", "uh"}
 
@@ -98,13 +102,14 @@ class Texts:
 
         fs = HfFileSystem()
         self.chunks: list[tuple[str, str, str]] = []  # text, source, license
-        inside = Counter()
+        inside, plain = Counter(), Counter()
         openings: dict[str, list[str]] = {}
         for name, pattern, lic, docs in SOURCES:
             for doc in self.docs(fs, pattern, min(docs, limit or docs)):
                 for run in sentences(doc):
                     for s in run:
                         inside.update(bare(w) for w in s.split()[1:] if w[:1].isupper() and bare(w).isalpha())
+                        plain.update(bare(w) for w in s.split() if w[:1].islower())
                         if o := opening(s, rng):
                             openings.setdefault(bare(o.split()[0]), []).append(o)
                     while run:
@@ -114,7 +119,8 @@ class Texts:
                         self.chunks.append((" ".join(run[:k]), name, lic))
                         run = run[k:]
             print(f"{name}: {len(self.chunks)} chunks so far", flush=True)
-        self.names = {w for w, n in inside.items() if n >= 3 and w != "i"} | NAMES
+        self.names = {w for w, n in inside.items() if n >= 3 and n > plain[w] and w != "i"} | NAMES
+        self.common = {w for w, n in plain.items() if n >= 3}
         self.openings = openings
         rng.shuffle(self.chunks)
         with gzip.open(fs.open(OASST)) as f:
@@ -151,8 +157,8 @@ def write_requests(texts: Texts, speech: Path | None, out: Path, rng: random.Ran
     talk = [c[0] for c in texts.chunks if re.search(r"\b(I|you|we|my|your)\b", c[0]) and len(c[0].split()) >= 6]
     rows += [{"id": f"formal-{i}", "mode": "formal", "text": t} for i, t in enumerate(talk[:20_000])]
     rows += [{"id": f"message-{i}", "mode": "message", "text": t.split(". ")[0]} for i, t in enumerate(talk[20_000:45_000])]
-    if speech:  # {"id", "text"} a line, from asr/mine_hard.py --transcripts over YODAS clips
-        said = [json.loads(line) for line in speech.open()]
+    if speech:  # from asr/mine_hard.py --transcripts; only YODAS is people talking, the rest is read aloud
+        said = [r for r in map(json.loads, speech.open()) if r["source"] == "yodas_granary"]
         said = [r for r in said if 4 <= len(r["text"].split()) <= 90 and r["text"].isascii()]
         messy = [r for r in said if not usable(r["text"])]  # what cleanup is for; the same number again of the rest
         plain = [r for r in said if usable(r["text"])]
@@ -177,6 +183,10 @@ def rule_pairs(texts: Texts, rng: random.Random):
         if tricky(text) and rng.random() < 0.5:
             yield text, text, source, lic, "good", None
         short = len(text.split()) <= 30
+        if rng.random() < 0.05:  # an opening with nothing before it to take back is something the speaker meant to say
+            first, _, rest = text.partition(" ")
+            lead = f"{rng.choice(LEADS)} {decapitalize(first, texts.names)} {rest}"
+            yield texts.say(lead, rng) if rng.random() < 0.5 else lead, lead, source, lic, "lead", None
         if short and text[-1] == "." and rng.random() < 0.08:
             yield texts.say(text, rng), text[:-1], source, lic, "casual", "casual"
         elif rng.random() < 0.12:
@@ -200,6 +210,55 @@ def human_pairs():
                 yield *pair, "disfluencyspeech", "apache-2.0", "human", None
 
 
+def misheard(heard: str, label: str, common: set[str]) -> tuple[str, str, str] | None:
+    """(what came out, the name or term said, `heard` with it put right) where our recognizer got one wrong, else None."""
+    a, b = heard.split(), label.split()
+    changed = [o for o in difflib.SequenceMatcher(None, [bare(w) for w in a], [bare(w) for w in b], False).get_opcodes() if o[0] != "equal"]
+    if len(changed) != 1 or changed[0][0] != "replace":  # more than one difference and the label is in doubt
+        return None
+    _, i, j, x, y = changed[0]
+    wrong, term = " ".join(a[i:j]).strip(".,!?;:\"'()"), " ".join(b[x:y]).strip(".,!?;:\"'()")
+    letters = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+    odd = all(bare(w) not in common for w in term.split()) and (term[:1].isupper() or any(c.isdigit() for c in term))
+    alike = difflib.SequenceMatcher(None, letters(wrong), letters(term), False).ratio()
+    if not odd or not term.isascii() or y - x > 3 or j - i > 4 or len(letters(term)) < 4 or not 0.45 <= alike < 1:
+        return None
+    end = a[j - 1][len(a[j - 1].rstrip(".,!?;:")):]
+    return wrong, term, " ".join(a[:i] + [term + end] + a[j:])
+
+
+def misheard_pairs(texts: Texts, heard: Path, rng: random.Random):
+    """(input, target, source, license, kind, style, nearby, words): names put right from what the user is known to use."""
+    licenses = {"yodas_granary": "cc-by-3.0", "librispeech_pc": "cc-by-4.0"}  # the rest is CC0
+    rows = [json.loads(line) for line in heard.open()]
+    found = [(r, m) for r in rows if usable(r["text"]) and (m := misheard(r["text"], r["label"], texts.common))]
+    terms = sorted({m[1] for _, m in found})
+    where: dict[str, list[str]] = {m[0].lower(): [] for _, m in found}  # what a term was mistaken for, and sentences that mean it
+    for text, _, _ in texts.chunks:
+        for w in {bare(w) for w in text.split()} & where.keys():
+            if len(where[w]) < 4:
+                where[w].append(text)
+
+    def among(*known: str) -> list[str]:
+        others = rng.sample(terms, min(len(terms), rng.choice([0, 1, 2, 4])))
+        words = list(dict.fromkeys([*known, *others]))
+        rng.shuffle(words)
+        return words
+
+    for r, (wrong, term, right) in found:
+        src = (r["source"], licenses.get(r["source"], "cc0-1.0"))
+        said = lambda t: texts.say(t, rng) if rng.random() < 0.3 else t
+        noisy = texts.say(r["text"], rng)
+        yield r["text"], right, *src, "misheard", None, None, among(term)
+        if wrong in noisy:
+            yield noisy, right, *src, "misheard", None, None, among(term)
+        yield r["text"], right, *src, "misheard", None, f"{texts.nearby(rng)[:200]} {term} {texts.nearby(rng)[:200]}", None
+        # Never a guess: without the word among the known ones, what was heard stays.
+        yield r["text"], r["text"], *src, "misheard_good", None, None, [w for w in among() if w != term] or None
+        for text in where.get(wrong.lower(), []):  # this time it was heard right
+            yield said(text), text, *src, "misheard_good", None, None, among(term)
+
+
 def teacher_pairs(texts: Texts, rewrites: list[Path], rng: random.Random):
     for r in (json.loads(line) for path in rewrites for line in path.open()):
         if r["why"] or r["mode"] in ("ramble", "message"):
@@ -210,18 +269,24 @@ def teacher_pairs(texts: Texts, rewrites: list[Path], rng: random.Random):
             yield texts.say(r["text"], rng), r["out"], "teacher", "apache-2.0", r["mode"], r["mode"]
 
 
-def build(texts: Texts, rewrites: list[Path], out: Path, rng: random.Random):
+def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng: random.Random):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    keys = ("input", "target", "source", "license", "kind", "style")
-    rows = [dict(zip(keys, r)) for part in (rule_pairs(texts, rng), human_pairs(), teacher_pairs(texts, rewrites, rng)) for r in part]
+    keys = ("input", "target", "source", "license", "kind", "style", "nearby", "words")
+    parts = [rule_pairs(texts, rng), human_pairs(), teacher_pairs(texts, rewrites, rng), misheard_pairs(texts, heard, rng) if heard else []]
+    rows = [dict.fromkeys(keys) | dict(zip(keys, r)) for part in parts for r in part]
+    terms = sorted({w for r in rows for w in r["words"] or []})
     held = {json.loads(line)["input"] for line in (Path(__file__).parent / "cleanup/testset.jsonl").open()}
     rows = [r for r in rows if r["input"] not in held]
     for r in rows:
+        if r["kind"].startswith("misheard"):
+            continue
         r["nearby"] = texts.nearby(rng) if rng.random() < NEARBY else None
+        if terms and rng.random() < KNOWN:  # known words usually have nothing to do with what was said
+            r["words"] = rng.sample(terms, min(len(terms), rng.randint(1, 5)))
     rng.shuffle(rows)
-    schema = pa.schema([(k, pa.string()) for k in (*keys, "nearby")])
+    schema = pa.schema([(k, pa.list_(pa.string()) if k == "words" else pa.string()) for k in keys])
     (out / "data").mkdir(parents=True, exist_ok=True)
     for name, part in (("test", rows[:2000]), ("train", rows[2000:])):
         pq.write_table(pa.Table.from_pylist(part, schema), out / f"data/{name}.parquet")
@@ -240,6 +305,11 @@ def selftest():
         ("Well, what about, uh, boats, you know, made of bam, you know, bamboo stuff, from the from the banks of the river.",
          "Well, what about, boats, made of bamboo stuff, from the banks of the river.")
     assert human_pair("[ [ I, + I, ] + we ] sold it <laughter>.") == ("I, I, we sold it.", "We sold it.")
+    common = {"we", "moved", "to", "wreck", "of", "vick", "last", "year", "the", "was", "red", "read"}
+    assert misheard("We moved to wreck of vick last year.", "We moved to Reykjavik last year.", common) == \
+        ("wreck of vick", "Reykjavik", "We moved to Reykjavik last year.")
+    assert misheard("The was read.", "The was red.", common) is None, "an ordinary word is not a term"
+    assert misheard("We moved to Oslo.", "We moved to Reykjavik last year.", common) is None, "nothing alike"
     print("selftest ok")
 
 
@@ -252,7 +322,9 @@ if __name__ == "__main__":
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("requests").add_argument("--speech", type=Path)
     sub.add_parser("restyle").add_argument("rewrites", type=Path)
-    sub.add_parser("build").add_argument("--rewrites", type=Path, nargs="*", default=[])
+    b = sub.add_parser("build")
+    b.add_argument("--rewrites", type=Path, nargs="*", default=[])
+    b.add_argument("--heard", type=Path, help='our recognizer on labelled clips, {"text", "label", "source"} a line, from asr/mine_hard.py --transcripts')
     a = p.parse_args()
     if a.selftest or not a.cmd:
         selftest()
@@ -264,4 +336,4 @@ if __name__ == "__main__":
         elif a.cmd == "requests":
             write_requests(Texts(rng, a.docs), a.speech, a.out / "requests-1.jsonl", rng)
         else:
-            build(Texts(rng, a.docs), a.rewrites, a.out, rng)
+            build(Texts(rng, a.docs), a.rewrites, a.heard, a.out, rng)

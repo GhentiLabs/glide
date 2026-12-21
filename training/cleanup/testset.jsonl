@@ -300,3 +300,83 @@
 {"id": "prompt-18", "kind": "prompt", "input": "explain how vaccines work to a ten year old in less than a hundred words no scary stuff", "style": "prompt", "keep": ["vaccines", "ten year old|ten year", "hundred|100", "scary|frightening", "no|not|avoid|without|nothing"], "items": 2}
 {"id": "prompt-19", "kind": "prompt", "input": "i need three subject lines for a newsletter about our autumn sale it ends on the ninth mention free shipping but not the discount code", "style": "prompt", "keep": ["three", "subject lines", "newsletter", "autumn sale", "ninth|9th|9", "free shipping", "not", "discount code"], "items": 2}
 {"id": "prompt-20", "kind": "prompt", "input": "set up a github action that runs the tests on every pull request on mac only and caches the packages and it must not deploy anything", "style": "prompt", "keep": ["github action", "tests", "pull request", "mac|macos", "caches|cache|caching", "not", "deploy"], "items": 3}
+{"id": "misheard-01", "kind": "misheard", "input": "can you ask shivon to send the slides", "words": ["Siobhan"], "targets": ["Can you ask Siobhan to send the slides?"]}
+{"id": "misheard-02", "kind": "misheard", "input": "We moved the backend to cock roach db last week.", "words": ["CockroachDB"], "targets": ["We moved the backend to CockroachDB last week."]}
+{"id": "misheard-03", "kind": "misheard", "input": "the flight lands in reykjavic at noon", "words": ["Reykjavik", "Oslo"], "targets": ["The flight lands in Reykjavik at noon."]}
+{"id": "misheard-04", "kind": "misheard", "input": "um book a table at show pan for friday", "words": ["Chopin", "Ravel"], "targets": ["Book a table at Chopin for Friday."]}
+{"id": "misheard-05", "kind": "misheard", "input": "I left my keys at neave's place.", "words": ["Niamh"], "targets": ["I left my keys at Niamh's place."]}
+{"id": "misheard-06", "kind": "misheard", "input": "The tickets are on event bright.", "words": ["Eventbrite"], "targets": ["The tickets are on Eventbrite."]}
+{"id": "misheard-07", "kind": "misheard", "input": "we should try terra form for the servers", "words": ["Terraform", "Ansible"], "targets": ["We should try Terraform for the servers."]}
+{"id": "misheard-08", "kind": "misheard", "input": "Tell joaquim the van is parked out back.", "words": ["Joachim"], "targets": ["Tell Joachim the van is parked out back."]}
+{"id": "misheard-09", "kind": "misheard", "input": "uh put it in the air table not the spreadsheet", "words": ["Airtable"], "targets": ["Put it in the Airtable, not the spreadsheet."]}
+{"id": "misheard-10", "kind": "misheard", "input": "My cousin lives near worster.", "words": ["Worcester", "Leeds"], "targets": ["My cousin lives near Worcester."]}
+{"id": "misheard-11", "kind": "misheard", "input": "is the key banner dashboard down again", "words": ["Kibana"], "targets": ["Is the Kibana dashboard down again?"]}
+{"id": "misheard-12", "kind": "misheard", "input": "The doctor switched me to lorry tidine.", "words": ["loratadine", "ibuprofen"], "targets": ["The doctor switched me to loratadine."]}
+{"id": "misheard-13", "kind": "misheard", "input": "we need more key noah for the salad", "words": ["quinoa"], "targets": ["We need more quinoa for the salad."]}
+{"id": "misheard-14", "kind": "misheard", "input": "Ask ooma whether she still wants the bike.", "words": ["Uma", "Ulf"], "targets": ["Ask Uma whether she still wants the bike."]}
+{"id": "misheard-15", "kind": "misheard", "input": "The code uses mat plot lib and sim pie.", "words": ["Matplotlib", "SymPy"], "targets": ["The code uses Matplotlib and SymPy."]}
+{"id": "misheard-16", "kind": "misheard", "input": "send the invoice to brick home labs", "words": ["Brickholm Labs"], "targets": ["Send the invoice to Brickholm Labs."]}
+{"id": "misheard-17", "kind": "misheard", "input": "I think zavier is running late.", "words": ["Xavier"], "targets": ["I think Xavier is running late."]}
+{"id": "misheard-18", "kind": "misheard", "input": "can we meet at the lou vra at ten", "words": ["Louvre"], "targets": ["Can we meet at the Louvre at 10?"]}
+{"id": "misheard-19", "kind": "misheard", "input": "The band is playing sigur ross tonight.", "words": ["Sigur Rós"], "targets": ["The band is playing Sigur Rós tonight."]}
+{"id": "misheard-20", "kind": "misheard", "input": "so the the fig ma file is out of date", "words": ["Figma"], "targets": ["So the Figma file is out of date.", "The Figma file is out of date."]}
+{"id": "misheard_good-01", "kind": "misheard_good", "input": "The window is still open in the kitchen.", "words": ["Windsor", "Wyndham"], "targets": ["The window is still open in the kitchen."]}
+{"id": "misheard_good-02", "kind": "misheard_good", "input": "Put the grapes in the fridge.", "words": ["Graphcore"], "targets": ["Put the grapes in the fridge."]}
+{"id": "misheard_good-03", "kind": "misheard_good", "input": "The post is late again today.", "words": ["Postman"], "targets": ["The post is late again today."]}
+{"id": "misheard_good-04", "kind": "misheard_good", "input": "She wore a red anorak.", "words": ["Anouk"], "targets": ["She wore a red anorak."]}
+{"id": "misheard_good-05", "kind": "misheard_good", "input": "He walked along the river bank.", "words": ["Riverbank Labs"], "targets": ["He walked along the river bank."]}
+{"id": "misheard_good-06", "kind": "misheard_good", "input": "Is there any butter left?", "words": ["Bitterroot"], "targets": ["Is there any butter left?"]}
+{"id": "misheard_good-07", "kind": "misheard_good", "input": "The figure on page two is wrong.", "words": ["Figma"], "targets": ["The figure on page two is wrong."]}
+{"id": "misheard_good-08", "kind": "misheard_good", "input": "We swam in the lake this morning.", "words": ["Blake", "Lachlan"], "targets": ["We swam in the lake this morning."]}
+{"id": "misheard_good-09", "kind": "misheard_good", "input": "I need a new pie dish.", "words": ["Paidiche"], "targets": ["I need a new pie dish."]}
+{"id": "misheard_good-10", "kind": "misheard_good", "input": "The air in here is stuffy.", "words": ["Airtable", "Terraform"], "targets": ["The air in here is stuffy."]}
+{"id": "misheard_good-11", "kind": "misheard_good", "input": "They sold the farm last spring.", "words": ["Springsteen"], "targets": ["They sold the farm last spring."]}
+{"id": "misheard_good-12", "kind": "misheard_good", "input": "My neighbour plays the tuba.", "words": ["Toubkal"], "targets": ["My neighbour plays the tuba."]}
+{"id": "misheard_good-13", "kind": "misheard_good", "input": "Please keep the noise down.", "words": ["Neus", "Noyce"], "targets": ["Please keep the noise down."]}
+{"id": "misheard_good-14", "kind": "misheard_good", "input": "Take the second exit on the left.", "words": ["Exeter"], "targets": ["Take the second exit on the left."]}
+{"id": "misheard_good-15", "kind": "misheard_good", "input": "It was a quiet evening.", "words": ["Quito", "Evan"], "targets": ["It was a quiet evening."]}
+{"id": "misheard_good-16", "kind": "misheard_good", "input": "Ask Nora about the keys.", "words": ["Norah", "Keyes"], "targets": ["Ask Nora about the keys."]}
+{"id": "misheard_good-17", "kind": "misheard_good", "input": "Shall we order in tonight?", "words": ["Orderly"], "targets": ["Shall we order in tonight?"]}
+{"id": "misheard_good-18", "kind": "misheard_good", "input": "The rust on the gate is getting worse.", "words": ["Ruston", "Gatwick"], "targets": ["The rust on the gate is getting worse."]}
+{"id": "misheard_good-19", "kind": "misheard_good", "input": "There were no clouds at all.", "words": ["Clodagh"], "targets": ["There were no clouds at all."]}
+{"id": "misheard_good-20", "kind": "misheard_good", "input": "I only have a few coins left.", "words": ["Coimbra", "Coyne"], "targets": ["I only have a few coins left."]}
+{"id": "stutter-01", "kind": "stutter", "input": "on the t on the table there's a note for you", "targets": ["On the table there's a note for you."]}
+{"id": "stutter-02", "kind": "stutter", "input": "I th I think we should leave at noon.", "targets": ["I think we should leave at noon."]}
+{"id": "stutter-03", "kind": "stutter", "input": "Can you ch can you check the oven?", "targets": ["Can you check the oven?"]}
+{"id": "stutter-04", "kind": "stutter", "input": "the inv the invoice is in the blue folder", "targets": ["The invoice is in the blue folder."]}
+{"id": "stutter-05", "kind": "stutter", "input": "We need to pa- we need to paint the fence.", "targets": ["We need to paint the fence."]}
+{"id": "stutter-06", "kind": "stutter", "input": "she's at the d at the dentist until three", "targets": ["She's at the dentist until three."]}
+{"id": "stutter-07", "kind": "stutter", "input": "Let's m- let's meet at the bakery.", "targets": ["Let's meet at the bakery."]}
+{"id": "stutter-08", "kind": "stutter", "input": "it was a re a really long flight", "targets": ["It was a really long flight."]}
+{"id": "stutter-09", "kind": "stutter", "input": "Turn off the li, the lights before you go.", "targets": ["Turn off the lights before you go."]}
+{"id": "stutter-10", "kind": "stutter", "input": "my br my brother is fixing the bike", "targets": ["My brother is fixing the bike."]}
+{"id": "stutter-11", "kind": "stutter", "input": "The train l the train leaves at nine.", "targets": ["The train leaves at nine."]}
+{"id": "stutter-12", "kind": "stutter", "input": "we could w we could walk along the beach", "targets": ["We could walk along the beach."]}
+{"id": "stutter-13", "kind": "stutter", "input": "Please w- water the plants on Sunday.", "targets": ["Please water the plants on Sunday."]}
+{"id": "stutter-14", "kind": "stutter", "input": "did you f did you find the charger", "targets": ["Did you find the charger?"]}
+{"id": "stutter-15", "kind": "stutter", "input": "There's a h there's a hole in the ro- in the roof.", "targets": ["There's a hole in the roof."]}
+{"id": "stutter-16", "kind": "stutter", "input": "in the g in the garage behind the skis", "targets": ["In the garage behind the skis."]}
+{"id": "stutter-17", "kind": "stutter", "input": "I put the k I put the keys on the hook.", "targets": ["I put the keys on the hook."]}
+{"id": "stutter-18", "kind": "stutter", "input": "what's the pa what's the password for the wifi", "targets": ["What's the password for the wifi?"]}
+{"id": "stutter-19", "kind": "stutter", "input": "He sold the, the b- the boat last summer.", "targets": ["He sold the boat last summer."]}
+{"id": "stutter-20", "kind": "stutter", "input": "um so the me the menu changes every week", "targets": ["So the menu changes every week.", "The menu changes every week."]}
+{"id": "pause-01", "kind": "pause", "input": "We can meet on Friday. At the station.", "targets": ["We can meet on Friday at the station."]}
+{"id": "pause-02", "kind": "pause", "input": "I left the ladder. In the garage behind the skis.", "targets": ["I left the ladder in the garage behind the skis."]}
+{"id": "pause-03", "kind": "pause", "input": "Can you send me the photos? From the wedding.", "targets": ["Can you send me the photos from the wedding?"]}
+{"id": "pause-04", "kind": "pause", "input": "She wants to paint the kitchen. With the same colour as the hall.", "targets": ["She wants to paint the kitchen with the same colour as the hall."]}
+{"id": "pause-05", "kind": "pause", "input": "The bus was late. Because of the snow.", "targets": ["The bus was late because of the snow."]}
+{"id": "pause-06", "kind": "pause", "input": "I need the measurements. For the new shelf before noon.", "targets": ["I need the measurements for the new shelf before noon."]}
+{"id": "pause-07", "kind": "pause", "input": "we should start. with the easy questions", "targets": ["We should start with the easy questions."]}
+{"id": "pause-08", "kind": "pause", "input": "He drove all the way. To the coast and back.", "targets": ["He drove all the way to the coast and back."]}
+{"id": "pause-09", "kind": "pause", "input": "Put the soup in the fridge. When it has cooled down.", "targets": ["Put the soup in the fridge when it has cooled down."]}
+{"id": "pause-10", "kind": "pause", "input": "They only have the jacket. In green.", "targets": ["They only have the jacket in green."]}
+{"id": "lead-01", "kind": "lead", "input": "Never mind, I found the keys.", "targets": ["Never mind, I found the keys."]}
+{"id": "lead-02", "kind": "lead", "input": "Actually, let's take the early train.", "targets": ["Actually, let's take the early train."]}
+{"id": "lead-03", "kind": "lead", "input": "Oh wait, the shop is closed on Mondays.", "targets": ["Oh wait, the shop is closed on Mondays."]}
+{"id": "lead-04", "kind": "lead", "input": "Sorry, I missed your call.", "targets": ["Sorry, I missed your call."]}
+{"id": "lead-05", "kind": "lead", "input": "No wait, that was my brother's coat.", "targets": ["No wait, that was my brother's coat."]}
+{"id": "lead-06", "kind": "lead", "input": "Okay, so the plan is to leave at six.", "targets": ["Okay, so the plan is to leave at six."]}
+{"id": "lead-07", "kind": "lead", "input": "Never mind, just leave the box by the door.", "targets": ["Never mind, just leave the box by the door."]}
+{"id": "lead-08", "kind": "lead", "input": "Yeah, the second one looks better.", "targets": ["Yeah, the second one looks better."]}
+{"id": "lead-09", "kind": "lead", "input": "Also, can you water the plants?", "targets": ["Also, can you water the plants?"]}
+{"id": "lead-10", "kind": "lead", "input": "No, the blue one was cheaper.", "targets": ["No, the blue one was cheaper."]}

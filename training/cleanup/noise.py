@@ -74,7 +74,8 @@ def say_number(tok: str) -> str:
 def usable(sentence: str) -> bool:
     """False for a target that itself holds what cleanup removes: a hesitation, a filler set off by commas, a doubled word."""
     s = sentence.lower()
-    if re.search(r"\b(u+h+m*|u+m+|erm?|h+m+)\b|(^|[,.] )(you know|like|i mean),|, (you know|like|i mean)[,.]", s):
+    if re.search(r"\b(u+h+m*|u+m+|erm?|h+m+)\b|(^|[,.] )(you know|like|i mean),|, (you know|like|i mean)[,.]"
+                 r"|(^|[.?!] )like (i|it|it's|let's|we|he|she|they)\b|\b(to|both|of|the|a) like [a-z]", s):
         return False
     return all(a in DOUBLES for a in re.findall(r"\b([a-z']+),? \1\b", s))
 
@@ -152,6 +153,32 @@ def abandon(words: list[str], rng: random.Random, names: set[str], openings: dic
     words[at:at] = fragment
 
 
+def stutter(words: list[str], rng: random.Random, names: set[str]):
+    """Breaks off inside a word and says it again, often from a few words back: "on the t on the table"."""
+    spots = [i for i, w in enumerate(words) if len(bare(w)) >= 4 and bare(w).isalpha()]
+    if not spots:
+        return
+    i = rng.choice(spots)
+    back = rng.choice([0, 1, 1, 2, 2, 3])
+    while back and (back > i or not all(w[-1].isalnum() for w in words[i - back:i])):
+        back -= 1
+    cut = words[i][:rng.choice([1, 1, 2, 2, 3])] + rng.choice(["", "", "", "-", "-", ",", "..."])
+    said = words[i - back:i] + [cut]
+    if i - back == 0:
+        words[0] = decapitalize(words[0], names)
+    words[i - back:i - back] = said
+
+
+def pause(words: list[str], rng: random.Random):
+    """A pause for thought that the recognizer took for the end of a sentence: "We can meet. At the station"."""
+    spots = [i for i in range(3, len(words) - 1) if bare(words[i]) in FUNCTION and words[i - 1][-1].isalnum()]
+    if spots:
+        i = rng.choice(spots)
+        words[i - 1] += rng.choice([".", ".", ".", "?", "..."])
+        if rng.random() < 0.8:
+            words[i] = words[i][:1].upper() + words[i][1:]
+
+
 def opening(sentence: str, rng: random.Random) -> str | None:
     """The first few words of a sentence, cut where someone might give up: after a function word."""
     w = sentence.split()[:7]
@@ -176,6 +203,10 @@ def spoken(clean: str, rng: random.Random, names: set[str] = frozenset(), openin
                 take_back(words, rng, names, cue=True)
             elif r < 0.55:
                 abandon(words, rng, names, openings, cue=True)
+            if rng.random() < 0.15:
+                stutter(words, rng, names)
+            if rng.random() < 0.10:
+                pause(words, rng)
         fill, repeat = rng.choice([0, 0.04, 0.08, 0.15]), rng.choice([0, 0.02, 0.06])
         commas = rng.choice(["none", "none", "after", "both"])
         for n, words in enumerate(sents):
@@ -227,6 +258,18 @@ def selftest():
     assert all(n >= 15 for n in seen.values()), seen
     # One word given up on reads as part of the sentence ("treaties and my agreements"), which would teach dropping real words.
     assert all(len(o.split()) > 1 for o in OPENINGS)
+    assert usable("Do you like pizza? I'd like to know.") and usable("It looks like the sort of thing we like.")
+    assert not usable("Like I said it early.") and not usable("We had to like jump in.")
+    cuts = set()
+    for seed in range(300):
+        words = "Put it on the table.".split()
+        stutter(words, random.Random(seed), set())
+        assert words[-1] == "table." and len(words) > 5, words
+        cuts.add(" ".join(words))
+    assert {"Put it on the t on the table.", "Put it on the ta- the table."} <= cuts, cuts
+    words = "We can meet at the station.".split()
+    pause(words, random.Random(1))
+    assert re.sub(r"[.?]", "", " ".join(words)).lower() == "we can meet at the station" and " ".join(words[:-1]).count("."), words
     # The last take is always the right one, whatever was taken back.
     for seed in range(200):
         words = "The meeting is on Monday.".split()

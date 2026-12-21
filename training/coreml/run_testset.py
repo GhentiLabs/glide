@@ -85,7 +85,7 @@ if __name__ == "__main__":
     rows = []
     for c in cases:
         t = time.time()
-        out = engine.runner.clean(engine.tok, c["input"], turn=user_turn(c["input"], c.get("style"), c.get("nearby")))
+        out = engine.runner.clean(engine.tok, c["input"], turn=user_turn(c["input"], c.get("style"), c.get("nearby"), c.get("words")))
         rows.append({"id": c["id"], "output": out, "sec": round(time.time() - t, 4)})
     a.outputs.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     print("per call: " + ", ".join(f"{k} {np.median(v) * 1000:.1f} ms" for k, v in engine.time.items()))

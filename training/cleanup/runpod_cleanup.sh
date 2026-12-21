@@ -32,7 +32,7 @@ step smoke  # the training script on the real model, before anything that takes 
 step speech
 [ -f "$OUT/speech.jsonl" ] || (
   source "$here/../asr/nemo_env.sh"
-  hf download Stelath/glide-asr-en --repo-type dataset --local-dir yodas --include "data/train/yodas_granary-000[0-5]*-00.parquet"
+  hf download Stelath/glide-asr-en --repo-type dataset --local-dir yodas --include "data/train/yodas_granary-000[0-5]*-00.parquet" "data/train/common_voice-000*-0[0-1].parquet"
   python "$here/../asr/prepare_manifests.py" yodas yodas-clips
   python "$here/../asr/mine_hard.py" FluidVoice-Labs/fluid-speech-pro yodas-clips/train.jsonl --transcripts speech.jsonl
   mv speech.jsonl "$OUT/"
@@ -57,7 +57,7 @@ build() { /root/teacher/bin/python "$here/../build_cleanup.py" --out "$OUT" "$@"
 )
 
 step data
-[ -f "$OUT/data/train.parquet" ] || build build --rewrites "$OUT/rewrites-1.jsonl" "$OUT/rewrites-2.jsonl"
+[ -f "$OUT/data/train.parquet" ] || build build --rewrites "$OUT/rewrites-1.jsonl" "$OUT/rewrites-2.jsonl" --heard "$OUT/speech.jsonl"
 
 for m in qwen qwen2b; do  # the small one first: its score says whether the data works before the bigger one costs anything
   step "sft $m"

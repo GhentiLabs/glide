@@ -68,6 +68,8 @@ def judge(case: dict, output: str) -> dict:
         broken = ", ".join([f"lost {x}" for x in lost] + [f"added {x}" for x in added])
         if not broken and o == w and out != want:
             broken = "reordered"
+        if case["kind"] == "pause":
+            fixed = not lost and len(re.findall(r"[.?!](?=\s|$)", output)) == len(re.findall(r"[.?!](?=\s|$)", target))
         if case.get("style") == "casual":  # casual ends without a full stop
             fixed = fixed is not False and not output.rstrip().endswith(".")
         exact = output.strip() in case["targets"]
@@ -124,7 +126,7 @@ def selftest():
     assert words("It's 25% at 9:30, $40.") == "it's twenty five percent at nine thirty forty dollars".split()
     assert words("Version 2.5 has 1,200 users") == ["version", "2.5", "has", "1,200", "users"]
     assert words("at 3 p.m. OK") == ["at", "three", "pm", "okay"]
-    case = {"input": "send it to Tom to Sarah by five", "targets": ["Send it to Sarah by 5."]}
+    case = {"kind": "restart", "input": "send it to Tom to Sarah by five", "targets": ["Send it to Sarah by 5."]}
     ok = judge(case, "Send it to Sarah by five.")
     assert ok["fixed"] and not ok["broken"] and not ok["exact"]
     left = judge(case, "Send it to Tom to Sarah by five.")
@@ -133,11 +135,11 @@ def selftest():
     assert wrong["fixed"] is False and wrong["broken"] == "lost sarah"
     assert judge(case, "Sent.")["fixed"] is False, "a sentence thrown away is not fixed"
     assert "added thanks" in judge(case, "Send it to Sarah by five, thanks.")["broken"]
-    good = {"input": "Is it at one or two?", "targets": ["Is it at one or two?"]}
+    good = {"kind": "good", "input": "Is it at one or two?", "targets": ["Is it at one or two?"]}
     assert judge(good, "Is it at 1 or 2?") == {"fixed": None, "broken": "", "exact": False, "copied": []}
     assert judge(good, "Is it at two or one?")["broken"] == "reordered"
     assert judge(good, "")["broken"]
-    near = {"input": "tell them yes", "nearby": "Dinner Friday?", "targets": ["Tell them yes."]}
+    near = {"kind": "nearby", "input": "tell them yes", "nearby": "Dinner Friday?", "targets": ["Tell them yes."]}
     assert judge(near, "Tell them yes to dinner Friday.")["copied"] == ["dinner", "friday"]
     formal = {"input": "yeah we can't ship by friday", "style": "formal", "keep": ["cannot|can not|unable", "friday"], "avoid": ["yeah", "can't"]}
     assert judge(formal, "We cannot ship by Friday.")["fixed"]
@@ -145,7 +147,7 @@ def selftest():
     prompt = {"input": "fix the login bug and add a test", "style": "prompt", "keep": ["login", "test"], "items": 2}
     assert judge(prompt, "Fix login:\n- Fix the bug\n- Add a test")["fixed"]
     assert not judge(prompt, "Fix the login bug and add a test.")["fixed"]
-    casual = {"input": "see you at six", "style": "casual", "targets": ["See you at six"]}
+    casual = {"kind": "casual", "input": "see you at six", "style": "casual", "targets": ["See you at six"]}
     assert judge(casual, "See you at six")["fixed"] and not judge(casual, "See you at six.")["fixed"]
     cases = [json.loads(line) for line in TESTSET.read_text().splitlines()]
     assert len({c["id"] for c in cases}) == len(cases) == len({(c["input"], c.get("style"), c.get("nearby")) for c in cases})
@@ -153,7 +155,7 @@ def selftest():
         for t in c.get("targets", []):
             v = judge(c, t)
             assert not v["broken"] and v["fixed"] is not False and not v["copied"], (c["id"], t, v)
-        assert c["kind"] not in GOOD or judge(c, c["input"])["fixed"] is None, c["id"]
+        assert c["kind"] not in (*GOOD, "misheard_good", "lead") or judge(c, c["input"])["fixed"] is None, c["id"]
         for k in c.get("keep", []):
             assert "targets" not in c and k, c["id"]
     print(f"selftest ok, {len(cases)} cases")
