@@ -6,7 +6,7 @@ import AppKit
 import Metal
 
 let size = CGSize(width: 600, height: 400)
-var ribbon = SIMD4<Float>(-125, 238, 860, 160)
+var ribbon = SIMD4<Float>(-125, 232, 860, 172)
 let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func bitmap(_ width: Int, _ height: Int) -> CGContext {
