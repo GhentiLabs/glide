@@ -58,6 +58,20 @@ struct TrainerTests {
     }
 }
 
+@Suite struct TrainingScheduleTests {
+    @Test func manualTrainingNeverAsksAnInactiveSchedulerToDefer() {
+        func inactiveScheduler() -> Bool {
+            Issue.record("An unscheduled shouldDefer call crashes Train Now")
+            return true
+        }
+        #expect(!Cleaner.shouldStopTraining(automatic: false, externalPower: { true }, shouldDefer: inactiveScheduler))
+        #expect(!Cleaner.shouldStopTraining(automatic: false, externalPower: { false }, shouldDefer: inactiveScheduler))
+        #expect(Cleaner.shouldStopTraining(automatic: true, externalPower: { true }, shouldDefer: { true }))
+        #expect(Cleaner.shouldStopTraining(automatic: true, externalPower: { false }, shouldDefer: { false }))
+        #expect(!Cleaner.shouldStopTraining(automatic: true, externalPower: { true }, shouldDefer: { false }))
+    }
+}
+
 @Suite struct FrozenWeightTests {
     /// int8 rows times a per-row scale, held in MLX's 8-bit affine format, give back the same weights.
     @Test func int8RowsRoundTripThroughMLXFormat() throws {

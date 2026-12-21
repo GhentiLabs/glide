@@ -9,6 +9,7 @@ import FieldContext
 import GlideCore
 import HotkeyEngine
 import Inserter
+import IOKit.ps
 import Learning
 import Overlay
 import Recognizer
@@ -23,6 +24,9 @@ final class AppModel {
     let audio = AudioStore(directory: AudioStore.defaultDirectory, key: AppModel.audioKey())
     let meetings = MeetingStore(directory: MeetingStore.defaultDirectory)
     /// The call being recorded, and the app it is in; nil when none is.
+    var meetingPaused = false
+    @ObservationIgnored var meetingPanel: NSPanel?
+    @ObservationIgnored var zoomObservations: [UUID: [(time: TimeInterval, name: String)]] = [:]
     var meeting: (meeting: Meeting, recorder: MeetingRecorder, app: String?)?
     /// The meeting whose transcript is being made.
     var transcribing: Set<UUID> = []
@@ -116,6 +120,7 @@ final class AppModel {
     }
 
     func open(_ window: String) {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         openWindow(window)
     }
@@ -164,7 +169,7 @@ final class AppModel {
         }
     }
 
-    /// Once a day, while the Mac is idle, trains the cleanup model's add-on on this Mac. Nothing leaves it.
+    /// Checks daily for enough new corrections to train the cleanup model's add-on on this Mac. Nothing leaves it.
     private func scheduleLearning() {
         nightly.repeats = true
         nightly.interval = 24 * 60 * 60
@@ -173,7 +178,7 @@ final class AppModel {
         nightly.schedule { [weak self] done in
             Task { @MainActor in
                 guard let self else { return done(.finished) }
-                await self.learnCleanup()
+                await self.learnCleanup(automatic: true)
                 // Never .deferred: macOS retries that within minutes, and a run it keeps stopping would train from scratch all day.
                 done(.finished)
             }
@@ -183,17 +188,34 @@ final class AppModel {
     /// Training's "Train Now": the nightly run, started by hand.
     func trainNow() { Task { await learnCleanup() } }
 
-    private func learnCleanup() async {
+    nonisolated private static var externalPower: Bool {
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled, let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return source as String == kIOPSACPowerValue
+    }
+
+    private func learnCleanup(automatic: Bool = false) async {
         guard !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
+        let last = trainingRuns.first { $0.report != nil }?.start ?? .distantPast
+        if automatic {
+            guard Self.externalPower, meeting == nil, transcribing.isEmpty, Date.now.timeIntervalSince(last) >= 3 * 86400,
+                  store.records.contains(where: { $0.verdict == .edited && $0.time > last }) else { return }
+        }
+        isTraining = true
+        defer { isTraining = false }
         let fitting = await cleaner.fitting(store.records.map(\.rawTranscript))
         let pairs = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
             .map { Cleaner.Pair(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut) }
         guard !pairs.isEmpty else { return }
-        isTraining = true
-        defer { isTraining = false }
+        if automatic {
+            let fresh = Set(store.records.filter { $0.verdict == .edited && $0.time > last }.map(\.id))
+            guard pairs.filter({ $0.id.map(fresh.contains) == true }).count >= Labeller.minimumCorrections else { return }
+        }
         let start = Date.now
         nonisolated(unsafe) let nightly = nightly  // shouldDefer may be read from any thread
-        let report = await cleaner.learn(from: pairs, shouldStop: { nightly.shouldDefer })
+        let report = await cleaner.learn(from: pairs) {
+            Cleaner.shouldStopTraining(automatic: automatic, externalPower: { Self.externalPower }, shouldDefer: { nightly.shouldDefer })
+        }
         trainingRuns.insert(TrainingRun(start: start, seconds: Date.now.timeIntervalSince(start), report: report), at: 0)
         UserDefaults.standard.set(try? JSONEncoder().encode(Array(trainingRuns.prefix(90))), forKey: "trainingRuns")
         guard let report else { return }
@@ -347,6 +369,7 @@ final class AppModel {
             return show(.error(.nothingHeard))
         }
         let cleaned = await cleaner.clean(raw)
+        guard !cleaned.isEmpty else { return show(.error(.nothingHeard)) }
         let cleanup = await cleaner.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
         log.notice("cleanup: \(cleanup, privacy: .public)")
         var field = await snapshot?.value

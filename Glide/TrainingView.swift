@@ -27,18 +27,20 @@ struct TrainingView: View {
             VStack(alignment: .leading, spacing: 28) {
                 headline
                 facts(examples: examples)
+                Text("Automatic training waits for external power and at least \(Labeller.minimumCorrections) new corrections. It runs at most once every three days.")
+                    .font(.callout).foregroundStyle(.secondary)
                 if !flagged.isEmpty || !words.isEmpty { ReviewSection(words: words, flagged: flagged) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
                         Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
                             .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
-                            .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Runs tonight's training now. It uses the GPU for a few minutes.")
+                            .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
                     }
                     if app.trainingRuns.isEmpty {
                         EmptyNote(examples == 0
                             ? "Training starts after you fix punctuation, fillers or formatting in \(Labeller.minimumCorrections) dictations."
-                            : "The first run happens tonight while your Mac is idle.")
+                            : "Automatic training waits for idle time on external power.")
                     } else {
                         VStack(spacing: 0) {
                             ForEach(app.trainingRuns) { run in

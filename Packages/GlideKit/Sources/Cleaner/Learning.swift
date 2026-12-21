@@ -36,6 +36,12 @@ extension Cleaner {
     /// Where the tuned copy of the model is built before it replaces the current one.
     var staging: URL { directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".learning") }
 
+    /// Foundation raises an Objective-C exception if shouldDefer is read outside a scheduled activity.
+    public static func shouldStopTraining(automatic: Bool, externalPower: () -> Bool,
+                                          shouldDefer: () -> Bool) -> Bool {
+        automatic && (!externalPower() || shouldDefer())
+    }
+
     static let epochs = 5
     /// 1e-3 and 1e-4 diverge with an add-on in every layer (training/README.md, training probe).
     static let learningRate: Float = 2e-5
@@ -51,19 +57,20 @@ extension Cleaner {
         guard !train.isEmpty, !heldOut.isEmpty else { return nil }
         defer { try? FileManager.default.removeItem(at: staging) }
         do {
-            let before = try Self.edits(heldOut, engine)
+            let before = try Self.edits(heldOut, engine, shouldStop: shouldStop)
             let tokenize = { (pair: Pair) in (prompt: try engine.promptIDs(pair.input), answer: engine.tokens(pair.target + "<|im_end|>")) }
             let examples = try train.map(tokenize), heldOutExamples = try heldOut.map(tokenize)
             let epochLosses: [Float], heldOutLoss: (before: Float, after: Float), hardToLearn: [UUID]
             // In its own scope so the trainer's weights are freed before the tuned model compiles and loads.
             do {
+                defer { Trainer.releaseMemory() }
                 let trainer = try Trainer(directory: directory)
-                let lossBefore = trainer.loss(on: heldOutExamples)
+                let lossBefore = try trainer.loss(on: heldOutExamples, shouldStop: shouldStop)
                 guard let losses = await trainer.train(on: examples, epochs: Self.epochs, learningRate: Self.learningRate, shouldStop: shouldStop) else {
                     return nil
                 }
                 epochLosses = losses.map { $0.reduce(0, +) / Float($0.count) }
-                heldOutLoss = (lossBefore, trainer.loss(on: heldOutExamples))
+                heldOutLoss = (lossBefore, try trainer.loss(on: heldOutExamples, shouldStop: shouldStop))
                 // Fixes that disagree with the rest are learned last, by rote, so their loss stays high after the first epoch.
                 // The first is left out: it is mostly loss from before any learning, and its order is random.
                 let settled = losses.count > 1 ? Array(losses.dropFirst()) : losses
@@ -75,9 +82,9 @@ extension Cleaner {
                 try FileManager.default.removeItem(at: staging.appendingPathComponent("compiled"))
                 try trainer.write(to: staging)
             }
-            Trainer.releaseMemory()
+            guard !shouldStop() else { return nil }
             let tuned = try await NeuralEngine(directory: staging, head: engine.head)
-            let report = Report(trained: train.count, heldOut: heldOut.count, before: before, after: try Self.edits(heldOut, tuned),
+            let report = Report(trained: train.count, heldOut: heldOut.count, before: before, after: try Self.edits(heldOut, tuned, shouldStop: shouldStop),
                                 epochLosses: epochLosses, heldOutLossBefore: heldOutLoss.before, heldOutLossAfter: heldOutLoss.after,
                                 hardToLearn: hardToLearn)
             guard report.kept else { return report }
@@ -102,8 +109,9 @@ extension Cleaner {
         return losses.filter { $0.loss > bar }.compactMap(\.id)
     }
 
-    static func edits(_ pairs: [Pair], _ engine: NeuralEngine) throws -> Int {
+    static func edits(_ pairs: [Pair], _ engine: NeuralEngine, shouldStop: () -> Bool) throws -> Int {
         try pairs.reduce(0) { total, pair in
+            if shouldStop() { throw CancellationError() }
             let output = try engine.generate(pair.input)
             return total + wordEdits(output.flatMap { accepts($0, for: pair.input) ? $0 : nil } ?? pair.input, pair.target)
         }
