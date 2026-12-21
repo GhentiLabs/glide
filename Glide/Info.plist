@@ -38,5 +38,7 @@
 	<string>https://github.com/GhentiLabs/glide/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>y6snokCl8SaAzYU/QLFyWHZ4YQvsls/ot8cDo0zFGog=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>3600</integer>
 </dict>
 </plist>

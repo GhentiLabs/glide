@@ -19,7 +19,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "2.1.1"
+    MARKETING_VERSION: "2.1.2"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: KSH6P6Y39N
     CODE_SIGN_STYLE: Manual
@@ -80,6 +80,7 @@ targets:
         SUFeedURL: https://github.com/GhentiLabs/glide/releases/latest/download/appcast.xml
         SUPublicEDKey: y6snokCl8SaAzYU/QLFyWHZ4YQvsls/ot8cDo0zFGog=
         SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 3600
         SUAutomaticallyUpdate: true
     settings:
       configs:
