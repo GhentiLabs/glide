@@ -11,6 +11,9 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
     /// only kind with two tracks.
     public var title: String?
     public var duration: TimeInterval = 0
+    /// A call with no intelligible remote track is split like a room, without assuming the mic is one person.
+    public var microphoneOnly: Bool?
+    public var hasOwnTrack: Bool { title == nil && microphoneOnly != true }
     /// Display names by speaker number. In a call 0 is the user, from the microphone; every other speaker comes from
     /// splitting a track by voice.
     public var speakers: [String] = ["You"]
@@ -78,8 +81,9 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
         var text: [String] = [], speaker = -1, start: TimeInterval = 0, end: TimeInterval = 0
         func flush() { if !text.isEmpty { lines.append(Line(speaker: speaker, start: start, end: end, text: text.joined(separator: " "))) } }
         for (who, word) in ((you ?? []).map { (0, $0) } + called).sorted(by: { $0.1.start < $1.1.start }) {
-            // A long pause starts a new line even when the same person keeps talking.
-            if who != speaker || word.start - end > 2 {
+            // Give long monologues readable, independently correctable turns.
+            let sentenceEnd = text.last?.last.map { ".?!".contains($0) } == true
+            if who != speaker || word.start - end > 2 || text.count >= 60 || (sentenceEnd && text.count >= 18) {
                 flush()
                 (text, speaker, start) = ([], who, word.start)
             }
@@ -87,6 +91,27 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
             end = word.end
         }
         flush()
+    }
+
+    /// Only assign repeated, unambiguous active-speaker observations during remote speech.
+    public func zoomNames(_ observations: [(time: TimeInterval, name: String)]) -> [Int: String] {
+        guard hasOwnTrack else { return [:] }
+        var votes: [Int: [String: Int]] = [:]
+        var index = 0
+        for (time, name) in observations {
+            while index < lines.count, (lines[index].end ?? lines[index].start) < time { index += 1 }
+            guard index < lines.count, lines[index].start <= time, lines[index].speaker != 0,
+                  name.lowercased() != "you", !Self.unnamed(name) else { continue }
+            votes[lines[index].speaker, default: [:]][name, default: 0] += 1
+        }
+        let winners = votes.compactMapValues { counts -> String? in
+            guard let best = counts.max(by: { $0.value < $1.value }), best.value >= 3,
+                  best.value * 4 >= counts.values.reduce(0, +) * 3 else { return nil }
+            return best.key
+        }
+        return winners.filter { candidate in
+            winners.values.filter { $0.caseInsensitiveCompare(candidate.value) == .orderedSame }.count == 1
+        }
     }
 
     /// Names a speaker. A name another speaker here already has makes the two one person.
@@ -110,7 +135,7 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
     }
 
     /// The user's own microphone in a call, which keeps its place whatever is said.
-    private func isYou(_ speaker: Int) -> Bool { speaker == 0 && title == nil }
+    private func isYou(_ speaker: Int) -> Bool { speaker == 0 && hasOwnTrack }
 
     private mutating func remove(_ speaker: Int) {
         speakers.remove(at: speaker)

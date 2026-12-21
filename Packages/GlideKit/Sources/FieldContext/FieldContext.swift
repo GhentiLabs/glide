@@ -202,6 +202,29 @@ public enum FieldContext {
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
+    /// Zoom's English active-speaker accessibility label. Ignore editable fields and chat contents.
+    public static func zoomSpeaker() -> String? {
+        guard let zoom = NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos").first else { return nil }
+        let app = AXUIElementCreateApplication(zoom.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        guard var queue: [AXUIElement] = attribute(app, kAXWindowsAttribute) else { return nil }
+        let deadline = ContinuousClock.now + .milliseconds(150)
+        var index = 0
+        while index < min(250, queue.count), ContinuousClock.now < deadline {
+            let item = queue[index]
+            index += 1
+            let role: String? = attribute(item, kAXRoleAttribute)
+            if role == kAXTextAreaRole || role == kAXTextFieldRole || role == "AXWebArea" { continue }
+            for key in [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute] {
+                guard let label: String = attribute(item, key), label.hasPrefix("Talking: ") else { continue }
+                let name = label.dropFirst(9).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty, name.count <= 80, !name.contains(where: \.isNewline) { return name }
+            }
+            if let children: [AXUIElement] = attribute(item, kAXChildrenAttribute) { queue += children.prefix(max(0, 250 - queue.count)) }
+        }
+        return nil
+    }
+
     private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }

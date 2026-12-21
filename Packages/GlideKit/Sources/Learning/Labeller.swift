@@ -4,9 +4,9 @@ import GlideCore
 /// Each label decides which model a span may teach, so `misheard` is tuned for precision: a wrong one teaches a wrong word.
 public enum Labeller {
     /// Stored on each record so labels can be rebuilt when the rules change.
-    public static let version = 2
+    public static let version = 3
     /// Phonetic similarity a replacement needs to count as misheard.
-    static let soundsAlike = 0.6
+    static let soundsAlike = 0.8
     /// Longer replacements are treated as rewrites.
     static let maxMisheardWords = 5
 
@@ -74,15 +74,25 @@ public enum Labeller {
 
     // MARK: Diff
 
-    /// Splits on whitespace and keeps punctuation on its word, so a changed comma is a change.
-    /// `final` without words added after the dictation's last word: a link pasted or a sentence typed once the dictation
-    /// was done is new writing, not a fix. When the last word itself changed, everything stays.
+    /// Trim new writing on either side only where the dictated boundary word survived.
+    /// Keep internal layout and genuine fixes. A moved period or initial capital belongs to the extension.
     public static func withoutAppended(pasted: String, final: String) -> String {
         let a = words(pasted), b = words(final)
-        guard let last = changedRuns(a, b).last, last.pasted.isEmpty, last.pasted.lowerBound == a.count,
-            last.final.upperBound == b.count, last.final.lowerBound > 0
-        else { return final }
-        return b[..<last.final.lowerBound].joined(separator: " ")
+        guard !a.isEmpty, !b.isEmpty else { return final }
+        let runs = changedRuns(a.map(plain), b.map(plain))
+        var start = 0, end = b.count
+        if let first = runs.first, first.pasted == 0..<0 { start = first.final.upperBound }
+        if let last = runs.last, last.pasted == a.count..<a.count { end = last.final.lowerBound }
+        guard start < end, start > 0 || end < b.count else { return final }
+        let spots = final.ranges(of: /\S+/)
+        var kept = String(final[spots[start].lowerBound..<spots[end - 1].upperBound])
+        if start > 0, b[start].lowercased() == a[0].lowercased() {
+            kept = a[0] + kept.dropFirst(b[start].count)
+        }
+        if end < b.count, let last = a.last, last.hasSuffix("."), b[end - 1] == last.dropLast() {
+            kept += "."
+        }
+        return kept
     }
 
     static func words(_ text: String) -> [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
@@ -182,10 +192,12 @@ public enum Labeller {
         let heard = phoneticKey(before.joined())
         // Two letters of sound match too much: "all he" and "Ollie" both come out as "AL".
         guard heard.count >= minKey else { return nil }
+        // Reordering the same words is a rewrite even if the consonant keys are close.
+        guard before.map(plain).sorted() != after.map(plain).sorted() else { return nil }
         var candidates = [0..<after.count]
         for k in 1..<max(after.count, 1) { candidates += [0..<k, k..<after.count] }
-        let scored = candidates.filter { $0.count <= maxMisheardWords }
-            .map { ($0, phoneticKey(after[$0].joined())) }
+        let scored = candidates
+            .map { ($0, $0.count <= maxMisheardWords ? phoneticKey(after[$0].joined()) : "") }
             .map { ($0.0, $0.1.count >= minKey ? similarity(heard, $0.1) : 0) }
         // Prefer the whole run; a split must clear the bar on its own and beat the whole by a margin.
         guard let whole = scored.first else { return nil }

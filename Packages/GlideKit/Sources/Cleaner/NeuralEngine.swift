@@ -207,12 +207,28 @@ final class NeuralEngine {
     /// Compiles a downloaded package once and keeps the result next to it.
     private static func compiled(_ name: String, in directory: URL) async throws -> URL {
         let target = directory.appendingPathComponent("compiled/\(name).mlmodelc")
+        defer {
+            let source = directory.appendingPathComponent("\(name).mlpackage/Data/com.apple.CoreML/weights/weight.bin")
+            shareIdenticalWeights(source, target.appendingPathComponent("weights/weight.bin"))
+        }
         if FileManager.default.fileExists(atPath: target.path) { return target }
         let temporary = try await MLModel.compileModel(at: directory.appendingPathComponent("\(name).mlpackage"))
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Swapped in whole, so a load racing this one finds either no folder or a complete one.
         _ = try FileManager.default.replaceItemAt(target, withItemAt: temporary)
         return target
+    }
+
+    /// Core ML can copy a gigabyte of immutable weights verbatim. Training writes only to a separate staging copy.
+    static func shareIdenticalWeights(_ source: URL, _ compiled: URL) {
+        let fm = FileManager.default
+        guard let attributes = try? fm.attributesOfItem(atPath: compiled.path),
+              attributes[.referenceCount] as? Int == 1,
+              fm.contentsEqual(atPath: source.path, andPath: compiled.path) else { return }
+        let link = compiled.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        guard (try? fm.linkItem(at: source, to: link)) != nil else { return }
+        // Atomic replacement leaves the compiled model usable if linking is unsupported or interrupted.
+        if rename(link.path, compiled.path) != 0 { try? fm.removeItem(at: link) }
     }
 
     private static func names(_ layers: Range<Int>, _ a: String, _ b: String) -> [String] {

@@ -3,6 +3,19 @@ import Testing
 @testable import AudioCapture
 
 @Suite struct MeetingTrackTests {
+    @Test func pauseIsExcludedFromAudioAndClock() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let now = Date()
+        let track = try Track(url: url, origin: now.addingTimeInterval(-30))
+        track.skip(30)
+        #expect(track.elapsed(at: now) == 0)
+        track.append(tone(sampleRate: 48_000))
+        #expect(track.level > 0.5)
+        track.close()
+        #expect(abs(try samples(url).count - 8_000) < 100)
+    }
+
     /// AirPods connecting two seconds into a call leave a gap and drop the rate; what follows must still land at its own time.
     @Test func aDeviceSwitchKeepsTheTrackOnTheClock() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")

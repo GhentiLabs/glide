@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import GlideCore
 import Security
 import Testing
 @testable import Ghenti
@@ -54,5 +55,46 @@ import Testing
 
     private func derLength(_ n: Int) -> Data {
         n < 0x80 ? Data([UInt8(n)]) : n < 0x100 ? Data([0x81, UInt8(n)]) : Data([0x82, UInt8(n >> 8), UInt8(n & 0xFF)])
+    }
+}
+
+@Suite struct MeetingInboxTests {
+    @Test func onlyTheIntendedAccountCanReadTheTranscript() throws {
+        let key = Data(repeating: 9, count: 32)
+        let inbox = try MeetingInbox(appKey: key, sub: "bob")
+        var meeting = Meeting(app: "Zoom")
+        meeting.transcript(you: [.init("Hello", 0, 1)], call: [], turns: [])
+        meeting.prints = [[1, 2, 3]]
+        let snapshot = SharedTranscript(meeting)
+        let fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: String])
+        #expect(Set(fields.keys) == ["title", "date", "text"])
+        let id = UUID()
+        let sealed = try MeetingInbox.seal(snapshot, to: inbox.address, from: "alice", id: id)
+        let item = InboxItem(id: id, sender: "alice", sealed: sealed)
+        #expect(try inbox.open(item).text == "You: Hello")
+        let other = try MeetingInbox(appKey: key, sub: "eve")
+        #expect(throws: (any Error).self) { try other.open(item) }
+        #expect(throws: (any Error).self) { try inbox.open(.init(id: id, sender: "eve", sealed: sealed)) }
+        #expect(throws: (any Error).self) { try inbox.open(.init(id: UUID(), sender: "alice", sealed: sealed)) }
+        #expect(throws: (any Error).self) { try MeetingInbox.seal(snapshot, to: "invalid", from: "alice", id: id) }
+    }
+}
+
+@Suite struct MeetingLinkTests {
+    @Test func onlyTheFragmentCanOpenTheUploadedCopy() async throws {
+        let http = FakeGhenti()
+        let api = GlideAPI(base: URL(string: "https://glide.test/v1")!, http: http) { "test" }
+        var meeting = Meeting(app: "Zoom")
+        meeting.transcript(you: [.init("Private transcript", 0, 1)], call: [], turns: [])
+        let url = try await api.createMeetingLink(SharedTranscript(meeting))
+        let fragment = try #require(url.fragment)
+        let raw = try #require(Data(base64URL: fragment))
+        let request = try #require(http.requests.last)
+        #expect(request.url?.fragment == nil)
+        #expect(request.url?.path == "/v1/links/" + url.lastPathComponent)
+        #expect(url.path == "/s/" + url.lastPathComponent)
+        let encrypted = try #require(request.httpBody)
+        let opened = try SyncCrypto.open(encrypted, key: SymmetricKey(data: raw), aad: Data("glide/v1/link/\(url.lastPathComponent)".utf8))
+        #expect(try JSONDecoder().decode(SharedTranscript.self, from: opened).text == meeting.plainText)
     }
 }

@@ -20,7 +20,12 @@ struct GlideApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultLaunchBehavior(.suppressed)
-        .defaultSize(width: 860, height: 600)
+        .defaultSize(width: 1040, height: 730)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Export Crash Reports…") { CrashReports.export() }
+            }
+        }
 
         Window("Welcome to Glide", id: "setup") {
             SetupWindow().environment(app)
@@ -51,19 +56,27 @@ private struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(nsImage: Self.glyph)
-            .onAppear {
-                app.openWindow = { openWindow(id: $0) }
-                delegate.app = app
-                // `open Glide.app --args -show main` (or setup, settings) starts with that window up.
-                if !app.isSetupDone {
-                    app.open("setup")
-                } else if let window = UserDefaults.standard.string(forKey: "show") {
-                    app.open(window)
-                } else if !delegate.launchedAtLogin {
-                    app.open("main")
-                }
+        Group {
+            if app.meeting != nil {
+                Image(systemName: app.meetingPaused ? "pause.circle.fill" : "mic.circle.fill")
+                    .accessibilityLabel(app.meetingPaused ? "Meeting paused" : "Recording meeting")
+            } else {
+                Image(nsImage: Self.glyph)
             }
+        }
+        .onAppear {
+            guard delegate.app == nil else { return }
+            app.openWindow = { openWindow(id: $0) }
+            delegate.app = app
+            // `open Glide.app --args -show main` (or setup, settings) starts with that window up.
+            if !app.isSetupDone {
+                app.open("setup")
+            } else if let window = UserDefaults.standard.string(forKey: "show") {
+                app.open(window)
+            } else if !delegate.launchedAtLogin {
+                app.open("main")
+            }
+        }
     }
 
     @MainActor private static let glyph: NSImage = {
@@ -87,6 +100,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        sender.setActivationPolicy(.accessory)
+        return false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         app?.open(app?.isSetupDone == false ? "setup" : "main")
         return false
@@ -107,6 +125,7 @@ private struct MenuBarMenu: View {
         }
         Toggle("Pause Glide", isOn: $app.paused)
         if let meeting = app.meeting {
+            Button(app.meetingPaused ? "Resume Meeting" : "Pause Meeting") { app.toggleMeetingPause() }
             Button(meeting.meeting.title == nil ? "Stop Recording the \(meeting.meeting.app) Call" : "Stop Recording the Meeting") { app.stopMeeting() }
         } else {
             Button("Record a Call") { app.startMeeting(nil) }

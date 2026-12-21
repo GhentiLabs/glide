@@ -575,3 +575,73 @@ func TestPublicPages(t *testing.T) {
 	}
 	expect(t, env.do(t, "", "GET", "/health", nil), http.StatusOK)
 }
+
+func TestMeetingInbox(t *testing.T) {
+	env := newEnv(t)
+	alice, bob, mallory := env.as(t, "alice"), env.as(t, "bob"), env.as(t, "mallory")
+	address := "bob." + base64.RawURLEncoding.EncodeToString(sealed(32))
+	registration := map[string]string{"address": address}
+	expect(t, env.do(t, mallory, "PUT", "/v1/inbox/address", registration), 400)
+	expect(t, env.do(t, bob, "PUT", "/v1/inbox/address", registration), 204)
+	path := "/v1/inbox/" + id1
+	envelope := sealed(96)
+	body := map[string]any{"address": address, "sealed": envelope}
+	expect(t, env.do(t, "", "GET", "/v1/inbox", nil), 401)
+	expect(t, env.do(t, alice, "POST", path, registration), 400)
+	expect(t, env.do(t, bob, "POST", path, body), 404)
+	expect(t, env.do(t, alice, "POST", path, body), 204)
+	expect(t, env.do(t, mallory, "POST", path, body), 409)
+	expect(t, env.do(t, mallory, "DELETE", path, nil), 204)
+	inbox := func(token string) []repository.MeetingShare {
+		r := env.do(t, token, "GET", "/v1/inbox", nil)
+		expect(t, r, 200)
+		return decode[[]repository.MeetingShare](t, r)
+	}
+	if len(inbox(mallory)) != 0 || len(inbox(alice)) != 0 {
+		t.Fatal("leaked inbox")
+	}
+	items := inbox(bob)
+	if len(items) != 1 || items[0].Sender != "alice" || items[0].ID != id1 || !bytes.Equal(items[0].Sealed, envelope) {
+		t.Fatal("incorrect delivery")
+	}
+	expect(t, env.do(t, bob, "DELETE", path, nil), 204)
+	if len(inbox(bob)) != 0 {
+		t.Fatal("share still visible")
+	}
+}
+
+func TestMeetingLinksAndTeamDelivery(t *testing.T) {
+	env := newEnv(t)
+	alice, bob, eve := env.as(t, "alice"), env.as(t, "bob"), env.as(t, "eve")
+	link := "/v1/links/" + id1
+	data := sealed(96)
+	expect(t, env.do(t, "", "POST", link, data), 401)
+	expect(t, env.do(t, alice, "POST", link, []byte{0}), 400)
+	expect(t, env.do(t, alice, "POST", link, data), 201)
+	expect(t, env.do(t, eve, "POST", link, sealed(96)), 409)
+	r := env.do(t, "", "GET", "/s/"+id1+"/data", nil)
+	expect(t, r, 200)
+	if !bytes.Equal(r.Body.Bytes(), data) || r.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("unexpected link payload or caching")
+	}
+	expect(t, env.do(t, "", "GET", "/s/"+id2+"/data", nil), 404)
+	expect(t, env.do(t, "", "GET", "/s/"+id1, nil), 200)
+	register := func(token, name string) string {
+		address := name + "." + base64.RawURLEncoding.EncodeToString(sealed(32))
+		expect(t, env.do(t, token, "PUT", "/v1/inbox/address", map[string]string{"address": address}), 204)
+		return address
+	}
+	deliveries := []repository.Delivery{{ID: id1, Address: register(bob, "bob"), Sealed: sealed(64)}, {ID: id2, Address: "stale", Sealed: sealed(64)}}
+	expect(t, env.do(t, alice, "POST", "/v1/inbox/team", deliveries), 404)
+	if len(decode[[]repository.MeetingShare](t, env.do(t, bob, "GET", "/v1/inbox", nil))) != 0 {
+		t.Fatal("partial delivery")
+	}
+	deliveries[1].Address = register(eve, "eve")
+	expect(t, env.do(t, alice, "POST", "/v1/inbox/team", deliveries), 204)
+	for i, token := range []string{bob, eve} {
+		messages := decode[[]repository.MeetingShare](t, env.do(t, token, "GET", "/v1/inbox", nil))
+		if len(messages) != 1 || !bytes.Equal(messages[0].Sealed, deliveries[i].Sealed) {
+			t.Fatal("incorrect recipient")
+		}
+	}
+}

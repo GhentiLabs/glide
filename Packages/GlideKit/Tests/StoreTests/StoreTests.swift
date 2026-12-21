@@ -1,9 +1,25 @@
 import Foundation
+import CryptoKit
 import GlideCore
 import Testing
 @testable import Store
 
 @MainActor @Suite struct StoreTests {
+    @Test func onlyExpiredUncorrectedRecordingsArePruned() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let audio = AudioStore(directory: folder, key: SymmetricKey(size: .bits256))
+        let old = DictationRecord(time: .distantPast, app: nil, rawTranscript: "yes", refinedText: "Yes.", verdict: .untouched)
+        let fixed = DictationRecord(time: .distantPast, app: nil, rawTranscript: "yes", refinedText: "Yes.", verdict: .edited)
+        let recent = DictationRecord(app: nil, rawTranscript: "no", refinedText: "No.", verdict: .untouched)
+        let records = [old, fixed, recent]
+        for record in records { try audio.save(Data([1]), for: record.id) }
+        audio.prune(records)
+        #expect(!audio.has(old.id))
+        #expect(audio.load(fixed.id) == Data([1]))
+        #expect(audio.load(recent.id) == Data([1]))
+    }
+
     @Test func survivesRelaunchAndKeepsNewestFirst() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

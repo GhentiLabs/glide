@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Nightly personal tuning: a LoRA add-on trained on the user's own corrections, on this Mac only, then written into the
 /// Neural Engine packages.
@@ -33,37 +34,52 @@ extension Cleaner {
         public var kept: Bool { after < before }
     }
 
+    /// Why a run ended without a result.
+    public enum Stop: String, Sendable, Codable, Error {
+        /// On battery or in Low Power Mode.
+        case unplugged
+        /// macOS wanted the Mac for something else.
+        case macNeeded
+        case failed
+    }
+
     /// Where the tuned copy of the model is built before it replaces the current one.
     var staging: URL { directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".learning") }
+
+    /// Foundation raises an Objective-C exception if shouldDefer is read outside a scheduled activity.
+    public static func stopReason(automatic: Bool, externalPower: () -> Bool, shouldDefer: () -> Bool) -> Stop? {
+        guard automatic else { return nil }
+        if !externalPower() { return .unplugged }
+        return shouldDefer() ? .macNeeded : nil
+    }
 
     static let epochs = 5
     /// 1e-3 and 1e-4 diverge with an add-on in every layer (training/README.md, training probe).
     static let learningRate: Float = 2e-5
 
     /// Trains a fresh add-on on `pairs` and keeps it only if it beats the current model on held-out pairs, so a bad
-    /// night changes nothing. Nil when the model isn't loaded, there's too little to learn from, or `shouldStop` cut
-    /// training short.
-    public func learn(from pairs: [Pair], shouldStop: @escaping @Sendable () -> Bool) async -> Report? {
-        guard let engine, !learning else { return nil }
+    /// night changes nothing. Ends early once `shouldStop` gives a reason.
+    public func learn(from pairs: [Pair], shouldStop: @escaping @Sendable () -> Stop?) async -> Result<Report, Stop> {
+        guard let engine, !learning else { return .failure(.failed) }
         learning = true
         defer { learning = false }
         let train = pairs.filter { !$0.heldOut }, heldOut = pairs.filter(\.heldOut)
-        guard !train.isEmpty, !heldOut.isEmpty else { return nil }
+        guard !train.isEmpty, !heldOut.isEmpty else { return .failure(.failed) }
         defer { try? FileManager.default.removeItem(at: staging) }
+        let checkStop: @Sendable () throws -> Void = { if let reason = shouldStop() { throw reason } }
         do {
-            let before = try Self.edits(heldOut, engine)
+            let before = try Self.edits(heldOut, engine, checkStop: checkStop)
             let tokenize = { (pair: Pair) in (prompt: try engine.promptIDs(pair.input), answer: engine.tokens(pair.target + "<|im_end|>")) }
             let examples = try train.map(tokenize), heldOutExamples = try heldOut.map(tokenize)
             let epochLosses: [Float], heldOutLoss: (before: Float, after: Float), hardToLearn: [UUID]
             // In its own scope so the trainer's weights are freed before the tuned model compiles and loads.
             do {
+                defer { Trainer.releaseMemory() }
                 let trainer = try Trainer(directory: directory)
-                let lossBefore = trainer.loss(on: heldOutExamples)
-                guard let losses = await trainer.train(on: examples, epochs: Self.epochs, learningRate: Self.learningRate, shouldStop: shouldStop) else {
-                    return nil
-                }
+                let lossBefore = try trainer.loss(on: heldOutExamples, checkStop: checkStop)
+                let losses = try await trainer.train(on: examples, epochs: Self.epochs, learningRate: Self.learningRate, checkStop: checkStop)
                 epochLosses = losses.map { $0.reduce(0, +) / Float($0.count) }
-                heldOutLoss = (lossBefore, trainer.loss(on: heldOutExamples))
+                heldOutLoss = (lossBefore, try trainer.loss(on: heldOutExamples, checkStop: checkStop))
                 // Fixes that disagree with the rest are learned last, by rote, so their loss stays high after the first epoch.
                 // The first is left out: it is mostly loss from before any learning, and its order is random.
                 let settled = losses.count > 1 ? Array(losses.dropFirst()) : losses
@@ -75,20 +91,23 @@ extension Cleaner {
                 try FileManager.default.removeItem(at: staging.appendingPathComponent("compiled"))
                 try trainer.write(to: staging)
             }
-            Trainer.releaseMemory()
+            try checkStop()
             let tuned = try await NeuralEngine(directory: staging, head: engine.head)
-            let report = Report(trained: train.count, heldOut: heldOut.count, before: before, after: try Self.edits(heldOut, tuned),
+            let report = Report(trained: train.count, heldOut: heldOut.count, before: before, after: try Self.edits(heldOut, tuned, checkStop: checkStop),
                                 epochLosses: epochLosses, heldOutLossBefore: heldOutLoss.before, heldOutLossAfter: heldOutLoss.after,
                                 hardToLearn: hardToLearn)
-            guard report.kept else { return report }
+            guard report.kept else { return .success(report) }
             // Moved, not copied, so the next launch finds what Core ML already keeps for it. If the swap fails, that launch recompiles it.
             let head = "compiled/head.mlmodelc"
             try FileManager.default.moveItem(at: directory.appendingPathComponent(head), to: staging.appendingPathComponent(head))
             _ = try FileManager.default.replaceItemAt(directory, withItemAt: staging)
             self.engine = tuned
-            return report
+            return .success(report)
+        } catch let reason as Stop {
+            return .failure(reason)
         } catch {
-            return nil
+            Logger(subsystem: "com.ghentilabs.glide", category: "training").error("run failed: \(error.localizedDescription, privacy: .public)")
+            return .failure(.failed)
         }
     }
 
@@ -102,8 +121,9 @@ extension Cleaner {
         return losses.filter { $0.loss > bar }.compactMap(\.id)
     }
 
-    static func edits(_ pairs: [Pair], _ engine: NeuralEngine) throws -> Int {
+    static func edits(_ pairs: [Pair], _ engine: NeuralEngine, checkStop: () throws -> Void) throws -> Int {
         try pairs.reduce(0) { total, pair in
+            try checkStop()
             let output = try engine.generate(pair.input)
             return total + wordEdits(output.flatMap { accepts($0, for: pair.input) ? $0 : nil } ?? pair.input, pair.target)
         }

@@ -3,6 +3,14 @@
 Sync and training uploads for Glide at `glide.ghenti.com`. The contract is [openapi.yaml](openapi.yaml).
 It stores sealed records and audio and never decrypts them; it checks only their shape and size.
 
+## Meeting sharing
+
+Apply migrations 0003 and 0004 before enabling the inbox. Opening Shared with me registers the recipient’s public code using their unlocked Ghenti vault. Senders paste this code and explicitly send a transcript snapshot. The API sees the account IDs, receiving code, delivery time and sealed bytes. It never receives meeting audio or voiceprints. The copy remains until the recipient removes it, independent of the sender’s local meeting or sync settings. Resetting the vault can make earlier shares unreadable.
+
+A team is a named list in the sender’s local Keychain. Team sends create an independently encrypted inbox item for each member in one database transaction. Members see the team name, not the other receiving codes. Removing a member affects future sends only.
+
+Serve the public reader and its assets at /s/{id}, /s/{id}/data and /share.js on the same HTTPS origin as /v1. Share links are bearer capabilities. The key lives in the URL fragment and the browser decrypts locally. Do not add third-party scripts or analytics to this page. The server stops serving the ciphertext after seven days and discards expired rows on the next link creation.
+
 ## Run
 
 ```sh

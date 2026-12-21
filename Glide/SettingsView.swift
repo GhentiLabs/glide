@@ -17,11 +17,14 @@ struct SettingsView: View {
         }
         .frame(width: 720)  // seven tabs fit without the toolbar overflowing
         .formStyle(.grouped)
+        .font(Ghenti.font(13)).tint(Tokens.tint).buttonBorderShape(.capsule)
         .onAppear { NSApp.activate() }
     }
 }
 
 private struct GeneralSettings: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage("offerCallRecording") private var prompts = true
     @AppStorage("soundsEnabled") private var sounds = true
     @AppStorage("smartSpacing") private var smartSpacing = true
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
@@ -33,6 +36,12 @@ private struct GeneralSettings: View {
                     try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
                     openAtLogin = SMAppService.mainApp.status == .enabled
                 }
+            Toggle("Offer to record when a call starts", isOn: $prompts)
+            HStack {
+                Button("Review setup…") { app.open("setup") }
+                Spacer()
+                Button("Export Crash Reports…") { CrashReports.export() }
+            }
             Toggle("Play sounds", isOn: $sounds)
             Toggle(isOn: $smartSpacing) {
                 Text("Fit text to the cursor")
@@ -230,6 +239,39 @@ private struct PrivacySettings: View {
                 } message: {
                     Text("This can't be undone. Learned words are kept.")
                 }
+        }
+    }
+}
+
+@MainActor enum CrashReports {
+    static func export() {
+        let fm = FileManager.default
+        let logs = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
+        do {
+            let reports = try fm.contentsOfDirectory(at: logs, includingPropertiesForKeys: [.isRegularFileKey]).filter {
+                $0.lastPathComponent.contains(/^Glide[-_]\d{4}-\d{2}-\d{2}.*\.(ips|crash)$/)
+                    && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            }
+            guard !reports.isEmpty else {
+                let alert = NSAlert()
+                alert.messageText = "No Glide crash reports found"
+                alert.informativeText = "macOS doesn’t create a report for every unexpected exit."
+                alert.runModal()
+                return
+            }
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.prompt = "Export"
+            panel.message = "Save \(reports.count) Glide crash report(s) locally. Reports may include personal details. Review them before sharing."
+            guard panel.runModal() == .OK, let folder = panel.url else { return }
+            let destination = folder.appendingPathComponent("Glide Crash Reports \(Int(Date.now.timeIntervalSince1970))")
+            try fm.createDirectory(at: destination, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            for file in reports { try fm.copyItem(at: file, to: destination.appendingPathComponent(file.lastPathComponent)) }
+            NSWorkspace.shared.open(destination)
+        } catch {
+            NSApp.presentError(error)
         }
     }
 }

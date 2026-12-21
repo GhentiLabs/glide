@@ -52,7 +52,20 @@ func New(cfg config.Config, repo *repository.Repository) http.Handler {
 	root.HandleFunc("GET /auth/callback", returnPage("Return to Glide to finish signing in."))
 	root.HandleFunc("GET /keys/callback", returnPage("Return to Glide to finish turning on sync."))
 
+	root.HandleFunc("GET /s/{id}", meetingViewer)
+	root.HandleFunc("GET /s/{id}/data", a.readMeetingLink)
+	root.HandleFunc("GET /share.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write(reader)
+	})
+
 	api := http.NewServeMux()
+	api.HandleFunc("POST /links/{id}", a.createMeetingLink)
+	api.HandleFunc("PUT /inbox/address", a.registerInbox)
+	api.HandleFunc("GET /inbox", a.inbox)
+	api.HandleFunc("POST /inbox/team", a.sendTeam)
+	api.HandleFunc("POST /inbox/{id}", a.sendMeeting)
+	api.HandleFunc("DELETE /inbox/{id}", a.removeMeeting)
 	api.HandleFunc("GET /account", a.getAccount)
 	api.HandleFunc("GET /records", a.listRecords)
 	api.HandleFunc("DELETE /records", a.deleteAllSynced)

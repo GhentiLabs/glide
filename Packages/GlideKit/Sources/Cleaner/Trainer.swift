@@ -40,6 +40,8 @@ final class Trainer {
     let slots: [(layer: Int, name: String)]
 
     init(directory: URL) throws {
+        // Bound cached GPU buffers before the first held-out pass, too.
+        Memory.cacheLimit = 128 * 1024 * 1024
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let config = try decoder.decode(Config.self, from: Data(contentsOf: directory.appendingPathComponent("train.json")))
@@ -213,17 +215,18 @@ final class Trainer {
     // MARK: Training
 
     /// Mean loss over `examples` with the add-on as it stands; before training the add-on is zero, so this is the base model.
-    func loss(on examples: [(prompt: [Int32], answer: [Int32])]) -> Float {
-        let total = examples.reduce(Float(0)) { $0 + loss(prompt: $1.prompt, answer: $1.answer, lora).item(Float.self) }
+    func loss(on examples: [(prompt: [Int32], answer: [Int32])], checkStop: () throws -> Void) throws -> Float {
+        var total: Float = 0
+        for example in examples {
+            try checkStop()
+            total += loss(prompt: example.prompt, answer: example.answer, lora).item(Float.self)
+        }
         return total / Float(max(examples.count, 1))
     }
 
-    /// Adam over the add-on, one example a step. Each example's loss at its step in each epoch, `[epoch][example]`, or nil
-    /// when `shouldStop` cut it short.
+    /// Adam over the add-on, one example a step. Each example's loss at its step in each epoch, `[epoch][example]`.
     func train(on examples: [(prompt: [Int32], answer: [Int32])], epochs: Int, learningRate: Float,
-               shouldStop: () -> Bool) async -> [[Float]]? {
-        // Uncapped, MLX keeps every freed buffer for reuse and grows by gigabytes over a run.
-        Memory.cacheLimit = 512 * 1024 * 1024
+               checkStop: @Sendable () throws -> Void) async throws -> [[Float]] {
         var m = lora.map { MLXArray.zeros(like: $0) }, v = m
         let (b1, b2, eps): (Float, Float, Float) = (0.9, 0.999, 1e-8)
         var t = 0
@@ -232,7 +235,7 @@ final class Trainer {
             var epoch = [Float](repeating: 0, count: examples.count)
             for index in examples.indices.shuffled() {
                 let example = examples[index]
-                if shouldStop() { return nil }
+                try checkStop()
                 t += 1
                 let step = valueAndGrad({ [self] in [loss(prompt: example.prompt, answer: example.answer, $0)] }, argumentNumbers: Array(lora.indices))
                 let (values, grads) = step(lora)

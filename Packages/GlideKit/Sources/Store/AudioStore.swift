@@ -39,10 +39,8 @@ public struct AudioStore: Sendable {
     /// Recordings that taught nothing go after `days`; recordings of corrected dictations stay for training and testing.
     public func prune(_ records: [DictationRecord], olderThan days: Int = 30) {
         let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
-        let keep = Set(records.filter { $0.verdict == .edited || $0.time > cutoff }.map(\.id))
-        for file in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !keep.contains(id) else { continue }
-            try? FileManager.default.removeItem(at: file)
+        for record in records where record.verdict != .edited && record.time <= cutoff {
+            remove(record.id)
         }
     }
 

@@ -9,7 +9,7 @@ extension Labeller {
     static let teaches: Set<EditSpan.Kind> = [.cleanup, .formatting, .restored]
 
     /// What the cleanup model can learn from history, oldest first: each transcript with the text the user kept, and whether
-    /// it is held out to judge training. A correction is an edit with at least one fix to cleanup, formatting or words the
+    /// it is held out to judge training and whether the user corrected it. A correction is an edit with at least one fix to cleanup, formatting or words the
     /// cleanup model wrongly dropped; its misheard words, rewrites and additions go back to what was pasted, since the model
     /// can't know them from the transcript. Dictations kept as pasted are mixed in, up to twice as many as the corrections,
     /// so the add-on doesn't forget what already worked. Doubted records wait until the user checks them, and transcripts
@@ -17,7 +17,7 @@ extension Labeller {
     /// enough corrections, one of them held out.
     public static func cleanupPairs(
         from records: [DictationRecord], isMisspelled: (String) -> Bool, fits: (String) -> Bool = { _ in true }
-    ) -> [(id: UUID, input: String, target: String, heldOut: Bool)] {
+    ) -> [(id: UUID, input: String, target: String, heldOut: Bool, corrected: Bool)] {
         let usable = records.filter {
             $0.excluded != true && !$0.rawTranscript.isEmpty && fits($0.rawTranscript) && doubt($0, isMisspelled: isMisspelled) == nil
         }
@@ -28,11 +28,12 @@ extension Labeller {
             else { return nil }
             return (record, target)
         }
+        let corrected = Set(corrections.map(\.0.id))
         guard corrections.count >= minimumCorrections, corrections.contains(where: { isHeldOut($0.0.rawTranscript) }) else { return [] }
         let kept = usable.filter { $0.verdict == .untouched }.sorted { $0.time > $1.time }.prefix(2 * corrections.count)
             .map { ($0, written($0.refinedText, for: $0)) }
         return (corrections + kept).sorted { $0.0.time < $1.0.time }.map { record, target in
-            (record.id, record.rawTranscript, target, isHeldOut(record.rawTranscript))
+            (record.id, record.rawTranscript, target, isHeldOut(record.rawTranscript), corrected.contains(record.id))
         }
     }
 
@@ -45,9 +46,14 @@ extension Labeller {
 
     /// One transcript in five judges training rather than teaching it. Decided by the text, so a dictation stays on the same
     /// side every night (a kept add-on is never judged on what it trained on) and repeats of one sentence never straddle.
-    static func isHeldOut(_ transcript: String) -> Bool {
-        // FNV-1a: Swift's own hash is seeded per launch.
-        transcript.utf8.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 } % 5 == 0
+    static func isHeldOut(_ transcript: String) -> Bool { stableHash(transcript) % 5 == 0 }
+
+    /// Tells a correction from the ones an earlier run already learned from; fixing the same dictation again makes a new one.
+    public static func fingerprint(_ id: UUID, target: String) -> UInt64 { stableHash(id.uuidString + target) }
+
+    /// FNV-1a: Swift's own hash is seeded per launch.
+    private static func stableHash(_ text: String) -> UInt64 {
+        text.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
     }
 
     /// The kept text with only the fixes the cleanup model can learn: spans of any other kind go back to what was pasted.

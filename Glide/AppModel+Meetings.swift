@@ -2,6 +2,7 @@ import AppKit
 import AudioCapture
 @preconcurrency import AVFoundation
 import Foundation
+import FieldContext
 import GlideCore
 import Overlay
 import Recognizer
@@ -19,11 +20,13 @@ extension AppModel {
         var quiet = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(2))
+            let prompts = UserDefaults.standard.object(forKey: "offerCallRecording") as? Bool ?? true
+            guard prompts || meeting != nil else { offered = nil; continue }
             let call = CallApps.active()
             if let meeting {
-                guard let app = meeting.app else { continue }  // started by hand: stopped by hand
+                guard !meetingPaused, let app = meeting.app else { quiet = 0; continue }  // started by hand: stopped by hand
                 quiet = call?.prefix == app ? 0 : quiet + 1
-                if quiet >= 3 { stopMeeting() }
+                if quiet >= 3 { quiet = 0; stopMeeting() }
             } else if let call, call.prefix != offered, !paused {
                 offered = call.prefix
                 offerToRecord(call)
@@ -43,12 +46,15 @@ extension AppModel {
     /// `call` nil records whatever this Mac plays, until Stop. `room` records the microphone alone, for people in one place.
     func startMeeting(_ call: (name: String, prefix: String)?, room: Bool = false) {
         guard meeting == nil else { return }
-        let record = room ? Meeting(app: "In person", title: "In-person meeting") : Meeting(app: call?.name ?? "Call")
+        let detected = room ? nil : (call ?? CallApps.active())
+        let record = room ? Meeting(app: "In person", title: "In-person meeting") : Meeting(app: detected?.name ?? "Call")
         do {
             let recorder = try MeetingRecorder(folder: meetings.audioFolder(record.id), call: !room)
             try recorder.start()
             meeting = (record, recorder, call?.prefix)
             meetings.save(record)
+            showMeetingPanel()
+            if !room { Task { await watchZoom(record.id, recorder) } }
             log.notice("recording a meeting: \(record.app, privacy: .public)")
         } catch {
             log.error("call recording failed: \(error.localizedDescription, privacy: .public)")
@@ -57,11 +63,39 @@ extension AppModel {
         }
     }
 
+    private func watchZoom(_ id: UUID, _ recorder: MeetingRecorder) async {
+        while meeting?.meeting.id == id {
+            try? await Task.sleep(for: .seconds(1))
+            guard meeting?.meeting.id == id, !meetingPaused, recorder.callLevel > 0, recorder.microphoneLevel == 0,
+                  CallApps.active()?.prefix == "us.zoom.xos" else { continue }
+            let time = recorder.elapsed
+            if let name = await Task.detached(operation: { FieldContext.zoomSpeaker() }).value,
+               meeting?.meeting.id == id, !meetingPaused {
+                zoomObservations[id, default: []].append((time, name))
+            }
+        }
+    }
+
+    func toggleMeetingPause() {
+        guard let recorder = meeting?.recorder else { return }
+        do {
+            if meetingPaused { try recorder.resume() } else { recorder.pause() }
+            meetingPaused.toggle()
+        } catch {
+            bar.show(Toast(symbol: "mic.slash", title: "Still paused", message: error.localizedDescription, duration: 8))
+        }
+    }
+
     func stopMeeting() {
-        guard var (record, recorder, _) = meeting else { return }
+        guard let session = meeting else { return }
+        var record = session.meeting
+        let recorder = session.recorder
+        record.duration = recorder.elapsed
         recorder.stop()
+        meetingPanel?.orderOut(nil)
+        meetingPanel = nil
         meeting = nil
-        record.duration = Date.now.timeIntervalSince(record.start)
+        meetingPaused = false
         meetings.save(record)
         transcribeWaitingMeetings()
     }
@@ -100,14 +134,21 @@ extension AppModel {
                 let mic = track(MeetingRecorder.micFile, of: record.id), call = track(MeetingRecorder.callFile, of: record.id)
                 let you = if let mic { try await recognizer.words(in: mic) } else { [Meeting.Word]() }
                 let others = if let call { try await recognizer.words(in: call) } else { [Meeting.Word]() }
-                let split = if let call, !others.isEmpty { try await SpeakerDiarizer.split(call, speakers: record.speakerCount) } else { nobody }
-                record.transcript(you: you, call: others, turns: split.turns, prints: split.prints)
+                if others.isEmpty, let mic, !you.isEmpty {
+                    record.microphoneOnly = true
+                    let split = try await SpeakerDiarizer.split(mic, speakers: record.speakerCount)
+                    record.transcript(you: nil, call: you, turns: split.turns, prints: split.prints)
+                } else {
+                    record.microphoneOnly = nil
+                    let split = if let call, !others.isEmpty { try await SpeakerDiarizer.split(call, speakers: record.speakerCount) } else { nobody }
+                    record.transcript(you: you, call: others, turns: split.turns, prints: split.prints)
+                }
                 // A call cut off by a quit or crash never had its length saved.
                 if record.duration == 0, let mic, let file = try? AVAudioFile(forReading: mic) { record.duration = Double(file.length) / file.fileFormat.sampleRate }
                 // The user's own voice, from their longest stretches, so a meeting in a room can name them too.
                 let mine = record.lines.filter { $0.speaker == 0 }.compactMap { line in line.end.map { line.start..<$0 } }
                     .sorted { $0.upperBound - $0.lowerBound > $1.upperBound - $1.lowerBound }.prefix(10)
-                if let mic, mine.reduce(0, { $0 + $1.upperBound - $1.lowerBound }) >= 10,
+                if record.hasOwnTrack, let mic, mine.reduce(0, { $0 + $1.upperBound - $1.lowerBound }) >= 10,
                    let print = try? await SpeakerDiarizer.voiceprint(in: mic, spans: Array(mine)) {
                     record.prints?[0] = print
                     voices.learn("You", print)
@@ -123,8 +164,20 @@ extension AppModel {
             return log.error("meeting transcription failed: \(error.localizedDescription, privacy: .public)")
         }
         // Last speaker first: naming one after someone already here merges the two and renumbers those after.
-        let known = Voices.match(record.prints ?? [], in: voices.voices)
-        for speaker in known.indices.reversed() { if let voice = known[speaker] { record.name(speaker, voice.name) } }
+        let candidates = voices.voices.filter { !record.hasOwnTrack || $0.name.lowercased() != "you" }
+        var prints = record.prints ?? []
+        if record.hasOwnTrack, !prints.isEmpty { prints[0] = [] }
+        let known = Voices.match(prints, in: candidates)
+        let names = record.zoomNames(zoomObservations.removeValue(forKey: record.id) ?? [])
+        for speaker in known.indices.reversed() where !record.hasOwnTrack || speaker != 0 {
+            if let voice = known[speaker] {
+                record.name(speaker, voice.name)
+            } else if let name = names[speaker], let print = record.prints?[speaker],
+                      !voices.voices.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                record.name(speaker, name)
+                voices.learn(name, print)
+            }
+        }
         record.transcribed = .now
         meetings.save(record)
         log.notice("meeting transcribed: \(record.lines.count) lines, \(record.speakers.count) speakers")
@@ -158,7 +211,7 @@ extension AppModel {
         else { return }
         let moved = record.lines[line], name = record.speakers[speaker]
         meetings.update(id) { $0.move(line: line, to: speaker) }
-        let file = record.title != nil ? MeetingRecorder.roomFile : moved.speaker == 0 ? MeetingRecorder.micFile : MeetingRecorder.callFile
+        let file = record.title != nil ? MeetingRecorder.roomFile : (record.microphoneOnly == true || moved.speaker == 0) ? MeetingRecorder.micFile : MeetingRecorder.callFile
         guard !Meeting.unnamed(name), let end = moved.end, let audio = track(file, of: id) else { return }
         Task {
             if let print = try? await SpeakerDiarizer.voiceprint(in: audio, spans: [moved.start..<end]) { voices.learn(name, print) }

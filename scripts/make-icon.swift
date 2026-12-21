@@ -1,77 +1,56 @@
-// Draws the Caret app icon (Ember) into Glide/Assets.xcassets/AppIcon.appiconset.
-// Usage: swift scripts/make-icon.swift   (from the repo root)
+// Generate the two full-bleed layers. Icon Composer supplies the mask and shadow.
+// Usage: swift scripts/make-icon.swift from the repo root.
 import AppKit
 
 let canvas = 1024.0
-let inset = 100.0  // Apple's macOS icon grid: an 824 pt shape on a 1024 pt canvas
-let side = canvas - 2 * inset
-
-func squircle(_ rect: CGRect, n: Double = 5) -> CGPath {
-    let path = CGMutablePath()
-    let (a, b) = (rect.width / 2, rect.height / 2)
-    for i in 0...720 {
-        let t = Double(i) / 720 * 2 * .pi
-        let (c, s) = (cos(t), sin(t))
-        let x = rect.midX + a * copysign(pow(abs(c), 2 / n), c)
-        let y = rect.midY + b * copysign(pow(abs(s), 2 / n), s)
-        i == 0 ? path.move(to: CGPoint(x: x, y: y)) : path.addLine(to: CGPoint(x: x, y: y))
-    }
-    path.closeSubpath()
-    return path
-}
 
 func color(_ hex: UInt32, _ alpha: Double = 1) -> CGColor {
     CGColor(srgbRed: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255, alpha: alpha)
 }
 
-let ctx = CGContext(data: nil, width: Int(canvas), height: Int(canvas), bitsPerComponent: 8, bytesPerRow: 0,
-    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-let shape = squircle(CGRect(x: inset, y: inset + 12, width: side, height: side))
-
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0, 0.3))
-ctx.addPath(shape); ctx.setFillColor(color(0xEC4A12)); ctx.fillPath()
-ctx.restoreGState()
-
-ctx.saveGState()
-ctx.addPath(shape); ctx.clip()
-let top = CGPoint(x: 0, y: inset + 12 + side), bottom = CGPoint(x: 0, y: inset + 12)
-let fill = CGGradient(colorsSpace: nil, colors: [color(0xFF9254), color(0xEC4A12)] as CFArray, locations: [0, 1])!
-ctx.drawLinearGradient(fill, start: top, end: bottom, options: [])
-let shine = CGGradient(colorsSpace: nil, colors: [color(0xFFFFFF, 0.26), color(0xFFFFFF, 0)] as CFArray, locations: [0, 1])!
-ctx.drawLinearGradient(shine, start: top, end: CGPoint(x: 0, y: inset + 12 + side / 2), options: [])
-ctx.restoreGState()
-
-// The mark on its 64-unit grid, at 37/64 of the shape, centred; y flips because CG's origin is bottom-left.
-let unit = side * 37 / 64 / 64
-let origin = CGPoint(x: inset + side * 13.5 / 64, y: inset + 12 + side * 13.5 / 64)
-ctx.setFillColor(color(0xFFFFFF))
-for (x, y, w, h) in [(8.5, 24.0, 8.0, 16.0), (21.5, 11, 8, 42), (34.5, 19, 8, 26), (50, 8, 5.5, 48)] {
-    let rect = CGRect(x: origin.x + x * unit, y: origin.y + (64 - y - h) * unit, width: w * unit, height: h * unit)
-    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: w * unit / 2, cornerHeight: w * unit / 2, transform: nil))
+func gradient(_ colors: [CGColor]) -> CGGradient {
+    CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors as CFArray, locations: nil)!
 }
-ctx.fillPath()
 
-let dir = URL(fileURLWithPath: "Glide/Assets.xcassets/AppIcon.appiconset")
+let left = CGPoint(x: 225, y: 490), right = CGPoint(x: 784, y: 540)
+let ribbon = CGMutablePath()
+ribbon.move(to: CGPoint(x: 259, y: 547))
+ribbon.addLine(to: CGPoint(x: 259, y: 479))
+ribbon.addCurve(to: CGPoint(x: 361, y: 653), control1: CGPoint(x: 259, y: 323), control2: CGPoint(x: 338, y: 493))
+ribbon.addCurve(to: CGPoint(x: 460, y: 497), control1: CGPoint(x: 397, y: 885), control2: CGPoint(x: 452, y: 713))
+ribbon.addCurve(to: CGPoint(x: 558, y: 436), control1: CGPoint(x: 469, y: 270), control2: CGPoint(x: 516, y: 217))
+ribbon.addCurve(to: CGPoint(x: 637, y: 499), control1: CGPoint(x: 594, y: 619), control2: CGPoint(x: 637, y: 651))
+
+// Keep the halo inside the icon, under the foreground stroke.
+let stroke = ribbon.copy(strokingWithWidth: 76, lineCap: .round, lineJoin: .round, miterLimit: 1)
+let dir = URL(fileURLWithPath: "Glide/GlideRibbon.icon/Assets")
 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-let master = NSBitmapImageRep(cgImage: ctx.makeImage()!)
-var images: [[String: String]] = []
-for points in [16, 32, 128, 256, 512] {
-    for scale in [1, 2] {
-        let pixels = points * scale
-        let name = "icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
-            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        master.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
-        NSGraphicsContext.restoreGraphicsState()
-        try rep.representation(using: .png, properties: [:])!.write(to: dir.appendingPathComponent(name))
-        images.append(["idiom": "mac", "size": "\(points)x\(points)", "scale": "\(scale)x", "filename": name])
-    }
+for dark in [false, true] {
+    let ctx = CGContext(data: nil, width: Int(canvas), height: Int(canvas), bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let colors: [UInt32] = dark ? [0x6965FF, 0xC577FF, 0xFF587A, 0xFF6231, 0xFFBD57]
+                                : [0x483BDC, 0x9546EC, 0xED306C, 0xF04A17, 0xED8A0B]
+    let spectrum = gradient(colors.map { color($0) })
+    ctx.translateBy(x: 512, y: 512)
+    ctx.scaleBy(x: 1024 / 824, y: 1024 / 824)
+    ctx.translateBy(x: -512, y: -524)
+    ctx.saveGState()
+    ctx.setShadow(offset: .zero, blur: 75, color: color(0xEC524C, dark ? 0.4 : 0.15))
+    ctx.addPath(stroke)
+    ctx.setFillColor(color(0xF8554F))
+    ctx.fillPath()
+    ctx.restoreGState()
+    ctx.saveGState()
+    ctx.addPath(stroke)
+    ctx.clip()
+    ctx.drawLinearGradient(spectrum, start: left, end: right, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    ctx.drawLinearGradient(gradient([color(0xFFFFFF, 0.33), color(0xFFFFFF, 0)]),
+                           start: CGPoint(x: 0, y: 770), end: CGPoint(x: 0, y: 445), options: [.drawsBeforeStartLocation])
+    ctx.restoreGState()
+    ctx.addPath(CGPath(roundedRect: CGRect(x: 721, y: 297, width: 58, height: 453), cornerWidth: 29, cornerHeight: 29, transform: nil))
+    ctx.setFillColor(color(dark ? 0xFFF5DA : 0x292435))
+    ctx.fillPath()
+    let bitmap = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+    let filename = dark ? "Dark.png" : "Light.png"
+    try bitmap.representation(using: .png, properties: [:])!.write(to: dir.appendingPathComponent(filename))
 }
-let contents = ["images": images, "info": ["author": "xcode", "version": 1]] as [String: Any]
-try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
-    .write(to: dir.appendingPathComponent("Contents.json"))
-print("wrote \(images.count) icon sizes")
