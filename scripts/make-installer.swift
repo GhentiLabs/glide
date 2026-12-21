@@ -1,11 +1,11 @@
 // Draw the DMG window's background, at 1x and 2x in one TIFF: an arrow between the icons and the app's ribbon below them.
-// Finder's path bar and status bar each cover 28 pt at the bottom, so nothing is drawn below y 312 of the 368 pt a
-// 400 pt window shows. Icon positions are in release.sh.
+// A 400 pt window shows 368 pt of it, and Finder's path bar covers the last 28, so the ribbon ends above y 340.
+// Icon positions are in release.sh.
 // Usage: swift scripts/make-installer.swift from the repo root.
 import AppKit
 import Metal
 
-let size = CGSize(width: 600, height: 400), ribbon = CGRect(x: -20, y: 190, width: 640, height: 122)
+let size = CGSize(width: 600, height: 400), ribbon = CGRect(x: -20, y: 212, width: 640, height: 122)
 let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func bitmap(_ width: Int, _ height: Int) -> CGContext {
