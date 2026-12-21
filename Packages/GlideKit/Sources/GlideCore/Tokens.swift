@@ -30,25 +30,31 @@ extension Color {
     }
 }
 
-/// The Caret mark: three voice bars meeting a text caret, on a 64-unit grid.
+/// The logo without its tile: a voice wave meeting a text cursor. Same shape as scripts/make-icon.swift, on its 1024-unit grid.
 public struct CaretMark: View {
-    /// Colour of the caret; the bars use the foreground style.
-    var caret: Color?
+    /// The logo's colours for dark glass, instead of the foreground style.
+    var colored: Bool
 
-    public init(caret: Color? = nil) { self.caret = caret }
+    public init(colored: Bool = false) { self.colored = colored }
 
     public var body: some View {
         Canvas { ctx, size in
-            let s = min(size.width, size.height) / 64
-            func pill(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Path {
-                Path(roundedRect: CGRect(x: x * s, y: y * s, width: w * s, height: h * s), cornerRadius: w * s / 2)
-            }
-            var bars = pill(8.5, 24, 8, 16)
-            bars.addPath(pill(21.5, 11, 8, 42))
-            bars.addPath(pill(34.5, 19, 8, 26))
-            ctx.fill(bars, with: .foreground)
-            let caretPath = pill(50, 8, 5.5, 48)
-            if let caret { ctx.fill(caretPath, with: .color(caret)) } else { ctx.fill(caretPath, with: .foreground) }
+            let s = min(size.width, size.height) / 800
+            ctx.scaleBy(x: s, y: s)
+            ctx.translateBy(x: -88, y: -112)
+            var wave = Path()
+            wave.move(to: CGPoint(x: 188, y: 512))
+            wave.addCurve(to: CGPoint(x: 332, y: 216), control1: CGPoint(x: 300, y: 512), control2: CGPoint(x: 220, y: 216))
+            wave.addCurve(to: CGPoint(x: 496, y: 808), control1: CGPoint(x: 480, y: 216), control2: CGPoint(x: 348, y: 808))
+            wave.addCurve(to: CGPoint(x: 652, y: 512), control1: CGPoint(x: 616, y: 808), control2: CGPoint(x: 532, y: 512))
+            let spectrum = Gradient(colors: [0x6965FF, 0xC065FF, 0xFF4F80, 0xFF6231, 0xFFB347].map { Color(hex: $0) })
+            ctx.stroke(
+                wave,
+                with: colored ? .linearGradient(spectrum, startPoint: CGPoint(x: 143, y: 0), endPoint: CGPoint(x: 697, y: 0)) : .foreground,
+                style: StrokeStyle(lineWidth: 90, lineCap: .round))
+            ctx.fill(
+                Path(roundedRect: CGRect(x: 768, y: 224, width: 64, height: 576), cornerRadius: 32),
+                with: colored ? .color(Color(hex: 0xFFF5DA)) : .foreground)
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityLabel("Glide")
