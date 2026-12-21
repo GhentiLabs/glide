@@ -2,7 +2,7 @@ import GlideCore
 import Overlay
 import SwiftUI
 
-/// First run: five steps in one fixed frame. Each shows one thing to try and moves on when it works.
+/// First run: six steps in one fixed frame. Each shows one thing to try before continuing.
 struct SetupWindow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismissWindow) private var dismissWindow
@@ -15,7 +15,8 @@ struct SetupWindow: View {
             case 0: PermissionsStep { step = 1 }
             case 1: MicrophoneStep { step = 2 }
             case 2: HotkeyStep { step = 3 }
-            case 3: GhentiStep { step = 4 }
+            case 3: MeetingStep { step = 4 }
+            case 4: GhentiStep { step = 5 }
             default: TryStep {
                 UserDefaults.standard.set(true, forKey: "setupDone")
                 Telemetry.event("setup_finished")
@@ -29,7 +30,8 @@ struct SetupWindow: View {
         .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace))
         .id(step)
         .animation(Tokens.spring, value: step)
-        .frame(width: 780, height: 500)
+        .frame(width: 800, height: 510)
+        .font(Ghenti.font(14)).foregroundStyle(Tokens.ink)
         .background {
             Tokens.canvas.overlay(RadialGradient(colors: [Tokens.tintGraphic.opacity(0.09), .clear],
                                                  center: .topTrailing, startRadius: 0, endRadius: 620))
@@ -40,7 +42,7 @@ struct SetupWindow: View {
                     .overlay(alignment: .leading) {
                         Capsule().fill(LinearGradient(colors: [Tokens.iconTop, Tokens.tintGraphic, Tokens.tint],
                                                       startPoint: .leading, endPoint: .trailing))
-                            .frame(width: proxy.size.width * CGFloat(step + 1) / 5)
+                            .frame(width: proxy.size.width * CGFloat(step + 1) / 6)
                     }
             }
             .frame(height: 5).padding(.horizontal, 48).padding(.top, 10)
@@ -55,12 +57,12 @@ struct SetupWindow: View {
                 }
             }
             ToolbarItem(placement: .principal) {
-                Text("Step \(step + 1) of 5").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                Text("Step \(step + 1) of 6").font(.callout.weight(.medium)).foregroundStyle(.secondary)
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 6) {
-                    CaretMark(caret: Tokens.tintGraphic).frame(width: 15, height: 15)
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 23, height: 23)
                     Text("Glide").font(.system(size: 13, weight: .semibold, design: .rounded))
                 }
                 .foregroundStyle(.secondary).padding(.trailing, 8)
@@ -82,10 +84,10 @@ private struct StepPage<Title: View, Stage: View, Footer: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) { title }
-                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .font(Ghenti.font(26, .semibold))
                 .frame(height: 34)  // a key cap in the title must not push the stage down
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            Text(subtitle).font(.system(size: 15)).foregroundStyle(.secondary).padding(.top, 6)
+            Text(subtitle).font(Ghenti.font(14)).foregroundStyle(Tokens.muted).padding(.top, 6)
             stage
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 28)
@@ -150,7 +152,7 @@ private struct PermissionsStep: View {
     let next: () -> Void
 
     var body: some View {
-        StepPage(title: "Let Glide listen and type", subtitle: "Both are required.") {
+        StepPage(title: "Let Glide listen and type", subtitle: "Grant both permissions to dictate into other apps.") {
             VStack(spacing: 0) {
                 SetupRow(symbol: "mic.fill", title: "Microphone", detail: "For dictation and meetings you choose to record.") {
                     Grant(done: app.hasMicrophone, label: "Allow", action: app.requestMicrophone)
@@ -166,15 +168,8 @@ private struct PermissionsStep: View {
         } footer: {
             Spacer()
             Button("Continue", action: next)
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .buttonStyle(GlideButton()).keyboardShortcut(.defaultAction)
                 .disabled(!granted)
-        }
-        .onChange(of: granted) { _, now in
-            guard now else { return }
-            Task {
-                try? await Task.sleep(for: .seconds(0.8))  // long enough to see both ticks
-                next()
-            }
         }
     }
 
@@ -194,8 +189,8 @@ private struct SetupRow<Trailing: View>: View {
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 15, weight: .semibold))
-                Text(detail).font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit()
+                Text(title).font(Ghenti.font(15, .medium))
+                Text(detail).font(Ghenti.font(13)).foregroundStyle(Tokens.muted).monospacedDigit()
             }
             Spacer(minLength: 12)
             trailing
@@ -273,7 +268,7 @@ private struct MicrophoneStep: View {
                 .popover(isPresented: $showHelp, arrowEdge: .top) {
                     HelpNote(text: "Choose another microphone from the menu on the left. A Bluetooth headset may stay silent until it switches to its call microphone, so try the built-in one.") {}
                 }
-            Button("Continue", action: next).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            Button("Continue", action: next).buttonStyle(GlideButton()).keyboardShortcut(.defaultAction)
         }
         .onAppear {
             app.refreshMicrophones()
@@ -285,9 +280,6 @@ private struct MicrophoneStep: View {
             let now = Date.now
             if level > 0.35 { heard += min(now.timeIntervalSince(lastLevel), 0.1) }
             lastLevel = now
-        }
-        .task(id: heard >= 1) {
-            if heard >= 1, (try? await Task.sleep(for: .seconds(0.7))) != nil { next() }
         }
     }
 }
@@ -358,15 +350,12 @@ private struct HotkeyStep: View {
                     }
                 }
             Spacer()
-            Button("Continue", action: next).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            Button("Continue", action: next).buttonStyle(GlideButton()).keyboardShortcut(.defaultAction)
         }
         .onAppear { app.listenOnly = true }
         .onDisappear { app.listenOnly = false }
         // A full hold and release ends in the bar's tick.
         .onChange(of: app.bar.state) { _, state in if state == .completed { heard = true } }
-        .task(id: heard) {
-            if heard, (try? await Task.sleep(for: .seconds(0.8))) != nil { next() }
-        }
     }
 }
 
@@ -397,6 +386,24 @@ private struct FnKey: View {
     }
 }
 
+private struct MeetingStep: View {
+    let next: () -> Void
+
+    var body: some View {
+        StepPage(title: "Meetings on your terms", subtitle: "Glide always waits for you to start recording.") {
+            HStack(spacing: 35) {
+                MeetingPreview().frame(width: 228)
+                MeetingPreferences()
+            }
+            .padding(24).frame(maxHeight: .infinity)
+            .background(Tokens.well).clipShape(RoundedRectangle(cornerRadius: 20))
+        } footer: {
+            Spacer()
+            Button("Continue", action: next).buttonStyle(GlideButton()).keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
 // MARK: Ghenti
 
 /// Optional: a Ghenti account for sync, and the two opt-in reports. Everything here is off until switched on.
@@ -407,7 +414,7 @@ private struct GhentiStep: View {
     @State private var usageStatistics = Telemetry.usageStatistics
 
     var body: some View {
-        StepPage(title: "Sync with Ghenti", subtitle: "Keep Glide in step across your Macs.") {
+        StepPage(title: "Sync with Ghenti", subtitle: "Sign in to share transcripts and sync dictation. You can skip this step.") {
             HStack(alignment: .top, spacing: 28) {
                 GhentiSignIn(width: 330)
                 VStack(alignment: .leading, spacing: 14) {
@@ -425,7 +432,7 @@ private struct GhentiStep: View {
         } footer: {
             Spacer()
             Button(app.account.user == nil ? "Skip" : "Continue", action: next)
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .buttonStyle(GlideButton()).keyboardShortcut(.defaultAction)
         }
     }
 }
@@ -491,7 +498,7 @@ private struct TryStep: View {
                 focused = true
             }
             .disabled(text.isEmpty)
-            Button("Start Using Glide", action: done).buttonStyle(.borderedProminent)
+            Button("Start Using Glide", action: done).buttonStyle(GlideButton())
         }
         .animation(Tokens.spring, value: worked)
         .onAppear {

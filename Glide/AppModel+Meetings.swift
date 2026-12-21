@@ -20,6 +20,8 @@ extension AppModel {
         var quiet = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(2))
+            let prompts = UserDefaults.standard.object(forKey: "offerCallRecording") as? Bool ?? true
+            guard prompts || meeting != nil else { offered = nil; continue }
             let call = CallApps.active()
             if let meeting {
                 guard !meetingPaused, let app = meeting.app else { quiet = 0; continue }  // started by hand: stopped by hand

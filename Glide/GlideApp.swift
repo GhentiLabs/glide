@@ -20,7 +20,7 @@ struct GlideApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultLaunchBehavior(.suppressed)
-        .defaultSize(width: 860, height: 600)
+        .defaultSize(width: 1040, height: 730)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Export Crash Reports…") { CrashReports.export() }

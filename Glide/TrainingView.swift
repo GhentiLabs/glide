@@ -25,15 +25,30 @@ struct TrainingView: View {
         let words = app.store.dictionary.compactMap { entry in Labeller.doubt(entry, isCommonWord: AppModel.isCommonWord).map { (entry, $0) } }
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                headline
+                HStack {
+                    PageHeading(title: "Training", subtitle: "Personalize dictation on this Mac.")
+                    headline
+                }
                 facts(examples: examples)
-                Text("Automatic training waits for external power and at least \(Labeller.minimumCorrections) new corrections. It runs at most once every three days.")
-                    .font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Automatic training").font(Ghenti.font(15, .medium))
+                        Text("Glide waits for external power and \(Labeller.minimumCorrections) new corrections. It trains at most once every three days.")
+                            .font(Ghenti.font(13)).foregroundStyle(Tokens.muted).fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    ZStack {
+                        SoundRibbon()
+                        Image(systemName: "bolt.fill").font(.system(size: 21)).foregroundStyle(Tokens.tint)
+                            .frame(width: 46, height: 46).background(Tokens.cardFill, in: Circle())
+                            .shadow(color: .black.opacity(0.09), radius: 7, y: 3)
+                    }.frame(width: 135, height: 70).accessibilityHidden(true)
+                }.padding(20).background(Tokens.well, in: RoundedRectangle(cornerRadius: 16))
                 if !flagged.isEmpty || !words.isEmpty { ReviewSection(words: words, flagged: flagged) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
                         Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
+                            .buttonStyle(GlideButton())
                             .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
                             .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
                     }
@@ -52,7 +67,7 @@ struct TrainingView: View {
                     }
                 }
             }
-            .padding([.horizontal, .bottom], 28).padding(.top, 8)
+            .pageInsets()
             .frame(maxWidth: Tokens.contentWidth)
             .frame(maxWidth: .infinity)
         }
@@ -63,21 +78,17 @@ struct TrainingView: View {
         HStack(spacing: 10) {
             if !learn {
                 Text("Training is off")
-                Spacer()
                 Button("Turn On") { learn = true }.buttonStyle(.borderedProminent)
             } else if app.isTraining {
                 Text("Training now")
                 ProgressView().controlSize(.small)
-                Spacer()
             } else if let last = app.trainingRuns.first {
                 Text("Last trained \(last.start, format: .relative(presentation: .named))")
-                Spacer()
             } else {
                 Text("Not trained yet")
-                Spacer()
             }
         }
-        .font(.system(size: 24, weight: .semibold, design: .rounded))
+        .font(Ghenti.font(13, .medium)).foregroundStyle(Tokens.muted)
         .lineLimit(1)
     }
 

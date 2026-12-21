@@ -32,7 +32,7 @@ final class Account {
         Task { await load() }
     }
 
-    private var api: GlideAPI {
+    var api: GlideAPI {
         GlideAPI(base: session.config.api) { [session] in try await session.bearer() }
     }
 

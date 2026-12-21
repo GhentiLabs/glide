@@ -17,11 +17,14 @@ struct SettingsView: View {
         }
         .frame(width: 720)  // seven tabs fit without the toolbar overflowing
         .formStyle(.grouped)
+        .font(Ghenti.font(13)).tint(Tokens.tint).buttonBorderShape(.capsule)
         .onAppear { NSApp.activate() }
     }
 }
 
 private struct GeneralSettings: View {
+    @Environment(AppModel.self) private var app
+    @AppStorage("offerCallRecording") private var prompts = true
     @AppStorage("soundsEnabled") private var sounds = true
     @AppStorage("smartSpacing") private var smartSpacing = true
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
@@ -33,7 +36,12 @@ private struct GeneralSettings: View {
                     try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
                     openAtLogin = SMAppService.mainApp.status == .enabled
                 }
-            Button("Export Crash Reports…") { CrashReports.export() }
+            Toggle("Offer to record when a call starts", isOn: $prompts)
+            HStack {
+                Button("Review setup…") { app.open("setup") }
+                Spacer()
+                Button("Export Crash Reports…") { CrashReports.export() }
+            }
             Toggle("Play sounds", isOn: $sounds)
             Toggle(isOn: $smartSpacing) {
                 Text("Fit text to the cursor")

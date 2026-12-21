@@ -78,13 +78,17 @@ public struct Keycap: View {
 
 /// Window surfaces: a warm canvas with content in raised cards.
 extension Tokens {
-    public static let canvas = Color(light: 0xF6F4F2, dark: 0x1D1C1B)
+    public static let canvas = Color(light: 0xFFFFFF, dark: 0x1D1D21)
     /// A shade deeper than the canvas, so the sidebar reads as the frame around the page.
-    public static let sidebar = Color(light: 0xEEEAE5, dark: 0x171615)
-    public static let cardFill = Color(light: 0xFFFFFF, dark: 0x2A2928)
-    public static let cardRadius: CGFloat = 14
+    public static let sidebar = Color(light: 0xF5F3EF, dark: 0x151519)
+    public static let cardFill = Color(light: 0xFFFFFF, dark: 0x25252B)
+    public static let ink = Color(light: 0x2B2930, dark: 0xF1F1F4)
+    public static let muted = Color(light: 0x6E6865, dark: 0xB0B0BA)
+    public static let well = Color(light: 0xF6F4F1, dark: 0x2C2C32)
+    public static let rule = Color(light: 0xEAE6E0, dark: 0x38383F)
+    public static let cardRadius: CGFloat = 16
     /// Page content stops widening here, so lines stay readable.
-    public static let contentWidth: CGFloat = 760
+    public static let contentWidth: CGFloat = 860
 }
 
 extension View {
@@ -93,6 +97,6 @@ extension View {
         let shape = RoundedRectangle(cornerRadius: Tokens.cardRadius)
         return self.padding(padding)
             .background(shape.fill(Tokens.cardFill))
-            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(Tokens.rule, lineWidth: 0.8))
     }
 }

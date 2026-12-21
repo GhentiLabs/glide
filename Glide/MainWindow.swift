@@ -11,7 +11,6 @@ struct MainWindow: View {
     var body: some View {
         HStack(spacing: 0) {
             Sidebar(section: $section)
-            Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 0.5).ignoresSafeArea()
             Group {
                 switch section {
                 case .home: HomeView()
@@ -21,28 +20,37 @@ struct MainWindow: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Tokens.canvas)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Tokens.rule))
+            .shadow(color: .black.opacity(0.04), radius: 12, y: 3)
+            .padding([.top, .trailing, .bottom], 7)
+            .ignoresSafeArea(.container, edges: .top)
         }
         .frame(minWidth: 760, minHeight: 520)
-        .background(Tokens.canvas.ignoresSafeArea())
+        .font(Ghenti.font(14))
+        .foregroundStyle(Tokens.ink)
+        .buttonBorderShape(.capsule)
+        .background(Tokens.sidebar.ignoresSafeArea())
         .tint(Tokens.tint)
     }
 }
 
-/// The Caret and wordmark as in setup, the two pages, and the update and account cards at the bottom.
+/// Keep navigation and account controls in view while the page scrolls.
 private struct Sidebar: View {
     @Environment(AppModel.self) private var app
     @Binding var section: MainWindow.Section
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
-                CaretMark(caret: Tokens.tintGraphic).frame(width: 17, height: 17)
-                Text("Glide").font(.system(size: 16, weight: .semibold, design: .rounded))
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
+                Text("Glide").font(Ghenti.font(20, .medium)).tracking(-0.6)
             }
-            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 14)
+            .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 20)
             .accessibilityElement(children: .combine)
-            NavItem(title: "Home", symbol: "house", selected: section == .home) { section = .home }
-            NavItem(title: "Meetings", symbol: "person.2.wave.2", selected: section == .meetings) { section = .meetings }
+            NavItem(title: "Home", icon: .home, selected: section == .home) { section = .home }
+            NavItem(title: "Meetings", icon: .meetings, selected: section == .meetings) { section = .meetings }
             if app.meeting != nil {
                 Button { app.toggleMeetingPause() } label: {
                     HStack(spacing: 8) {
@@ -58,22 +66,60 @@ private struct Sidebar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(app.meetingPaused ? "Resume meeting" : "Pause meeting")
             }
-            NavItem(title: "Learned", symbol: "sparkles", selected: section == .learned) { section = .learned }
-            NavItem(title: "Training", symbol: "moon.stars", selected: section == .training) { section = .training }
+            NavItem(title: "Dictionary", icon: .learned, selected: section == .learned) { section = .learned }
+            NavItem(title: "Training", icon: .training, selected: section == .training) { section = .training }
             Spacer(minLength: 12)
             UpdateCard()
             PrivacyCard()
         }
         .padding(.horizontal, 10)
-        .frame(width: 216)
+        .frame(width: 206)
         .background(Tokens.sidebar.ignoresSafeArea())
+    }
+}
+
+private extension MainWindow.Section {
+    /// All four marks share an 18-point grid and the same rounded stroke.
+    var sidebarMark: Path {
+        Path { path in
+            switch self {
+            case .home:
+                path.move(to: CGPoint(x: 2, y: 7.5))
+                path.addLine(to: CGPoint(x: 8, y: 2.5))
+                path.addQuadCurve(to: CGPoint(x: 10, y: 2.5), control: CGPoint(x: 9, y: 1.6))
+                path.addLine(to: CGPoint(x: 16, y: 7.5))
+                path.addLine(to: CGPoint(x: 16, y: 14))
+                path.addQuadCurve(to: CGPoint(x: 14, y: 16), control: CGPoint(x: 16, y: 16))
+                path.addLine(to: CGPoint(x: 4, y: 16))
+                path.addQuadCurve(to: CGPoint(x: 2, y: 14), control: CGPoint(x: 2, y: 16))
+                path.closeSubpath()
+                path.move(to: CGPoint(x: 7, y: 12.5))
+                path.addLine(to: CGPoint(x: 11, y: 12.5))
+            case .meetings:
+                path.addRoundedRect(in: CGRect(x: 1.5, y: 2.5, width: 15, height: 13), cornerSize: CGSize(width: 4, height: 4))
+                for (x, h) in [(5.5, 2.0), (9, 6), (12.5, 3)] {
+                    path.move(to: CGPoint(x: x, y: 9 - h / 2))
+                    path.addLine(to: CGPoint(x: x, y: 9 + h / 2))
+                }
+            case .learned:
+                path.addRoundedRect(in: CGRect(x: 2.5, y: 2, width: 13, height: 14), cornerSize: CGSize(width: 2.5, height: 2.5))
+                path.move(to: CGPoint(x: 6, y: 2))
+                path.addLine(to: CGPoint(x: 6, y: 16))
+                path.move(to: CGPoint(x: 9, y: 6))
+                path.addLine(to: CGPoint(x: 12.5, y: 6))
+            case .training:
+                for (x, y) in [(2.0, 10.0), (7.5, 6), (13, 2)] {
+                    path.addRoundedRect(in: CGRect(x: x, y: y, width: 3, height: 16 - y), cornerSize: CGSize(width: 1.5, height: 1.5))
+                }
+            }
+        }
     }
 }
 
 /// A page in the sidebar; the current one sits on a card, like the content.
 private struct NavItem: View {
     let title: String
-    let symbol: String
+    let icon: MainWindow.Section
     let selected: Bool
     let action: () -> Void
     @State private var hovering = false
@@ -81,16 +127,19 @@ private struct NavItem: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
-                Image(systemName: symbol).font(.system(size: 14, weight: .medium)).frame(width: 18)
-                    .foregroundStyle(selected ? AnyShapeStyle(Tokens.tint) : AnyShapeStyle(.secondary))
-                Text(title).font(.system(size: 14, weight: selected ? .semibold : .medium))
+                icon.sidebarMark
+                    .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(selected ? Tokens.ink : Tokens.muted)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                Text(title).font(Ghenti.font(14, selected ? .medium : .regular))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).frame(height: 37)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 9)
                 if selected {
-                    shape.fill(Tokens.tint.opacity(0.11))
+                    shape.fill(Tokens.ink.opacity(0.065))
                 } else if hovering {
                     shape.fill(.primary.opacity(0.05))
                 }
@@ -103,7 +152,7 @@ private struct NavItem: View {
     }
 }
 
-/// A section heading in Glide's rounded face, with room for one control on the right.
+/// A section heading with a trailing action or search field.
 struct SectionTitle<Trailing: View>: View {
     let title: String
     let trailing: Trailing
@@ -115,7 +164,7 @@ struct SectionTitle<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.system(size: 18, weight: .semibold, design: .rounded)).accessibilityAddTraits(.isHeader)
+            Text(title).font(Ghenti.font(15, .medium)).accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
         }
@@ -126,13 +175,13 @@ extension SectionTitle where Trailing == EmptyView {
     init(_ title: String) { self.init(title) { EmptyView() } }
 }
 
-/// Where a list will be: one quiet line in the serif italic Glide uses for status.
+/// Empty list message.
 struct EmptyNote: View {
     let text: String
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).font(.system(size: 15, design: .serif)).italic().foregroundStyle(.secondary)
+        Text(text).font(Ghenti.font(14)).foregroundStyle(Tokens.muted)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.vertical, 10).card()
     }
@@ -160,7 +209,7 @@ private struct PrivacyCard: View {
                     if let user = account.user {
                         Text(String((user.name ?? user.email ?? "G").prefix(1)).uppercased())
                             .font(.system(size: 13, weight: .semibold)).foregroundStyle(.background)
-                            .frame(width: 26, height: 26).background(Circle().fill(.primary))
+                            .frame(width: 32, height: 32).background(Circle().fill(Tokens.ink))
                     } else {
                         Image(systemName: "person.crop.circle").font(.system(size: 20)).foregroundStyle(.secondary)
                     }
@@ -207,7 +256,7 @@ struct HomeView: View {
                 if !app.store.records.isEmpty { Stats(records: app.store.records) }
                 GettingStarted()
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionTitle("History") { SearchPill(query: $query) }
+                    SectionTitle("History") { SearchPill(query: $query, prompt: "Search dictations") }
                     if app.store.records.isEmpty {
                         EmptyNote("Hold fn in any app and speak. What you say shows up here.")
                     } else if groups.isEmpty {
@@ -215,7 +264,7 @@ struct HomeView: View {
                     }
                     ForEach(groups, id: \.day) { group in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(Self.title(for: group.day)).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            Text(Self.title(for: group.day)).font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
                             VStack(spacing: 0) {
                                 ForEach(group.records) { record in
                                     HistoryRow(record: record)
@@ -227,7 +276,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .padding([.horizontal, .bottom], 28).padding(.top, 8)
+            .pageInsets()
             .frame(maxWidth: Tokens.contentWidth)
             .frame(maxWidth: .infinity)
         }
@@ -262,10 +311,13 @@ private struct Headline: View {
                 Spacer()
             } else {
                 Text("Hold")
-                Keycap("fn", size: 20)
+                Text("fn").font(Ghenti.font(20, .medium))
+                    .frame(width: 45, height: 39)
+                    .background(LinearGradient(colors: [Tokens.tintGraphic.opacity(0.06), Tokens.tintGraphic.opacity(0.24)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 10))
                 if let lastApp = app.lastApp, let name = lastApp.localizedName {
                     Text("to dictate in")
-                    if let icon = lastApp.icon { Image(nsImage: icon).resizable().frame(width: 28, height: 28) }
+                    if let icon = lastApp.icon { Image(nsImage: icon).resizable().frame(width: 25, height: 25) }
                     Text(name)
                 } else {
                     Text("to dictate")
@@ -273,8 +325,9 @@ private struct Headline: View {
                 Spacer()
             }
         }
-        .font(.system(size: 24, weight: .semibold, design: .rounded))
+        .font(Ghenti.font(21, .medium))
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
         .animation(Tokens.spring, value: app.lastApp)
     }
 }
@@ -296,7 +349,7 @@ private struct Stats: View {
     }
 }
 
-/// One figure in a row of them: a label, the number in Glide's rounded face, and its unit.
+/// A figure and its unit share a baseline.
 struct StatTile: View {
     let title: String
     let value: String
@@ -304,13 +357,14 @@ struct StatTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(title).font(Ghenti.font(13)).foregroundStyle(Tokens.muted)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
-                Text(unit).font(.callout).foregroundStyle(.secondary)
+                Text(value).font(.system(size: 23, weight: .medium, design: .serif)).monospacedDigit()
+                Text(unit).font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .lineLimit(1).minimumScaleFactor(0.72)
         .accessibilityElement(children: .combine)
     }
 }
@@ -327,31 +381,42 @@ private struct GettingStarted: View {
         ]
         if tasks.contains(where: { !$0.done }) {
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("Getting started")
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(tasks, id: \.title) { task in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Image(systemName: task.symbol).foregroundStyle(task.done ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Tokens.tint))
-                                Spacer()
-                                Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(task.done ? AnyShapeStyle(Tokens.tint) : AnyShapeStyle(.tertiary))
-                            }
-                            .font(.title3)
-                            .frame(height: 24)
-                            Group {
-                                Text(task.title).font(.headline)
-                                Text(task.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                            .opacity(task.done ? 0.55 : 1)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .card(padding: 16)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityValue(task.done ? "Done" : "Not done")
-                    }
+                SectionTitle("Getting started") {
+                    Text("\(tasks.filter(\.done).count) of \(tasks.count) complete")
+                        .font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(tasks, id: \.title) { task in
+                            HStack(spacing: 12) {
+                                Image(systemName: task.done ? "checkmark.circle.fill" : task.symbol)
+                                    .foregroundStyle(task.done ? Tokens.muted : Tokens.tint).frame(width: 20)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(task.title).font(Ghenti.font(14, .medium))
+                                    Text(task.detail).font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityValue(task.done ? "Done" : "Not done")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ZStack {
+                        SoundRibbon().frame(height: 115)
+                        HStack(spacing: 5) {
+                            if !tasks[0].done || !tasks[1].done {
+                                Keycap("fn", size: 23)
+                                if tasks[0].done { Keycap("fn", size: 23) }
+                            } else {
+                                Keycap("⌃⌘V", size: 21)
+                            }
+                        }
+                        .padding(12).background(Tokens.cardFill, in: RoundedRectangle(cornerRadius: 16))
+                        .shadow(color: .black.opacity(0.1), radius: 10, y: 5).rotationEffect(.degrees(-6))
+                    }
+                    .frame(maxWidth: 185).accessibilityHidden(true)
+                }
+                .padding(20).background(Tokens.well, in: RoundedRectangle(cornerRadius: 18))
             }
             .transition(.opacity)
         }
@@ -360,19 +425,21 @@ private struct GettingStarted: View {
 
 struct SearchPill: View {
     @Binding var query: String
+    var prompt = "Search"
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search", text: $query).textFieldStyle(.plain)
+            TextField(prompt, text: $query).textFieldStyle(.plain).focused($focused).font(Ghenti.font(13))
             if !query.isEmpty {
                 Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .frame(width: 220)
-        .background(Capsule().fill(.quaternary.opacity(0.6)))
+        .padding(.horizontal, 13).frame(width: 215, height: 32)
+        .background(Tokens.well, in: Capsule())
+        .overlay(Capsule().strokeBorder(focused ? Tokens.tint.opacity(0.55) : .clear))
     }
 }
 
@@ -395,7 +462,7 @@ private struct HistoryRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(record.time, format: .dateTime.hour().minute())
-                .monospacedDigit().foregroundStyle(.secondary).fixedSize().frame(width: 64, alignment: .leading)
+                .font(Ghenti.font(12)).monospacedDigit().foregroundStyle(Tokens.muted).fixedSize().frame(width: 64, alignment: .leading)
             Group {
                 if let app {
                     Image(nsImage: app.icon).resizable().frame(width: 16, height: 16).help(app.name).accessibilityLabel(app.name)
@@ -408,11 +475,10 @@ private struct HistoryRow: View {
                 editor
             } else {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(EditMarks.text(for: record)).textSelection(.enabled)
-                    // A score marking, as on the design page: how the edit was used.
+                    Text(EditMarks.text(for: record)).lineSpacing(3).textSelection(.enabled)
                     if record.finalText != nil {
                         Text(record.diff.isEmpty ? "edited" : EditMarks.summary(for: record))
-                            .font(.system(.caption, design: .serif)).italic().foregroundStyle(.secondary)
+                            .font(Ghenti.font(12)).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -430,7 +496,7 @@ private struct HistoryRow: View {
                 .opacity(hovering || copied ? 1 : 0)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 12).padding(.vertical, 14)
         .background(RoundedRectangle(cornerRadius: 9).fill(.quaternary.opacity(hovering && draft == nil ? 0.35 : 0)))
         .onHover { hovering = $0 }
     }
@@ -467,5 +533,74 @@ private struct HistoryRow: View {
             try? await Task.sleep(for: .seconds(1.2))
             copied = false
         }
+    }
+}
+
+extension View {
+    func pageInsets() -> some View {
+        padding(.horizontal, 34).padding(.vertical, 31)
+    }
+}
+
+struct PageHeading: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(Ghenti.font(20, .semibold)).tracking(-0.5).accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(Ghenti.font(13)).foregroundStyle(Tokens.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct GlideButton: ButtonStyle {
+    var secondary = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(Ghenti.font(13, .medium))
+            .foregroundStyle(secondary ? Tokens.ink : Tokens.canvas)
+            .padding(.horizontal, 15).frame(minHeight: 33)
+            .background(secondary ? Tokens.well : Tokens.ink, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.42)
+    }
+}
+
+struct PageTabs: View {
+    let first: String
+    let second: String
+    @Binding var showSecond: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach([false, true], id: \.self) { index in
+                let selected = index == showSecond
+                Button { showSecond = index } label: {
+                    Text(index ? second : first).font(Ghenti.font(13, .medium))
+                        .foregroundStyle(selected ? Tokens.ink : Tokens.muted)
+                        .padding(.horizontal, 13).frame(height: 30)
+                        .background {
+                            if selected { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x46464E)).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3).background(Tokens.well, in: Capsule()).fixedSize()
+    }
+}
+
+/// A quiet illustration of sound crossing the page, separate from live input meters.
+struct SoundRibbon: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Rectangle().fill(.white)
+            .colorEffect(ShaderLibrary.soundRibbon(.boundingRect, .float(scheme == .dark ? 1 : 0)))
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

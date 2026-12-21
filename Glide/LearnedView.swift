@@ -7,20 +7,83 @@ import SwiftUI
 struct LearnedView: View {
     @Environment(AppModel.self) private var app
 
+    @State private var fixes = false
+    @State private var query = ""
+    @State private var adding = false
+    @State private var draft = ""
+
     var body: some View {
-        let count = app.store.dictionary.count
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                Text(count == 0 ? "Nothing learned yet" : count == 1 ? "1 word learned" : "\(count) words learned")
-                    .font(.system(size: 24, weight: .semibold, design: .rounded)).lineLimit(1)
-                EditRate(records: app.store.records)
-                FixesSection()
-                AppsSection(records: app.store.records)
+            VStack(alignment: .leading, spacing: 24) {
+                HStack {
+                    PageHeading(title: "Dictionary", subtitle: "Names, terms and corrections Glide learns from you.")
+                    Button("Add word", systemImage: "plus") { adding = true }.buttonStyle(GlideButton())
+                }
+                HStack {
+                    PageTabs(first: "Words", second: "Corrections", showSecond: $fixes)
+                    Spacer()
+                    if !fixes { SearchPill(query: $query, prompt: "Search dictionary") }
+                }
+                if fixes {
+                    EditRate(records: app.store.records)
+                    FixesSection()
+                    AppsSection(records: app.store.records)
+                } else {
+                    dictionary
+                }
             }
-            .padding([.horizontal, .bottom], 28).padding(.top, 8)
-            .frame(maxWidth: Tokens.contentWidth)
-            .frame(maxWidth: .infinity)
+            .pageInsets().frame(maxWidth: Tokens.contentWidth).frame(maxWidth: .infinity)
         }
+        .alert("Add a word", isPresented: $adding) {
+            TextField("Name or term", text: $draft)
+            Button("Cancel", role: .cancel) { draft = "" }
+            Button("Add") {
+                let word = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !word.isEmpty else { return }
+                app.store.upsert(DictionaryEntry(word: word))
+                draft = ""
+                query = ""
+                fixes = false
+            }
+            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    @ViewBuilder private var dictionary: some View {
+        let words = app.store.dictionary.filter { query.isEmpty || $0.word.localizedCaseInsensitiveContains(query) }
+            .sorted { $0.word.localizedStandardCompare($1.word) == .orderedAscending }
+        HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Teach Glide a name").font(Ghenti.font(15, .medium))
+                Text("Add a term here or correct it where you dictate. Glide listens for it next time.")
+                    .font(Ghenti.font(13)).foregroundStyle(Tokens.muted).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 5) {
+                example("pie torch", "PyTorch").rotationEffect(.degrees(-5)).offset(x: -9)
+                example("see addle", "Seattle").rotationEffect(.degrees(4)).offset(x: 7)
+            }.frame(width: 170)
+        }
+        .padding(22)
+        .background(alignment: .trailing) { SoundRibbon().frame(width: 240) }
+        .background(Tokens.well, in: RoundedRectangle(cornerRadius: Tokens.cardRadius))
+        if words.isEmpty {
+            EmptyNote(query.isEmpty ? "Your saved words will appear here." : "No matching words.")
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), spacing: 12)], spacing: 10) {
+                ForEach(words) { WordChip(entry: $0) }
+            }
+        }
+    }
+
+    private func example(_ heard: String, _ term: String) -> some View {
+        HStack {
+            Text(heard).strikethrough().foregroundStyle(Tokens.muted)
+            Image(systemName: "arrow.right").foregroundStyle(Tokens.tint)
+            Text(term)
+        }
+        .font(Ghenti.font(12, .medium)).padding(.horizontal, 13).padding(.vertical, 8)
+        .background(Tokens.cardFill, in: RoundedRectangle(cornerRadius: 9))
+        .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
     }
 }
 
@@ -56,11 +119,11 @@ private struct EditRate: View {
                 Text("Edit rate this week").font(.subheadline).foregroundStyle(.secondary)
                 if let now, now.followed > 0 {
                     Text(now.rate, format: .percent.precision(.fractionLength(0)))
-                        .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .font(Ghenti.font(22, .medium)).monospacedDigit()
                     Text("\(now.edited) of \(now.followed) dictations fixed" + (before.map { $0.followed > 0 ? ". Last week \(Int(($0.rate * 100).rounded()))%." : "." } ?? "."))
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Text("Nothing yet").font(.system(size: 26, weight: .semibold, design: .rounded))
+                    Text("Nothing yet").font(Ghenti.font(22, .medium))
                     Text("Dictate into any app and fix what Glide got wrong.").font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -83,37 +146,13 @@ private struct EditRate: View {
     }
 }
 
-/// Your fixes, each with the words it taught, and above them the words not tied to a fix on screen.
 private struct FixesSection: View {
     @Environment(AppModel.self) private var app
-    @State private var adding = false
-    @State private var draft = ""
-    @FocusState private var focused: Bool
 
     var body: some View {
         let fixes = Array(app.store.records.filter { !$0.diff.isEmpty }.prefix(100))
-        let shown = Set(fixes.map(\.id))
-        // The words you added, and learned ones whose dictation has left history.
-        let loose = app.store.dictionary.filter { $0.record.map { !shown.contains($0) } ?? true }.sorted { $0.added > $1.added }
         VStack(alignment: .leading, spacing: 14) {
-            SectionTitle("Fixes") {
-                Button("Add a Word", systemImage: "plus") {
-                    adding = true
-                    focused = true
-                }
-                .buttonStyle(.borderless)
-            }
-            if !loose.isEmpty || adding {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Glide also listens for these.").font(.callout).foregroundStyle(.secondary)
-                    Flow {
-                        ForEach(loose) { WordChip(entry: $0) }
-                        if adding { newWord }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card(padding: 16)
-            }
+            SectionTitle("Recent corrections")
             if fixes.isEmpty {
                 EmptyNote("Fix a dictation in any app and it shows up here.")
             } else {
@@ -128,26 +167,6 @@ private struct FixesSection: View {
         }
     }
 
-    private var newWord: some View {
-        TextField("New word", text: $draft)
-            .textFieldStyle(.plain).font(.system(size: 13, weight: .medium))
-            .focused($focused)
-            .frame(width: 120)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .overlay(Capsule().strokeBorder(Tokens.tint.opacity(0.6)))
-            .onSubmit {
-                let word = draft.trimmingCharacters(in: .whitespaces)
-                if !word.isEmpty { app.store.upsert(DictionaryEntry(word: word)) }
-                draft = ""
-                adding = false
-            }
-            .onExitCommand {
-                draft = ""
-                adding = false
-            }
-            .onChange(of: focused) { if !focused, draft.isEmpty { adding = false } }
-            .accessibilityLabel("New word for Glide to listen for")
-    }
 }
 
 /// A word Glide listens for. Hovering offers to forget it.
@@ -160,15 +179,19 @@ private struct WordChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Text(entry.word).font(.system(size: small ? 11 : 13, weight: .medium))
+            Text(entry.word).font(Ghenti.font(small ? 11 : 14, .medium))
+            if !small { Spacer(minLength: 0) }
             if hovering {
                 Button("Forget \(entry.word)", systemImage: "xmark") { forget() }
                     .labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size: 9, weight: .bold))
             }
         }
-        .foregroundStyle(Tokens.tint)
-        .padding(.horizontal, small ? 8 : 10).padding(.vertical, small ? 1 : 4)
-        .background(Capsule().fill(Tokens.tint.opacity(0.1)))
+        .foregroundStyle(small ? Tokens.tint : Tokens.ink)
+        .padding(.horizontal, small ? 8 : 14).padding(.vertical, small ? 2 : 11)
+        .background(small ? Tokens.tint.opacity(0.1) : Tokens.cardFill, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(small ? .clear : Tokens.rule))
+        .contentShape(Rectangle())
+        .contextMenu { Button("Forget word", role: .destructive, action: forget) }
         .onHover { hovering = $0 }
         .help(entry.source == .user ? "Added by you" : entry.heardAs.first.map { "Heard as “\($0)”" } ?? "")
         .accessibilityElement(children: .ignore)
@@ -190,7 +213,7 @@ private struct FixRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(EditMarks.text(for: record)).textSelection(.enabled)
             HStack(spacing: 8) {
-                Text(EditMarks.summary(for: record)).font(.system(.caption, design: .serif)).italic()
+                Text(EditMarks.summary(for: record)).font(Ghenti.font(12))
                 if let name = record.appName { Text(name) }
                 Text(record.time, format: .relative(presentation: .named))
                 Spacer()
@@ -207,41 +230,6 @@ private struct FixRow: View {
     }
 
     private func toggle() { app.setExcluded(record.id, record.excluded != true) }
-}
-
-/// Chips in rows, wrapping at the container's width.
-private struct Flow: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = rows(proposal.width ?? .infinity, subviews)
-        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for row in rows(bounds.width, subviews) {
-            for (index, x) in row.items {
-                subviews[index].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + row.y), proposal: .unspecified)
-            }
-        }
-    }
-
-    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(items: [(Int, CGFloat)], y: CGFloat, width: CGFloat, height: CGFloat)] {
-        var rows: [(items: [(Int, CGFloat)], y: CGFloat, width: CGFloat, height: CGFloat)] = []
-        var items: [(Int, CGFloat)] = [], x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0
-        for (index, subview) in subviews.enumerated() {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                rows.append((items, y, x - spacing, height))
-                (items, x, y, height) = ([], 0, y + height + spacing, 0)
-            }
-            items.append((index, x))
-            x += size.width + spacing
-            height = max(height, size.height)
-        }
-        if !items.isEmpty { rows.append((items, y, x - spacing, height)) }
-        return rows
-    }
 }
 
 /// How often Glide could follow your edits in each app. Terminals and some web apps may not allow it.
