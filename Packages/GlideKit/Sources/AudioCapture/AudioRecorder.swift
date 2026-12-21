@@ -4,13 +4,32 @@
 public final class AudioRecorder: @unchecked Sendable {
     public static let sampleRate = 16_000.0
 
-    private let engine = AVAudioEngine()
+    private static let outFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
+
+    /// Runs every start, stop and restart. Never the queue a device change is reported on: tearing the engine down there can deadlock.
+    private let control = DispatchQueue(label: "Glide microphone", qos: .userInitiated)
+    // The properties down to `lock` are used only on `control`.
+    private let makeEngine: () -> AVAudioEngine
+    /// Kept between recordings, since making one delays the start by a sixth of a second.
+    private var engine: AVAudioEngine?
+    private var recording = false
+    private var chosenMicrophone: String?
+    /// The device `engine` was told to use; nil follows the system default.
+    private var device: AudioDeviceID?
+    private var deviceChange: NSObjectProtocol?
+
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var converter: AVAudioConverter?
     /// Called on the audio thread with the RMS of each buffer.
     public var onLevel: (@Sendable (Float) -> Void)?
 
-    public init() {}
+    public convenience init() { self.init(makeEngine: AVAudioEngine.init) }
+
+    init(makeEngine: @escaping () -> AVAudioEngine) { self.makeEngine = makeEngine }
+
+    var isRunning: Bool { control.sync { engine?.isRunning ?? false } }
 
     public static func requestPermission() async -> Bool {
         await AVCaptureDevice.requestAccess(for: .audio)
@@ -32,34 +51,83 @@ public final class AudioRecorder: @unchecked Sendable {
     }
 
     public func start() throws {
-        lock.withLock { samples.removeAll(keepingCapacity: true) }
-        let input = engine.inputNode
-        if let microphoneID, var device = Self.deviceID(forUID: microphoneID), let unit = input.audioUnit {
-            AudioUnitSetProperty(
-                unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device,
-                UInt32(MemoryLayout<AudioDeviceID>.size))
-        }
-        let inFormat = input.outputFormat(forBus: 0)
-        let outFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false)!
-        guard let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
-            throw CocoaError(.featureUnsupported)
-        }
-        input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in
-            self?.consume(buffer, converter: converter, outFormat: outFormat)
-        }
-        engine.prepare()
-        do { try engine.start() } catch {
-            input.removeTap(onBus: 0)
-            throw error
+        let microphoneID = microphoneID
+        try control.sync {
+            lock.withLock {
+                samples.removeAll(keepingCapacity: true)
+                converter = nil
+            }
+            chosenMicrophone = microphoneID
+            // A kept engine can hold on to a format from before a device change and fail; the second try makes a new one.
+            do { try open() } catch { try open() }
+            recording = true
         }
     }
 
     /// Stops and returns everything recorded since `start`.
     public func stop() -> [Float] {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        control.sync {
+            recording = false
+            close()
+        }
         return lock.withLock { samples }
+    }
+
+    /// Starts the chosen microphone, or the default one if it's gone.
+    private func open() throws {
+        close()
+        let chosen = chosenMicrophone.flatMap(Self.deviceID)
+        // An engine told to use one device can't go back to following the default.
+        if chosen != device { discardEngine() }
+        let engine = engine ?? makeEngine()
+        let input = engine.inputNode
+        if self.engine == nil, var chosen, let unit = input.audioUnit {
+            AudioUnitSetProperty(
+                unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &chosen,
+                UInt32(MemoryLayout<AudioDeviceID>.size))
+        }
+        self.engine = engine
+        device = chosen
+        do {
+            guard AVAudioConverter(from: input.outputFormat(forBus: 0), to: Self.outFormat) != nil else {
+                throw CocoaError(.featureUnsupported)
+            }
+            deviceChange = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+            ) { [weak self, control] _ in control.async { [weak self] in self?.reopen() } }
+            // nil takes the node's current format; a stale one, after AirPods change the input's rate, raises an uncatchable exception.
+            input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in self?.consume(buffer) }
+            engine.prepare()
+            try engine.start()
+        } catch {
+            discardEngine()
+            throw error
+        }
+    }
+
+    private func close() {
+        guard let deviceChange else { return }
+        NotificationCenter.default.removeObserver(deviceChange)
+        self.deviceChange = nil
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+    }
+
+    private func discardEngine() {
+        close()
+        // Outlives any report of a device change still being delivered, which must not be what frees it.
+        control.asyncAfter(deadline: .now() + 1) { [engine] in withExtendedLifetime(engine) {} }
+        engine = nil
+    }
+
+    /// Carries on after a device change, which stops the engine. Choosing a device also reports a change, with the engine still running.
+    private func reopen() {
+        guard recording, engine?.isRunning != true else { return }
+        discardEngine()
+        do { try open() } catch {
+            // The next microphone may not be ready yet, and a stopped engine reports no further changes.
+            control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reopen() }
+        }
     }
 
     private static func deviceID(forUID uid: String) -> AudioDeviceID? {
@@ -76,9 +144,16 @@ public final class AudioRecorder: @unchecked Sendable {
         return status == noErr && device != kAudioObjectUnknown ? device : nil
     }
 
-    func consume(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter, outFormat: AVAudioFormat) {
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * outFormat.sampleRate / buffer.format.sampleRate) + 1
-        guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }
+    func consume(_ buffer: AVAudioPCMBuffer) {
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * Self.sampleRate / buffer.format.sampleRate) + 1
+        guard let out = AVAudioPCMBuffer(pcmFormat: Self.outFormat, frameCapacity: capacity) else { return }
+        let current = lock.withLock {
+            if converter?.inputFormat != buffer.format {
+                converter = AVAudioConverter(from: buffer.format, to: Self.outFormat)
+            }
+            return converter
+        }
+        guard let converter = current else { return }
         nonisolated(unsafe) var fed = false  // the input block runs synchronously inside convert
         converter.convert(to: out, error: nil) { _, status in
             if fed {
