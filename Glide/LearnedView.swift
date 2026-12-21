@@ -273,9 +273,21 @@ extension DictationRecord {
     /// True when at least one span trains something and the user hasn't ruled the record out.
     var teaches: Bool { excluded != true && diff.contains { $0.kind != .rewrite && $0.kind != .addition } }
 
-    var appName: String? {
-        guard let app, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) else { return nil }
-        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    @MainActor var appName: String? { InstalledApp.find(app)?.name }
+}
+
+/// An app's name and icon, kept after the first lookup because each one reads the disk.
+@MainActor enum InstalledApp {
+    private static var found: [String: (name: String, icon: NSImage)] = [:]
+
+    static func find(_ id: String?) -> (name: String, icon: NSImage)? {
+        guard let id else { return nil }
+        if let app = found[id] { return app }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        let app = (name: name, icon: NSWorkspace.shared.icon(forFile: url.path))
+        found[id] = app
+        return app
     }
 }
 

@@ -234,22 +234,32 @@ private struct PrivacyCard: View {
 struct HomeView: View {
     @Environment(AppModel.self) private var app
     @State private var query = ""
+    /// The transcripts being edited. Kept here because a row loses its own state once it scrolls away.
+    @State private var drafts: [UUID: String] = [:]
 
-    private var groups: [(day: Date, records: [DictationRecord])] {
+    /// A dictation and where it sits in its day's card.
+    private struct Entry: Identifiable {
+        let record: DictationRecord
+        let startsDay: Bool
+        var endsDay = true
+        var id: UUID { record.id }
+    }
+
+    private var entries: [Entry] {
         let matching = query.isEmpty ? app.store.records : app.store.records.filter {
             ($0.finalText ?? $0.refinedText).localizedCaseInsensitiveContains(query)
         }
-        let calendar = Calendar.current
-        var result: [(day: Date, records: [DictationRecord])] = []
+        var result: [Entry] = []
         for record in matching {
-            let day = calendar.startOfDay(for: record.time)
-            if result.last?.day == day { result[result.count - 1].records.append(record) } else { result.append((day, [record])) }
+            let sameDay = result.last.map { Calendar.current.isDate($0.record.time, inSameDayAs: record.time) } ?? false
+            if sameDay { result[result.count - 1].endsDay = false }
+            result.append(Entry(record: record, startsDay: !sameDay))
         }
         return result
     }
 
     var body: some View {
-        let groups = groups
+        let entries = entries
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 Headline()
@@ -259,19 +269,23 @@ struct HomeView: View {
                     SectionTitle("History") { SearchPill(query: $query, prompt: "Search dictations") }
                     if app.store.records.isEmpty {
                         EmptyNote("Hold fn in any app and speak. What you say shows up here.")
-                    } else if groups.isEmpty {
+                    } else if entries.isEmpty {
                         EmptyNote("Nothing matches “\(query)”.")
                     }
-                    ForEach(groups, id: \.day) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(Self.title(for: group.day)).font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
-                            VStack(spacing: 0) {
-                                ForEach(group.records) { record in
-                                    HistoryRow(record: record)
-                                    if record.id != group.records.last?.id { Divider().padding(.leading, 92) }
+                    // One flat lazy list: only the rows in view are built, and a stack per day would jump when scrolling back up.
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(entries) { entry in
+                            VStack(alignment: .leading, spacing: 8) {
+                                if entry.startsDay {
+                                    Text(Self.title(for: entry.record.time)).font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
+                                        .padding(.top, entry.id == entries.first?.id ? 0 : 14)
                                 }
+                                HistoryRow(record: entry.record, draft: $drafts[entry.id])
+                                    .overlay(alignment: .bottom) {
+                                        if !entry.endsDay { Divider().padding(.leading, 92) }
+                                    }
+                                    .cardSlice(top: entry.startsDay, bottom: entry.endsDay)
                             }
-                            .card(padding: 6)
                         }
                     }
                 }
@@ -445,26 +459,21 @@ struct SearchPill: View {
 
 private struct HistoryRow: View {
     let record: DictationRecord
+    /// The text being edited; nil when the row is just showing.
+    @Binding var draft: String?
     @Environment(AppModel.self) private var model
     @State private var hovering = false
     @State private var copied = false
-    /// The text being edited; nil when the row is just showing.
-    @State private var draft: String?
     @FocusState private var editing: Bool
 
     private var text: String { record.finalText ?? record.refinedText }
-
-    private var app: (name: String, icon: NSImage)? {
-        guard let id = record.app, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
-        return (FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), NSWorkspace.shared.icon(forFile: url.path))
-    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(record.time, format: .dateTime.hour().minute())
                 .font(Ghenti.font(12)).monospacedDigit().foregroundStyle(Tokens.muted).fixedSize().frame(width: 64, alignment: .leading)
             Group {
-                if let app {
+                if let app = InstalledApp.find(record.app) {
                     Image(nsImage: app.icon).resizable().frame(width: 16, height: 16).help(app.name).accessibilityLabel(app.name)
                 } else {
                     Color.clear.frame(width: 16, height: 16)
@@ -537,6 +546,16 @@ private struct HistoryRow: View {
 }
 
 extension View {
+    /// One row of a card shared by several: the whole card, cut off where the next row carries on.
+    fileprivate func cardSlice(top: Bool, bottom: Bool) -> some View {
+        padding(.horizontal, 6).padding(.top, top ? 6 : 0).padding(.bottom, bottom ? 6 : 0)
+            .background {
+                Color.clear.card(padding: 0)
+                    .padding(.top, top ? 0 : -Tokens.cardRadius).padding(.bottom, bottom ? 0 : -Tokens.cardRadius)
+            }
+            .clipped()
+    }
+
     func pageInsets() -> some View {
         padding(.horizontal, 34).padding(.vertical, 31)
     }
