@@ -95,10 +95,12 @@ public enum Labeller {
     /// When each word of `pasted` was said, or nil for a word the recording doesn't have.
     public static func times(of pasted: String, in heard: [Meeting.Word]) -> [Range<Double>?] {
         let pasted = words(pasted), place = places(of: pasted, in: heard.map(\.text))
-        return pasted.indices.map { i in
-            let range = place(i..<i + 1)
+        let ranges = pasted.indices.map { place($0..<$0 + 1) }
+        return ranges.enumerated().map { i, range in
             guard let first = heard[range].first, let last = heard[range].last, first.start <= last.end else { return nil }
-            return first.start..<last.end
+            // Words written for the same stretch of speech take turns over it.
+            let from = ranges.firstIndex(of: range)!, turns = ranges.lastIndex(of: range)! + 1 - from, turn = (last.end - first.start) / Double(turns)
+            return first.start + turn * Double(i - from)..<first.start + turn * Double(i - from + 1)
         }
     }
 

@@ -315,18 +315,18 @@ enum EditMarks {
         of text: String, changes: [Range<Int>], mark: Color, style: (inout AttributedString, Int) -> Void = { _, _ in }
     ) -> AttributedString {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let isChanged = { (i: Int) in changes.contains { $0.contains(i) } }
         var out = AttributedString()
         for part in excerpts(around: changes.filter { $0.upperBound <= words.count }, of: words.count) {
             if part.lowerBound > 0 { out += AttributedString(out.characters.isEmpty ? "… " : " … ") }
             for i in part {
                 if i > part.lowerBound {
                     var space = AttributedString(" ")
-                    // The mark runs on between the words of one change.
-                    if changes.contains(where: { $0.contains(i) && $0.contains(i - 1) }) { space.swiftUI.backgroundColor = mark }
+                    if isChanged(i), isChanged(i - 1) { space.swiftUI.backgroundColor = mark }
                     out += space
                 }
                 var word = AttributedString(words[i])
-                if changes.contains(where: { $0.contains(i) }) { word.swiftUI.backgroundColor = mark }
+                if isChanged(i) { word.swiftUI.backgroundColor = mark }
                 style(&word, i)
                 out += word
             }

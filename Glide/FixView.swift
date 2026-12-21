@@ -64,7 +64,7 @@ struct FixRow: View {
                 Button("Edit") { draft = FixDraft(id: record.id, said: Labeller.likelySaid(record), final: record.finalText ?? record.refinedText) }
                 Button(record.excluded == true ? "Learn From It" : "Not a Fix") { app.setExcluded(record.id, record.excluded != true) }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).font(.callout).foregroundStyle(Tokens.ink)
             if doubt != nil { Button("Looks Right") { app.confirm(record.id) } }
         }
         .font(.caption).foregroundStyle(.secondary).lineLimit(1)

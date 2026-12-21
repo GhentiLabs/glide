@@ -185,5 +185,7 @@ import Testing
         let times = Labeller.times(of: "Send the PyTorch notes.", in: heard)
         #expect(times == [0..<0.5, 2..<2.5, 3..<4.5, 5..<5.5])
         #expect(Labeller.times(of: "Send it.", in: []) == [nil, nil])
+        // Two words written for one that was said split its time.
+        #expect(Labeller.times(of: "to cooper netties", in: [Meeting.Word("to", 0, 1), Meeting.Word("Kubernetes", 1, 3)]) == [0..<1, 1..<2, 2..<3])
     }
 }
