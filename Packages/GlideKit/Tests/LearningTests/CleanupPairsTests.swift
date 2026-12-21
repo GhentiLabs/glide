@@ -40,6 +40,15 @@ import Testing
         #expect(pairs.filter(\.heldOut).count == 1)
     }
 
+    @Test func onlyANewOrRefixedCorrectionHasANewFingerprint() {
+        let kept = record("Ship it on Friday.", pasted: "Ship it on Friday.", final: nil, at: 100)
+        let before = Labeller.cleanupPairs(from: corrections(5) + [kept], isMisspelled: { _ in false })
+        #expect(before.filter(\.corrected).count == 5)
+        let first = before[0]
+        #expect(Labeller.fingerprint(first.id, target: first.target) != Labeller.fingerprint(first.id, target: first.target + "!"))
+        #expect(Labeller.fingerprint(first.id, target: first.target) != Labeller.fingerprint(kept.id, target: first.target))
+    }
+
     @Test func tooFewCorrectionsTrainNothing() {
         #expect(Labeller.cleanupPairs(from: corrections(4), isMisspelled: { _ in false }).isEmpty)
     }

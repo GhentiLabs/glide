@@ -64,11 +64,11 @@ struct TrainerTests {
             Issue.record("An unscheduled shouldDefer call crashes Train Now")
             return true
         }
-        #expect(!Cleaner.shouldStopTraining(automatic: false, externalPower: { true }, shouldDefer: inactiveScheduler))
-        #expect(!Cleaner.shouldStopTraining(automatic: false, externalPower: { false }, shouldDefer: inactiveScheduler))
-        #expect(Cleaner.shouldStopTraining(automatic: true, externalPower: { true }, shouldDefer: { true }))
-        #expect(Cleaner.shouldStopTraining(automatic: true, externalPower: { false }, shouldDefer: { false }))
-        #expect(!Cleaner.shouldStopTraining(automatic: true, externalPower: { true }, shouldDefer: { false }))
+        #expect(Cleaner.stopReason(automatic: false, externalPower: { true }, shouldDefer: inactiveScheduler) == nil)
+        #expect(Cleaner.stopReason(automatic: false, externalPower: { false }, shouldDefer: inactiveScheduler) == nil)
+        #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { true }) == .macNeeded)
+        #expect(Cleaner.stopReason(automatic: true, externalPower: { false }, shouldDefer: { false }) == .unplugged)
+        #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { false }) == nil)
     }
 }
 
@@ -143,7 +143,7 @@ struct LearningTests {
         let started = Date()
         // One fix that contradicts every other: training should single it out.
         let odd = Cleaner.Pair(input: "um tell priya the deck is ready", target: "TELL PRIYA THE DECK IS READY!!!", id: UUID())
-        let report = try #require(await cleaner.learn(from: [odd] + Self.pairs, shouldStop: { false }))
+        let report = try await cleaner.learn(from: [odd] + Self.pairs, shouldStop: { nil }).get()
         print("""
             learned in \(Int(Date().timeIntervalSince(started))) s: held-out edits \(report.before) → \(report.after), \
             training loss \(report.epochLosses), held-out loss \(report.heldOutLossBefore) → \(report.heldOutLossAfter), \

@@ -8,8 +8,10 @@ import SwiftUI
 struct TrainingRun: Codable, Identifiable {
     let start: Date
     let seconds: Double
-    /// Nil when the run stopped early because the Mac was needed, or failed. Nothing changed then.
+    /// Nil when the run stopped early or failed. Nothing changed then.
     let report: Cleaner.Report?
+    /// Why it stopped. Older runs didn't record it.
+    var stop: Cleaner.Stop?
     var id: Date { start }
 }
 
@@ -17,6 +19,7 @@ struct TrainingRun: Codable, Identifiable {
 struct TrainingView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("learnFromEdits") private var learn = true
+    @State private var showSchedule = false
 
     var body: some View {
         let isMisspelled = { !AppModel.isCommonWord($0) }
@@ -30,23 +33,18 @@ struct TrainingView: View {
                     headline
                 }
                 facts(examples: examples)
-                HStack(spacing: 20) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Automatic training").font(Ghenti.font(15, .medium))
-                        Text("Glide waits for external power and \(Labeller.minimumCorrections) new corrections. It trains at most once every three days.")
-                            .font(Ghenti.font(13)).foregroundStyle(Tokens.muted).fixedSize(horizontal: false, vertical: true)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    ZStack {
-                        SoundRibbon()
-                        Image(systemName: "bolt.fill").font(.system(size: 21)).foregroundStyle(Tokens.tint)
-                            .frame(width: 46, height: 46).background(Tokens.cardFill, in: Circle())
-                            .shadow(color: .black.opacity(0.09), radius: 7, y: 3)
-                    }.frame(width: 135, height: 70).accessibilityHidden(true)
-                }.padding(20).background(Tokens.well, in: RoundedRectangle(cornerRadius: 16))
                 if !flagged.isEmpty || !words.isEmpty { ReviewSection(words: words, flagged: flagged) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
+                        if let note = app.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
+                        Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
+                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
+                            .popover(isPresented: $showSchedule, arrowEdge: .top) {
+                                Text("Glide trains by itself on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days.")
+                                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    .frame(width: 260, alignment: .leading).padding(16)
+                            }
                         Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
                             .buttonStyle(GlideButton())
                             .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
@@ -57,10 +55,19 @@ struct TrainingView: View {
                             ? "Training starts after you fix punctuation, fillers or formatting in \(Labeller.minimumCorrections) dictations."
                             : "Automatic training waits for idle time on external power.")
                     } else {
+                        // Only the newest run is worth a row when it stopped; older ones share a line.
+                        let shown = app.trainingRuns.filter { $0.report != nil || $0.id == app.trainingRuns.first?.id }
+                        let stopped = app.trainingRuns.count - shown.count
                         VStack(spacing: 0) {
-                            ForEach(app.trainingRuns) { run in
+                            ForEach(shown) { run in
                                 RunRow(run: run)
-                                if run.id != app.trainingRuns.last?.id { Divider().padding(.leading, 12) }
+                                if run.id != shown.last?.id || stopped > 0 { Divider().padding(.leading, 12) }
+                            }
+                            if stopped > 0 {
+                                Text("\(stopped) earlier \(stopped == 1 ? "run" : "runs") stopped early")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 12).padding(.vertical, 10)
                             }
                         }
                         .card(padding: 6)
@@ -82,7 +89,7 @@ struct TrainingView: View {
             } else if app.isTraining {
                 Text("Training now")
                 ProgressView().controlSize(.small)
-            } else if let last = app.trainingRuns.first {
+            } else if let last = app.trainingRuns.first(where: { $0.report != nil }) {
                 Text("Last trained \(last.start, format: .relative(presentation: .named))")
             } else {
                 Text("Not trained yet")
@@ -359,7 +366,15 @@ private struct RunRow: View {
 
     private var detail: String {
         let minutes = Duration.seconds(run.seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2))
-        guard let report = run.report else { return "Stopped early or hit an error, so nothing changed. \(minutes)" }
+        guard let report = run.report else {
+            let reason = switch run.stop {
+            case .unplugged: "The Mac left external power"
+            case .macNeeded: "macOS needed the Mac"
+            case .failed: "Training hit an error"
+            case nil: "Stopped early or hit an error"
+            }
+            return "\(reason), so nothing changed. \(minutes)"
+        }
         let loss = { (x: Float) in x.formatted(.number.precision(.fractionLength(2))) }
         return "Trained on \(report.trained), tested on \(report.heldOut). Fixes \(report.before) → \(report.after), "
             + "held-out loss \(loss(report.heldOutLossBefore)) → \(loss(report.heldOutLossAfter)). \(minutes)"

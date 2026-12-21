@@ -41,9 +41,11 @@ struct MeetingsView: View {
                             Button("Export local transcripts…", systemImage: "square.and.arrow.up") { app.exportMeetings() }
                                 .disabled(!app.meetings.meetings.contains { $0.transcribed != nil })
                         } label: {
-                            Image(systemName: "ellipsis").frame(width: 32, height: 32).background(Tokens.well, in: Circle())
+                            Image(systemName: "ellipsis")
                         }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Meeting options")
+                        // A borderless menu drops its label's frame and background, which left only the dots.
+                        .menuStyle(.button).buttonStyle(CircleButton()).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("Meeting options").help("Meeting options")
                         Button("New meeting", systemImage: "plus") { showGuide = true }
                             .buttonStyle(GlideButton()).disabled(app.meeting != nil)
                     }

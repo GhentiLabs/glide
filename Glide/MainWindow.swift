@@ -569,6 +569,20 @@ struct GlideButton: ButtonStyle {
     }
 }
 
+/// An outlined circle around a symbol, for a menu or action beside a GlideButton.
+struct CircleButton: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 15, weight: .semibold)).foregroundStyle(Tokens.ink)
+            .frame(width: 33, height: 33)
+            .background(hovering || configuration.isPressed ? Tokens.well : Tokens.cardFill, in: Circle())
+            .overlay(Circle().strokeBorder(Tokens.ink.opacity(hovering ? 0.45 : 0.25)))
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+    }
+}
+
 struct PageTabs: View {
     let first: String
     let second: String
