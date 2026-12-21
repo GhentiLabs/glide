@@ -23,6 +23,7 @@ struct GlideApp: App {
         .defaultSize(width: 1040, height: 730)
         .commands {
             CommandGroup(after: .appInfo) {
+                UpdateMenuItem().environment(updates)
                 Button("Export Crash Reports…") { CrashReports.export() }
             }
         }
@@ -135,11 +136,7 @@ private struct MenuBarMenu: View {
         if !app.isSetupDone { Button("Set Up Glide…") { app.open("setup") } }
         Button("Open Glide") { app.open("main") }
         Button("Settings…") { app.open("settings") }.keyboardShortcut(",")
-        if let version = updates.ready {
-            Button("Restart to Update to \(version)") { updates.installNow() }
-        } else {
-            Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
-        }
+        UpdateMenuItem()
         Divider()
         Button("Quit Glide") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }

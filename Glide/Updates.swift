@@ -2,7 +2,7 @@ import GlideCore
 import Sparkle
 import SwiftUI
 
-/// Sparkle checks the release feed daily and downloads a newer Glide in the background, verifying its signature.
+/// Sparkle checks the release feed hourly and downloads a newer Glide in the background, verifying its signature.
 /// Once it's ready, the sidebar offers a one-click restart into it; without the click it installs when Glide quits.
 @MainActor @Observable
 final class Updates: NSObject, SPUUpdaterDelegate {
@@ -39,6 +39,19 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     #else
     private static let isDebug = false
     #endif
+}
+
+/// In the menu bar menu and the app's own menu, since macOS hides menu bar icons that don't fit.
+struct UpdateMenuItem: View {
+    @Environment(Updates.self) private var updates
+
+    var body: some View {
+        if let version = updates.ready {
+            Button("Restart to Update to \(version)") { updates.installNow() }
+        } else {
+            Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
+        }
+    }
 }
 
 /// Bottom left of the sidebar, above the account, while an update is ready.
