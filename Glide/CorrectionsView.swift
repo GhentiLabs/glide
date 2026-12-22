@@ -578,7 +578,7 @@ private struct ChangeRow: View {
                     .font(Ghenti.font(12, .medium)).foregroundStyle(selected ? Tokens.ink : Tokens.muted)
                     .frame(width: 100, height: 27)
                     .background {
-                        if selected { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x46464E)).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
+                        if selected { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x5A5A64)).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
                     }
                     .contentShape(Capsule())
                 }
