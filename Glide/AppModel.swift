@@ -83,7 +83,7 @@ final class AppModel {
 
     @ObservationIgnored private lazy var barPanel = BarPanel(model: bar)
     @ObservationIgnored private let recorder = AudioRecorder()
-    @ObservationIgnored let recognizer = SpeechRecognizer()
+    @ObservationIgnored let recognizer = SpeechRecognizer(isCommonWord: { await AppModel.isCommonWord($0) })
     @ObservationIgnored private let cleaner = Cleaner()
     /// Lets macOS pick an idle time each day to tune the cleanup model on the user's corrections.
     @ObservationIgnored private let nightly = NSBackgroundActivityScheduler(identifier: "com.ghentilabs.glide.cleanup-learning")
