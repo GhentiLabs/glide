@@ -293,33 +293,27 @@ private struct OpenCorrection: View {
         }
     }
 
+    /// The change to point out in the text and the recording. With only one, there's nothing to tell apart.
+    private var marked: Int? { record.diff.count > 1 && record.excluded != true ? change : nil }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             header
-            if let question {
-                Label { Text(question) } icon: { Image(systemName: "questionmark.circle.fill").foregroundStyle(Tokens.tint) }
-                    .font(Ghenti.font(13))
-            }
-            if draft == nil {
-                Transcript(record: record, playable: app.audio.has(record.id)).frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                editor
-            }
             if app.audio.has(record.id) {
-                PlayerBar(record: record)
+                PlayerBar(record: record, marked: marked, showsKey: draft == nil)
             } else {
                 Text("No recording was kept for this one.").font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
             }
             if draft == nil {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(record.diff.indices, id: \.self) { i in
-                        ChangeRow(record: record, index: i, active: i == change && record.excluded != true) {
-                            change = i
-                            choose($0, i)
-                        }
-                    }
+                HStack(alignment: .firstTextBaseline, spacing: 18) {
+                    Transcript(record: record, marked: marked, playable: app.audio.has(record.id)).frame(maxWidth: .infinity, alignment: .leading)
+                    editButton
                 }
-                .opacity(record.excluded == true ? 0.45 : 1).disabled(record.excluded == true)
+                Divider()
+                changes
+                Divider()
+            } else {
+                editor
             }
             footer
         }
@@ -342,9 +336,54 @@ private struct OpenCorrection: View {
         .font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
     }
 
-    /// Return saves, Escape cancels.
+    private var editButton: some View {
+        Button {
+            draft = record.finalText ?? record.refinedText
+            editing = true
+        } label: {
+            Label("Edit Text", systemImage: "pencil").font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.ink)
+                .padding(.horizontal, 11).frame(height: 28)
+                .overlay(Capsule(style: .circular).strokeBorder(Tokens.ink.opacity(0.25)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).fixedSize()
+    }
+
+    private var changes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let question {
+                Label { Text(question) } icon: { Image(systemName: "questionmark.circle.fill").foregroundStyle(Tokens.tint) }
+                    .font(Ghenti.font(13))
+            } else {
+                Text("Why did it change?").font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
+            }
+            VStack(spacing: 2) {
+                ForEach(record.diff.indices, id: \.self) { i in
+                    ChangeRow(record: record, index: i, active: i == change && record.excluded != true, marked: i == marked, pick: { change = i }) {
+                        change = i
+                        choose($0, i)
+                    }
+                }
+            }
+            // Takes back the rows' own padding, so their text lines up with everything else.
+            .padding(.horizontal, -ChangeRow.inset.width).padding(.bottom, -ChangeRow.inset.height)
+            .opacity(record.excluded == true ? 0.45 : 1).disabled(record.excluded == true)
+        }
+    }
+
+    /// What Glide wrote stays in view, since the field only has what it was changed to.
     private var editor: some View {
-        TextField("Text", text: Binding(get: { draft ?? "" }, set: { draft = $0 }), selection: $selection, axis: .vertical)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Glide wrote").font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
+            Text(record.refinedText).font(Ghenti.font(15)).lineSpacing(5).foregroundStyle(Tokens.muted).padding(.bottom, 8)
+            Text("It should say").font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
+            field
+        }
+    }
+
+    /// Return saves, Escape cancels.
+    private var field: some View {
+        TextField("It should say", text: Binding(get: { draft ?? "" }, set: { draft = $0 }), selection: $selection, axis: .vertical)
             .textFieldStyle(.plain).labelsHidden().font(Ghenti.font(15)).focused($editing)
             .onSubmit(save).onExitCommand { draft = nil }
             // A field selects everything when it gets focus, and then one key would replace the whole text.
@@ -362,10 +401,6 @@ private struct OpenCorrection: View {
                 Button("Save", action: save).buttonStyle(GlideButton())
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
-                Button("Edit Text", systemImage: "pencil") {
-                    draft = record.finalText ?? record.refinedText
-                    editing = true
-                }
                 Button(action: ignore) {
                     HStack(spacing: 6) { Text(record.excluded == true ? "Use This Again" : "Don't Use This"); Keycap("⌫", size: 10) }
                 }
@@ -390,11 +425,12 @@ private struct OpenCorrection: View {
 /// Its own view, so a word going by redraws only this text. Not selectable, because a selection takes the keys from the page.
 private struct Transcript: View {
     let record: DictationRecord
+    let marked: Int?
     let playable: Bool
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Text(EditMarks.transcript(of: record, saying: app.player.playing == record.id ? app.player.word : nil, playable: playable))
+        Text(EditMarks.transcript(of: record, marking: marked, saying: app.player.playing == record.id ? app.player.word : nil, playable: playable))
             .font(Ghenti.font(15)).lineSpacing(5).tint(Tokens.ink)
             .environment(\.openURL, OpenURLAction { url in
                 guard let word = EditMarks.word(in: url) else { return .systemAction }
@@ -408,34 +444,38 @@ private struct Transcript: View {
 /// Play, a waveform with the changed words marked, and speed. Clicking or dragging the waveform plays from there.
 private struct PlayerBar: View {
     let record: DictationRecord
+    let marked: Int?
+    /// Space types in the text while it's being edited.
+    let showsKey: Bool
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let player = app.player, playing = player.playing == record.id
         HStack(spacing: 12) {
             Button { player.toggle(record) } label: {
-                Image(systemName: playing ? "stop.fill" : "play.fill").font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Tokens.canvas).frame(width: 34, height: 34).background(Circle().fill(Tokens.tint))
+                Image(systemName: playing ? "stop.fill" : "play.fill").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Tokens.canvas).frame(width: 30, height: 30).background(Circle().fill(Tokens.tint))
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain).accessibilityLabel(playing ? "Stop" : "Play what changed").help("Play what changed")
-            Waveform(record: record)
+            if showsKey { Keycap("space", size: 10).foregroundStyle(Tokens.muted) }
+            Waveform(record: record, marked: marked)
             Button(player.slower ? "0.7×" : "1×") { player.slower.toggle() }
-                .buttonStyle(.borderless).font(Ghenti.font(12, .medium)).monospacedDigit().frame(width: 32)
+                .buttonStyle(.borderless).font(Ghenti.font(12, .medium)).monospacedDigit().frame(width: 32, alignment: .trailing)
                 .foregroundStyle(player.slower ? Tokens.tint : Tokens.muted).accessibilityLabel("Speed").accessibilityValue(player.slower ? "0.7×" : "1×")
-            Keycap("space", size: 10).foregroundStyle(Tokens.muted)
         }
     }
 }
 
 private struct Waveform: View {
     let record: DictationRecord
+    let marked: Int?
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let player = app.player, track = player.tracks[record.id]
         let at = player.playing == record.id ? player.position : nil
-        let marks = record.diff.compactMap { span in track?.time(of: span.pastedWords) }
+        let marks = record.diff.map { span in track?.time(of: span.pastedWords) }
         GeometryReader { space in
             Canvas { ctx, size in
                 guard let track else { return }
@@ -443,10 +483,10 @@ private struct Waveform: View {
                 for (i, level) in track.levels.enumerated() {
                     let x = (CGFloat(i) + 0.5) * step, time = (Double(i) + 0.5) / Double(track.levels.count) * track.duration
                     let height = max(2.5, CGFloat(level) * size.height)
-                    let changed = marks.contains { $0.contains(time) }, played = at.map { time <= $0 } ?? false
+                    let change = marks.firstIndex { $0?.contains(time) == true }, played = at.map { time <= $0 } ?? false
                     ctx.fill(
                         Path(roundedRect: CGRect(x: x - step * 0.32, y: (size.height - height) / 2, width: step * 0.64, height: height), cornerRadius: step * 0.32),
-                        with: .color(changed ? Tokens.tint : Tokens.ink.opacity(played ? 0.75 : 0.28)))
+                        with: .color(change != nil ? Tokens.tint.opacity(marked == nil || change == marked ? 1 : 0.4) : Tokens.ink.opacity(played ? 0.75 : 0.28)))
                 }
                 if let at {
                     ctx.fill(Path(CGRect(x: size.width * at / track.duration - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(Tokens.ink))
@@ -458,7 +498,7 @@ private struct Waveform: View {
                 player.play(record, from: track.duration * min(max(drag.location.x / space.size.width, 0), 0.98))
             })
         }
-        .frame(height: 34)
+        .frame(height: 30)
         .accessibilityElement().accessibilityLabel("Recording")
         .accessibilityValue(track.map { "\(Int($0.duration.rounded())) seconds" } ?? "")
     }
@@ -470,9 +510,13 @@ private struct ChangeRow: View {
     let index: Int
     /// The number keys choose for this one.
     let active: Bool
+    /// It's also marked in the text, to tell it from the others.
+    let marked: Bool
+    let pick: () -> Void
     let choose: (EditSpan.Cause) -> Void
     @Environment(AppModel.self) private var app
 
+    static let inset = CGSize(width: 10, height: 7)
     private var span: EditSpan { record.diff[index] }
 
     private var effect: String {
@@ -492,15 +536,20 @@ private struct ChangeRow: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                what.frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 16) {
+                // A set width, so a long change doesn't put its answers somewhere else than the others.
+                what.frame(idealWidth: 170, maxWidth: .infinity, alignment: .leading)
                 why
             }
             VStack(alignment: .leading, spacing: 8) {
                 what
                 why
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, Self.inset.width).padding(.vertical, Self.inset.height)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Tokens.ink.opacity(marked ? 0.05 : 0)))
+        .contentShape(Rectangle()).onTapGesture(perform: pick)
         .accessibilityElement(children: .contain).accessibilityLabel("\(span.before) to \(span.after)")
     }
 
@@ -509,11 +558,11 @@ private struct ChangeRow: View {
             HStack(spacing: 6) {
                 if !span.before.isEmpty { Text(span.before).strikethrough().foregroundStyle(Tokens.muted) }
                 if !span.before.isEmpty, !span.after.isEmpty { Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tokens.muted) }
-                Text(span.after.isEmpty ? "removed" : span.after)
-                    .foregroundStyle(span.after.isEmpty ? Tokens.muted : Tokens.ink)
+                if !span.after.isEmpty { Text(span.after).foregroundStyle(Tokens.ink) }
             }
-            .font(Ghenti.font(14, .medium)).lineLimit(2)
-            Text(effect).font(Ghenti.font(12)).foregroundStyle(span.cause == nil ? Tokens.tint : Tokens.muted)
+            .font(Ghenti.font(14, .medium)).lineLimit(1).truncationMode(.middle)
+            Text((span.after.isEmpty ? "Removed · " : span.before.isEmpty ? "Added · " : "") + effect)
+                .font(Ghenti.font(12)).foregroundStyle(span.cause == nil ? Tokens.tint : Tokens.muted)
         }
     }
 
@@ -524,11 +573,10 @@ private struct ChangeRow: View {
                 Button { choose(cause) } label: {
                     HStack(spacing: 5) {
                         Text(cause.title)
-                        // Always takes its room, so every row's answers line up.
-                        Keycap("\(number + 1)", size: 9).foregroundStyle(Tokens.muted).opacity(active ? 1 : 0).accessibilityHidden(true)
+                        if active { Keycap("\(number + 1)", size: 9).foregroundStyle(Tokens.muted).accessibilityHidden(true) }
                     }
                     .font(Ghenti.font(12, .medium)).foregroundStyle(selected ? Tokens.ink : Tokens.muted)
-                    .padding(.horizontal, 10).frame(height: 27)
+                    .frame(width: 100, height: 27)
                     .background {
                         if selected { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x46464E)).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
                     }

@@ -232,32 +232,35 @@ extension DictationRecord {
 /// Draws an edit on the text: removed words struck through, replacements dotted underneath, added words underlined.
 enum EditMarks {
     private enum Mark { case kept, removed, replaced, added }
-    /// A word, how the edit left it, and its place in the text Glide wrote if it has one.
-    private typealias Piece = (text: String, mark: Mark, index: Int?)
+    /// A word, how the edit left it, its place in the text Glide wrote if it has one, and the change it's part of.
+    private typealias Piece = (text: String, mark: Mark, index: Int?, change: Int?)
 
     private static func pieces(of record: DictationRecord) -> [Piece] {
         let pasted = record.refinedText.split(whereSeparator: \.isWhitespace).map(String.init)
         let kept = (record.finalText ?? record.refinedText).split(whereSeparator: \.isWhitespace).map(String.init)
         var pieces: [Piece] = [], p = 0
-        for span in record.diff.sorted(by: { $0.pastedWords.lowerBound < $1.pastedWords.lowerBound })
+        for (change, span) in record.diff.enumerated().sorted(by: { $0.element.pastedWords.lowerBound < $1.element.pastedWords.lowerBound })
         where span.pastedWords.upperBound <= pasted.count && span.finalWords.upperBound <= kept.count {
-            pieces += (p..<max(p, span.pastedWords.lowerBound)).map { (pasted[$0], .kept, $0) }
-            pieces += span.pastedWords.map { (pasted[$0], .removed, $0) }
-            pieces += span.finalWords.map { (kept[$0], span.pastedWords.isEmpty ? .added : .replaced, nil) }
+            pieces += (p..<max(p, span.pastedWords.lowerBound)).map { (pasted[$0], .kept, $0, nil) }
+            pieces += span.pastedWords.map { (pasted[$0], .removed, $0, change) }
+            pieces += span.finalWords.map { (kept[$0], span.pastedWords.isEmpty ? .added : .replaced, nil, change) }
             p = max(p, span.pastedWords.upperBound)
         }
-        return pieces + (min(p, pasted.count)..<pasted.count).map { (pasted[$0], .kept, $0) }
+        return pieces + (min(p, pasted.count)..<pasted.count).map { (pasted[$0], .kept, $0, nil) }
     }
 
     private static func draw(_ pieces: some Collection<Piece>, _ style: (inout AttributedString, Piece) -> Void = { _, _ in }) -> AttributedString {
-        var out = AttributedString(), last: Mark?
+        var out = AttributedString(), last: Piece?
+        func add(_ piece: Piece) {
+            var text = marked(piece.text, piece.mark)
+            style(&text, piece)
+            out += text
+        }
         for piece in pieces {
             // The mark runs on between words of one change, and starts on the word.
-            if let last { out += marked(" ", last == piece.mark ? last : .kept) }
-            var word = marked(piece.text, piece.mark)
-            style(&word, piece)
-            out += word
-            last = piece.mark
+            if let last { add((" ", last.mark == piece.mark ? last.mark : .kept, nil, last.change == piece.change ? last.change : nil)) }
+            add(piece)
+            last = piece
         }
         return out
     }
@@ -292,9 +295,10 @@ enum EditMarks {
         return out
     }
 
-    /// The whole dictation, with the word being said marked. Each word Glide wrote is a link that `word(in:)` reads.
-    static func transcript(of record: DictationRecord, saying: Int?, playable: Bool) -> AttributedString {
+    /// The whole dictation, with one change and the word being said marked. Each word Glide wrote is a link that `word(in:)` reads.
+    static func transcript(of record: DictationRecord, marking change: Int?, saying: Int?, playable: Bool) -> AttributedString {
         draw(pieces(of: record)) { word, piece in
+            if let change, piece.change == change { word.swiftUI.backgroundColor = Tokens.tint.opacity(0.12) }
             guard let index = piece.index else { return }
             if playable { word.link = URL(string: "glide-word:\(index)") }
             if index == saying { word.swiftUI.backgroundColor = Tokens.tint.opacity(0.3) }
