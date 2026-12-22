@@ -501,6 +501,9 @@ private struct MeetingPanel: View {
 /// What has been said so far, newest at the bottom.
 private struct LiveTranscript: View {
     @Environment(AppModel.self) private var app
+    @State private var position = ScrollPosition(edge: .bottom)
+    /// Follows new lines until the user scrolls up to read, and again once they're back at the bottom.
+    @State private var follows = true
 
     var body: some View {
         let lines = app.liveLines, isCall = app.meeting?.meeting.title == nil
@@ -526,8 +529,12 @@ private struct LiveTranscript: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8)
         }
-        // Follows new lines unless the user has scrolled up to read. A few lines start at the top.
-        .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: [CGFloat].self) { [$0.contentSize.height, $0.visibleRect.maxY] } action: { old, new in
+            // A new line also leaves the bottom out of view, but that isn't the user scrolling.
+            if old[0] == new[0] { follows = new[1] > new[0] - 30 }
+        }
+        .onChange(of: lines) { if follows { position.scrollTo(edge: .bottom) } }
         .accessibilityLabel("Live transcript")
     }
 }
