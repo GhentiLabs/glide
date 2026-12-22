@@ -41,6 +41,7 @@ UNSAID = re.compile(r"[{}<>=;\\|`#@()\[\]\"*_~^/]|https?:|\w+\.\w+\(|\b[A-Z]{6,}
 RULE_PAIRS = 200_000
 NEARBY = 0.12
 KNOWN = 0.10
+ENOUGH = 16_000  # pairs of a teacher-made kind
 LONGEST = 150  # words; the app passes much longer dictations through
 LEADS = ["Never mind,", "Actually,", "Sorry,", "Wait,", "No,", "Oh,", "Okay,", "Okay, so", "Yeah,", "Also,", "No wait,", "Oh wait,"]
 HEADERS = ["Subject: {}\n\n{}", "{}\n{}", "To: {}\n{}", "New message from {}\n{}", "Re: {}\n\n{}", "{}", "# {}\n{}", "Reply to {}: {}"]
@@ -276,13 +277,15 @@ def misheard_pairs(texts: Texts, heard: Path, rng: random.Random):
 
 
 def teacher_pairs(texts: Texts, rewrites: list[Path], rng: random.Random):
-    for r in (json.loads(line) for path in rewrites for line in path.open()):
-        if r["mode"] in ("ramble", "message") or r["why"] or reject(r["mode"], r["text"], r["out"]):  # rules may be stricter since
-            continue
-        if r["mode"] == "clean":
-            yield r["text"], r["out"], "yodas_granary", "cc-by-3.0", "speech", None
-        else:
-            yield texts.say(r["text"], rng), r["out"], "teacher", "apache-2.0", r["mode"], r["mode"]
+    rows = [r for path in rewrites for r in map(json.loads, path.open())
+            if r["mode"] not in ("ramble", "message") and not r["why"] and not reject(r["mode"], r["text"], r["out"])]  # rules may be stricter since
+    count = Counter(r["mode"] for r in rows)
+    for r in rows:
+        for _ in range(max(1, min(4, ENOUGH // count[r["mode"]]))):  # a small run has few, so each is said several ways
+            if r["mode"] == "clean":
+                yield r["text"], r["out"], "yodas_granary", "cc-by-3.0", "speech", None
+            else:
+                yield texts.say(r["text"], rng), r["out"], "teacher", "apache-2.0", r["mode"], r["mode"]
 
 
 def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng: random.Random):
