@@ -24,8 +24,8 @@ struct TrainingView: View {
     var body: some View {
         let isMisspelled = { !AppModel.isCommonWord($0) }
         let examples = Labeller.cleanupPairs(from: app.store.records, isMisspelled: isMisspelled).count
-        let flagged = app.store.records.compactMap { record in Labeller.doubt(record, isMisspelled: isMisspelled).map { (record, $0) } }
-        let words = app.store.dictionary.compactMap { entry in Labeller.doubt(entry, isCommonWord: AppModel.isCommonWord).map { (entry, $0) } }
+        let waiting = app.store.records.filter { Labeller.doubt($0, isMisspelled: isMisspelled) != nil }.count
+            + app.store.dictionary.filter { Labeller.doubt($0, isCommonWord: AppModel.isCommonWord) != nil }.count
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
@@ -33,7 +33,7 @@ struct TrainingView: View {
                     headline
                 }
                 facts(examples: examples)
-                if !flagged.isEmpty || !words.isEmpty { ReviewSection(words: words, flagged: flagged) }
+                if waiting > 0 { ReviewCard(count: waiting) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
@@ -121,33 +121,30 @@ extension Cleaner.Report {
     var gain: Double { before == 0 ? 0 : Double(before - after) / Double(before) }
 }
 
-/// Learned words and fixes Glide has doubts about: not boosted, and kept out of training, until the user decides.
-private struct ReviewSection: View {
-    let words: [(entry: DictionaryEntry, doubt: Labeller.WordDoubt)]
-    let flagged: [(record: DictationRecord, doubt: Labeller.Doubt)]
-    @State private var draft: FixDraft?
+/// How many learned words and corrections wait for the user. Corrections is where they're answered.
+private struct ReviewCard: View {
+    let count: Int
+    @Environment(AppModel.self) private var app
+    @AppStorage("mainSection") private var section = MainWindow.Section.training
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionTitle("Check these") {
-                Text("Paused until you decide").font(.callout).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            Text(count, format: .number).font(Ghenti.font(20, .medium)).monospacedDigit()
+            Text("\(count == 1 ? "correction is" : "corrections are") paused until you check \(count == 1 ? "it" : "them")")
+                .font(Ghenti.font(13)).foregroundStyle(Tokens.muted)
+            Spacer()
+            Button("Check") {
+                app.showsCorrections = true
+                section = .learned
             }
-            VStack(spacing: 0) {
-                ForEach(words, id: \.entry.id) { item in
-                    WordReviewRow(entry: item.entry, doubt: item.doubt)
-                    if item.entry.id != words.last?.entry.id || !flagged.isEmpty { Divider().padding(.leading, 12) }
-                }
-                ForEach(flagged, id: \.record.id) { item in
-                    FixRow(record: item.record, doubt: item.doubt, draft: $draft)
-                    if item.record.id != flagged.last?.record.id { Divider().padding(.leading, 12) }
-                }
-            }
-            .card(padding: 6)
+            .buttonStyle(GlideButton())
         }
+        .card(padding: 14)
     }
 }
 
-private struct WordReviewRow: View {
+/// A learned word Glide has doubts about: not boosted until the user decides.
+struct WordReviewRow: View {
     let entry: DictionaryEntry
     let doubt: Labeller.WordDoubt
     @Environment(AppModel.self) private var app
@@ -165,7 +162,10 @@ private struct WordReviewRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
-            PlayButton(record: record, playable: record.map { app.audio.has($0.id) } ?? false)
+            if let record, app.audio.has(record.id) {
+                Button("Play", systemImage: app.player.playing == record.id ? "stop.fill" : "play.fill") { app.player.toggle(record) }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.tint)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(entry.word).font(.body.weight(.semibold)).foregroundStyle(Tokens.tint)

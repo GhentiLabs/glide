@@ -36,6 +36,8 @@ final class AppModel {
     var installingDownloader = false
     let account: Account
     let bar = BarModel()
+    /// Which tab of Dictionary is open, so Training can send the user to Corrections.
+    var showsCorrections = false
     @ObservationIgnored private(set) lazy var player = RecordingPlayer(audio: audio, recognizer: recognizer)
     /// 0...1 while the model downloads or loads; nil once it is ready.
     private(set) var modelProgress: Double? = 0 {
@@ -432,12 +434,10 @@ final class AppModel {
         guard let record = store.records.first(where: { $0.id == id }), let final = record.finalText, let source = record.finalSource else { return }
         // Its own task, because a new dictation cancels the one that followed this edit.
         let sorting = Task.detached(priority: .utility) { [audio, recognizer] () -> [EditSpan]? in
-            if let said = record.saidText {
-                return Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final, said: said)
-            }
             let samples = audio.load(id).flatMap { try? Opus.decode($0) }
             let hearing = if let samples { try await recognizer.hear(samples) } else { Hearing?.none }
-            let spans = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final, hearing: hearing)
+            let labels = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: final, hearing: hearing)
+            let spans = Labeller.keepingChoices(of: record.diff, in: labels)
             // Saving the same labels again would sync them over those of a Mac that has the recording.
             return hearing == nil && spans == record.diff ? nil : spans
         }
@@ -460,9 +460,8 @@ final class AppModel {
         let final = store.records.first { $0.id == id }?.finalText
         await sort(id)
         guard let record = store.records.first(where: { $0.id == id }), record.finalText == final else { return }  // that edit does the rest
-        // What the user says they said teaches words even where the fix itself left them out.
-        let spans = record.saidText.map { Labeller.label(raw: record.rawTranscript, pasted: record.rawTranscript, final: $0, said: $0) }
-        if record.excluded != true { learn(from: id, spans: spans ?? record.diff, announce: announce) }
+        if record.excluded != true { learn(from: id, spans: record.diff, announce: announce) }
+        if record.finalSource == .history { vouch(for: id) }
         countReverts(in: id)
         account.share(id)
     }
@@ -556,10 +555,10 @@ final class AppModel {
     }
 
     /// The user's own fix in history. It replaces what the tracker saw, and takes back words learned from the old version.
-    func correct(_ id: UUID, to text: String, said: String? = nil) {
+    func correct(_ id: UUID, to text: String) {
         guard let record = store.records.first(where: { $0.id == id }) else { return }
-        if let said { store.setSaid(id, said) }
-        let spans = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: text)
+        let labels = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: text)
+        let spans = Labeller.keepingChoices(of: record.diff, in: labels)
         store.forgetWords(learnedFrom: id)
         store.setFinal(id, text: text, source: .history, diff: spans, labellerVersion: Labeller.version)
         Task { await learn(fromEdit: id, announce: false) }
@@ -570,6 +569,35 @@ final class AppModel {
         let waiting = store.records.first { $0.id == id }?.diff.filter { $0.unclear == true } ?? []
         store.confirm(id)
         learn(from: id, spans: waiting.map(\.settled), announce: false)
+        vouch(for: id)
+    }
+
+    /// The user picked why one part of a fix changed. It takes back the word that part taught before, or teaches it now.
+    func decide(_ id: UUID, change: Int, _ cause: EditSpan.Cause) {
+        guard let before = store.records.first(where: { $0.id == id })?.diff, before.indices.contains(change) else { return }
+        store.decide(id, change: change, cause)
+        for (word, heard, _) in Labeller.vocabulary(from: [before[change].settled], isCommonWord: Self.isCommonWord) where cause != .misheard {
+            guard var entry = store.dictionary.first(where: { $0.word.caseInsensitiveCompare(word) == .orderedSame }) else { continue }
+            if entry.source == .learned, entry.record == id { store.remove(entries: [entry.id]); continue }
+            entry.heardAs.removeAll { $0.caseInsensitiveCompare(heard) == .orderedSame }
+            store.upsert(entry)
+        }
+        guard let record = store.records.first(where: { $0.id == id }), record.excluded != true else { return }
+        learn(from: id, spans: [record.diff[change]], announce: false)
+        vouch(for: id)
+        account.share(id)
+    }
+
+    /// The word one part of a fix teaches when it was misheard, or nil when Glide knows it already.
+    func word(taughtBy span: EditSpan) -> String? {
+        Labeller.vocabulary(from: [span.decided(.misheard)], isCommonWord: Self.isCommonWord).first?.word
+    }
+
+    /// Keeps the transcript as the user now says it was, for training.
+    private func vouch(for id: UUID) {
+        guard let record = store.records.first(where: { $0.id == id }) else { return }
+        let said = Labeller.said(in: record)
+        store.setSaid(id, record.diff.contains { $0.kind == .misheard } ? said : nil)
     }
 
     /// "Not a Correction" keeps the record out of learning and takes back what it taught.
@@ -587,7 +615,7 @@ final class AppModel {
     /// Adds the unusual words from misheard spans to the vocabulary, which boosts them from the next dictation on.
     private func learn(from id: UUID, spans: [EditSpan], announce: Bool) {
         var added: [DictionaryEntry] = []
-        for (word, heard) in Labeller.vocabulary(from: spans, isCommonWord: Self.isCommonWord) {
+        for (word, heard, chosen) in Labeller.vocabulary(from: spans, isCommonWord: Self.isCommonWord) {
             if var known = store.dictionary.first(where: { $0.word.caseInsensitiveCompare(word) == .orderedSame }) {
                 if !known.heardAs.contains(where: { $0.caseInsensitiveCompare(heard) == .orderedSame }) {
                     known.heardAs.append(heard)
@@ -595,7 +623,8 @@ final class AppModel {
                 }
                 continue
             }
-            let entry = DictionaryEntry(word: word, heardAs: [heard], source: .learned, record: id)
+            var entry = DictionaryEntry(word: word, heardAs: [heard], source: .learned, record: id)
+            if chosen { entry.confirmed = true }  // the user picked it, so there is nothing to doubt
             store.upsert(entry)
             added.append(entry)
         }

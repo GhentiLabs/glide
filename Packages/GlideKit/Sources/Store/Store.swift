@@ -77,8 +77,16 @@ public final class Store {
         }
     }
 
-    /// What the user says they said.
-    public func setSaid(_ id: UUID, _ text: String) { update(id) { $0.saidText = text } }
+    /// The user picked why one part of a fix changed. Picking for every part settles the whole fix.
+    public func decide(_ id: UUID, change: Int, _ cause: EditSpan.Cause) {
+        update(id) {
+            guard $0.diff.indices.contains(change) else { return }
+            $0.diff[change] = $0.diff[change].decided(cause)
+            if $0.diff.allSatisfy({ $0.chosen == true }) { $0.confirmed = true }
+        }
+    }
+
+    public func setSaid(_ id: UUID, _ text: String?) { update(id) { $0.saidText = text } }
 
     public func markHardToLearn(_ ids: [UUID]) { for id in ids { update(id) { $0.hardToLearn = true } } }
 
