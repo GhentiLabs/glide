@@ -137,6 +137,7 @@ private struct CorrectionList: View {
             }
             return .handled
         }
+        .onChange(of: draft == nil) { _, done in if done { focused = true } }  // the keys come back after an edit
         .onAppear {
             focused = true
             // Starting on the first question shows what this page is for.
@@ -274,6 +275,7 @@ private struct OpenCorrection: View {
     let close: () -> Void
     @Environment(AppModel.self) private var app
     @FocusState private var editing: Bool
+    @State private var selection: TextSelection?
 
     private var record: DictationRecord { item.record }
 
@@ -338,9 +340,11 @@ private struct OpenCorrection: View {
 
     /// Return saves, Escape cancels.
     private var editor: some View {
-        TextField("Text", text: Binding(get: { draft ?? "" }, set: { draft = $0 }), axis: .vertical)
+        TextField("Text", text: Binding(get: { draft ?? "" }, set: { draft = $0 }), selection: $selection, axis: .vertical)
             .textFieldStyle(.plain).labelsHidden().font(Ghenti.font(15)).focused($editing)
             .onSubmit(save).onExitCommand { draft = nil }
+            // A field selects everything when it gets focus, and then one key would replace the whole text.
+            .onChange(of: editing) { _, now in if now, let draft { selection = TextSelection(insertionPoint: draft.endIndex) } }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Tokens.tint, lineWidth: 1.5))
@@ -379,7 +383,7 @@ private struct OpenCorrection: View {
 }
 
 /// The whole dictation with its changes marked, following along as the recording plays. Clicking a word plays from there.
-/// Its own view, so a word going by redraws only this text.
+/// Its own view, so a word going by redraws only this text. Not selectable, because a selection takes the keys from the page.
 private struct Transcript: View {
     let record: DictationRecord
     let playable: Bool
@@ -387,7 +391,7 @@ private struct Transcript: View {
 
     var body: some View {
         Text(EditMarks.transcript(of: record, saying: app.player.playing == record.id ? app.player.word : nil, playable: playable))
-            .font(Ghenti.font(15)).lineSpacing(5).tint(Tokens.ink).textSelection(.enabled)
+            .font(Ghenti.font(15)).lineSpacing(5).tint(Tokens.ink)
             .environment(\.openURL, OpenURLAction { url in
                 guard let word = EditMarks.word(in: url) else { return .systemAction }
                 let start = app.player.tracks[record.id]?.times.indices.contains(word) == true ? app.player.tracks[record.id]?.times[word]?.lowerBound : nil
