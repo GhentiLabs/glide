@@ -40,4 +40,15 @@ extension Labeller {
             return entry.record != record.id && contains(raw, word) && !contains(kept, word)
         }.map(\.id)
     }
+
+    /// Whether a fix other than `id` still teaches `word`, from `heard` if given.
+    public static func isTaught(
+        _ word: String, from heard: String? = nil, besides id: UUID, in records: [DictationRecord], isCommonWord: (String) -> Bool
+    ) -> Bool {
+        records.contains { record in
+            record.id != id && record.excluded != true && vocabulary(from: record.diff, isCommonWord: isCommonWord).contains {
+                $0.word.caseInsensitiveCompare(word) == .orderedSame && (heard.map($0.heardAs.caseInsensitiveCompare) ?? .orderedSame) == .orderedSame
+            }
+        }
+    }
 }
