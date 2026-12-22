@@ -411,3 +411,15 @@
 {"id": "lead-12", "kind": "lead", "input": "The thing is, nobody told the florist.", "targets": ["The thing is, nobody told the florist."]}
 {"id": "lead-13", "kind": "lead", "input": "My worry is the ice won't last until noon.", "targets": ["My worry is the ice won't last until noon."]}
 {"id": "lead-14", "kind": "lead", "input": "I guess we could ask the neighbours.", "targets": ["I guess we could ask the neighbours."]}
+{"id": "good-69", "kind": "good", "input": "we still need the tent the stove and two lamps", "targets": ["We still need the tent, the stove and two lamps."]}
+{"id": "good-70", "kind": "good", "input": "please return the ladder the drill the three buckets", "targets": ["Please return the ladder, the drill, the three buckets."]}
+{"id": "good-71", "kind": "good", "input": "And wash and dry the towels.", "targets": ["And wash and dry the towels."]}
+{"id": "good-72", "kind": "good", "input": "Peel and slice the apples.", "targets": ["Peel and slice the apples."]}
+{"id": "good-73", "kind": "good", "input": "and check and sign the last page", "targets": ["And check and sign the last page."]}
+{"id": "good-74", "kind": "good", "input": "The trail by the train station is closed.", "targets": ["The trail by the train station is closed."]}
+{"id": "good-75", "kind": "good", "input": "She left the map in the mail room.", "targets": ["She left the map in the mail room."]}
+{"id": "good-76", "kind": "good", "input": "It should ring twice and there should be a light on the porch.", "targets": ["It should ring twice and there should be a light on the porch."]}
+{"id": "good-77", "kind": "good", "input": "The shop is shut and the shoes are still inside.", "targets": ["The shop is shut and the shoes are still inside."]}
+{"id": "good-78", "kind": "good", "input": "What that is is a broken hinge.", "targets": ["What that is is a broken hinge."]}
+{"id": "good-79", "kind": "good", "input": "the captain and the cabin crew went ashore", "targets": ["The captain and the cabin crew went ashore."]}
+{"id": "good-80", "kind": "good", "input": "you can paint the fence the gate and the old shed", "targets": ["You can paint the fence, the gate and the old shed."]}

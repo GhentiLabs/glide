@@ -29,7 +29,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "cleanup"))
-from noise import CLASSES, FUNCTION, NAMES, bare, decapitalize, either, opening, parallel, spoken, tricky, usable
+from noise import CLASSES, FUNCTION, LISTED, NAMES, bare, decapitalize, either, lookalike, opening, parallel, spoken, tricky, usable
 from teacher import reject
 
 SOURCES = [  # (name, glob under datasets/, license, max documents)
@@ -132,6 +132,9 @@ class Texts:
             if n >= 20 and len(w) >= 5 and w.isalpha() and w not in FUNCTION and not any(w in c for c in CLASSES):
                 self.alike.setdefault(w[:3], []).append(w)
         rng.shuffle(self.chunks)
+        nouns = {m[1] for t, _, _ in self.chunks for s in re.split(r"(?<=[.!?]) ", t) if (m := LISTED.search(s))}
+        things = {n.split()[-1] for n in nouns if len(n.split()) == 2} - FUNCTION  # so "the change appears" isn't one
+        self.nouns = sorted(n for n in nouns if n.split()[-1] in things and not set(n.split()[1:]) & FUNCTION)
         with gzip.open(fs.open(OASST)) as f:
             self.asks = [t for t in map(request_text, map(json.loads, f)) if t]
         print(f"oasst2: {len(self.asks)} requests", flush=True)
@@ -193,6 +196,9 @@ def rule_pairs(texts: Texts, rng: random.Random):
             yield text, text, source, lic, "good", None
         if rng.random() < 0.2 and (both := parallel(text, rng, texts.names)):
             yield texts.say(both, rng) if rng.random() < 0.5 else both, both, source, lic, "good", None
+        if rng.random() < 0.35 and (pair := lookalike(text, rng, texts.names, texts.nouns)):
+            heard, meant = pair
+            yield texts.say(heard, rng) if rng.random() < 0.5 else heard, meant, source, lic, "lookalike", None
         short = len(text.split()) <= 30
         if rng.random() < 0.05:  # an opening with nothing before it to take back is something the speaker meant to say
             first, _, rest = text.partition(" ")
