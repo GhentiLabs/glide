@@ -52,6 +52,14 @@ one number hides a model that fixes more by breaking more. A defect counts as fi
 `coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
 80% of restarts and 90% of fillers fixed, 98% of good text intact, and a typical dictation under 0.35 s.
 
+**Break set.** `cleanup/breakset.jsonl` has 555 made-up sentences meant to trip the model: words repeated on purpose ("Walla Walla"),
+"not Tuesday, not Wednesday", cue words that are meant ("scratch that itch"), lists, quotes, other languages, and numbers of fourteen
+kinds, both spelled out and as the app's recognizer writes them. `cleanup/breakset.py outputs.jsonl` scores them. Half are held out:
+training data is written from the "tune" half only, and the bar is read on the held half. On 22 Dec 2026 Tern lost or changed nothing
+in the recognizer's own numbers there, but 30% of numbers in words and 16% of everything else came out wrong, and 7 answers in the whole
+set ran on without end (the model Glide ships: 22%, 11% and 4). In the fourth pass's pairs a word said twice in a row is almost always a
+mistake to delete (kept in 535 of 13,785), so the model learned to delete it.
+
 The model Glide ships and the best of this recipe (21 and 22 Dec 2026), all 0.8B in 8-bit, **scored on the Neural Engine, where the app
 runs them**. Each pass is a short fine-tune of the model before it on fresh pairs. The first blend averages the full run (0.4) and the
 third pass (0.6); the fourth pass starts from it, and the second blend is half of each. The shipped model was never taught styles, nearby

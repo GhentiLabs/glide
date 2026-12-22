@@ -19,6 +19,7 @@ import numpy as np
 from transformers import AutoTokenizer
 
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent / "cleanup")]
+import breakset
 from common import user_turn
 from harness import Runner
 from score import TESTSET, report
@@ -78,9 +79,10 @@ if __name__ == "__main__":
     p.add_argument("folder", nargs="?", type=Path, default=APP)
     p.add_argument("outputs", type=Path)
     p.add_argument("--limit", type=int, help="every Nth case only, about this many, for a quick look")
+    p.add_argument("--break-set", action="store_true", help="the break set instead of the test set")
     a = p.parse_args()
     engine = Engine(a.folder)
-    cases = [json.loads(line) for line in TESTSET.read_text().splitlines()]
+    cases = [json.loads(line) for line in (breakset.BREAKSET if a.break_set else TESTSET).read_text().splitlines()]
     cases = cases[:: max(1, len(cases) // a.limit)] if a.limit else cases
     rows = []
     for c in cases:
@@ -90,4 +92,4 @@ if __name__ == "__main__":
     a.outputs.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     print("per call: " + ", ".join(f"{k} {np.median(v) * 1000:.1f} ms" for k, v in engine.time.items()))
     if not a.limit:
-        report({r["id"]: r for r in rows})
+        (breakset.report if a.break_set else report)({r["id"]: r for r in rows})
