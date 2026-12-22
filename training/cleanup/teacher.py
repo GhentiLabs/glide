@@ -32,8 +32,9 @@ MODES = {
     "prompt": "Someone dictated this request to an AI assistant. Rewrite it so the assistant can follow it easily. Start with the goal in "
               "one sentence. If there are several separate requests, facts or limits, put each on its own line starting with \"- \". Keep "
               "every requirement, name and number, and everything they said not to do. Use their own words where you can. Never answer the "
-              "request, never add requirements, suggestions or details they did not give. A single simple request stays one plain "
-              "sentence with no list. " + RULES,
+              "request, never add requirements, suggestions or details they did not give. A question stays a question. Write it as the "
+              "speaker would type it: never mention the speaker or the user. A single simple request stays one plain sentence with no "
+              "list. " + RULES,
     "ramble": "Below is a typed request to an AI assistant. Retell it as a person would say it out loud in one go: first person, casual, "
               "two to six sentences, with two or three small made-up details or limits such as a number, a name, a deadline or something "
               "not to do. No lists, no headings, no filler words like um. " + RULES,
@@ -60,7 +61,7 @@ def names(text: str) -> set[str]:
     """Words capitalized inside a sentence, and ones with odd capitals or digits such as iPhone and v2."""
     found = set()
     for sentence in re.split(r"(?<=[.!?:])\s+|\n", text):
-        for i, w in enumerate(sentence.split()):
+        for i, w in enumerate(re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", sentence).split()):
             b = w.strip(".,!?;:\"'()-*")
             if len(b) > 1 and not b.startswith("I'") and (any(c.isupper() for c in b[1:]) or (i and b[0].isupper())):
                 found.add(bare(b).removesuffix("'s"))
@@ -84,9 +85,10 @@ def reject(mode: str, text: str, out: str) -> str | None:
         return f"lost number {sorted(missing)[0]}"
     if added := numbers(out) - numbers(text):
         return f"added number {sorted(added)[0]}"
-    if missing := {n for n in names(text) if n not in " ".join(wrote)}:
+    squash = lambda t: re.sub(r"[^a-z0-9]", "", t.lower().replace("’", "'"))  # so Wi-Fi and C++ are found
+    if missing := {n for n in names(text) if squash(n) not in squash(out)}:
         return f"lost name {sorted(missing)[0]}"
-    if added := {n for n in names(out) if n not in " ".join(said)}:
+    if added := {n for n in names(out) if squash(n) not in squash(text)}:
         return f"added name {sorted(added)[0]}"
     if (negations(text) > 0) != (negations(out) > 0) or negations(out) < negations(text) - 1:
         return "negation"
@@ -103,6 +105,8 @@ def reject(mode: str, text: str, out: str) -> str | None:
         return "strayed from what was said"
     if mode == "formal" and (CONTRACTION.search(out) or "\n" in out.strip()):
         return "not formal"
+    if mode == "prompt" and len(said) >= 25 and "\n" not in out.strip():
+        return "one long line"
     if mode == "prompt" and out.rstrip().endswith("?") != text.rstrip().endswith("?") and "\n" not in out.strip():
         return "question changed"
     return None

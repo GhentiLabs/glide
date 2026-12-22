@@ -52,6 +52,12 @@ where is the|this is|that's the|so the|so we|maybe we|you could|you should|he sa
 the last time|as far as I|in the|for the|with the|after the""".replace("\n", "|").split("|")
 # Where a new clause starts mid-sentence, so an abandoned one can sit in front of it.
 CLAUSE = {"but", "because", "so", "and"}
+# What a broken-off opening can run into and still read as one sentence, by its last word.
+STARTS = set("""i i'm i'll i've i'd we we're we'll we've you you're you'll he he's she she's they they're it it's there there's""".split())
+ARTICLES = {"the", "a", "an", "my", "your", "our", "his", "her", "their", "this", "that", "these", "those", "some"}
+ASKS = set("what what's how why where who which can could do does did is are was were would will should have has".split())
+TAKES_CLAUSE = {"is", "if", "think", "thinking", "said", "say", "when", "because", "so", "that", "know", "time", "and", "but", "as", "what", "how", "why", "where", "maybe"}
+TAKES_NOUN = {"was", "were", "are", "be", "to", "in", "for", "with", "of", "after", "at", "on", "by", "from", "about", "it's", "that's", "there's", "have", "need", "want", "all"}
 PREPOSITIONS = {"at", "to", "for", "with", "from", "on", "in", "by", "about", "near", "before", "after"}
 DOUBLES = {"had", "that", "very", "really", "no", "bye", "so", "much", "many", "knock", "again", "ha"}
 
@@ -76,7 +82,7 @@ def usable(sentence: str) -> bool:
     """False for a target that itself holds what cleanup removes: a hesitation, a filler set off by commas, a doubled word."""
     s = sentence.lower()
     if re.search(r"\b(u+h+m*|u+m+|erm?|h+m+)\b|(^|[,.] )(you know|like|i mean),|, (you know|like|i mean)[,.]"
-                 r"|(^|[.?!] )like (i|it|it's|let's|we|he|she|they)\b|\b(to|both|of|the|a) like [a-z]", s):
+                 r"|\blike (really|super|so|very|totally|pretty)\b|(^|[.?!] )like (i|it|it's|let's|we|he|she|they)\b|\b(to|both|of|the|a) like [a-z]", s):
         return False
     return all(a in DOUBLES for a in re.findall(r"\b([a-z']+),? \1\b", s))
 
@@ -134,6 +140,19 @@ def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool) 
     return True
 
 
+def carries_on(fragment: list[str], first: str) -> bool:
+    """Whether a sentence starting with `first` could be the rest of `fragment`: "we should" + "start with". Then nobody can hear that
+    it was given up, and a target without it teaches the model to drop words that were meant."""
+    last = bare(fragment[-1])
+    if first in STARTS or bare(fragment[0]) == first:
+        return last in TAKES_CLAUSE
+    if first in ARTICLES:
+        return last in TAKES_CLAUSE | TAKES_NOUN
+    if first in ASKS:
+        return last in TAKES_CLAUSE | {"i", "we", "you", "he", "she", "they", "it", "this"}
+    return True  # a verb or a noun can follow nearly anything
+
+
 def abandon(words: list[str], rng: random.Random, names: set[str], openings: dict[str, list[str]], cue: bool):
     """Starts another sentence, drops it and says this one: "I was going to I decided to stay home"."""
     at = 0
@@ -141,8 +160,9 @@ def abandon(words: list[str], rng: random.Random, names: set[str], openings: dic
     if clauses and rng.random() < 0.25:
         at = rng.choice(clauses)
     same = openings.get(bare(words[at]), [])
-    fragment = (rng.choice(same) if same and rng.random() < 0.4 else rng.choice(OPENINGS)).split()
-    if fragment == words[at:at + len(fragment)]:
+    tries = [(rng.choice(same) if same and rng.random() < 0.4 else rng.choice(OPENINGS)).split() for _ in range(6)]
+    fragment = next((f for f in tries if f != words[at:at + len(f)] and (cue or not carries_on(f, bare(words[at])))), None)
+    if not fragment:
         return
     if at == 0:
         fragment[0] = fragment[0][:1].upper() + fragment[0][1:]
@@ -275,7 +295,7 @@ def selftest():
     assert tricky("It tastes like tea.") and tricky("To Rome or to Pisa.") and not tricky("Close the door.")
     clean, sentence = "Send the file to Sarah by 5 today.", "send the file to sarah by"
     seen = {"swap": 0, "fragment": 0, "same": 0}
-    for seed in range(400):
+    for seed in range(800):
         s = spoken(clean, random.Random(seed), {"sarah"}, {"send": ["Send the"]})
         low = re.sub(r"[^a-z0-9 ]", "", s.lower())
         assert "sarah" in low and "today" in low, s  # the right words always survive
@@ -287,6 +307,12 @@ def selftest():
     assert all(len(o.split()) > 1 for o in OPENINGS)
     assert usable("Do you like pizza? I'd like to know.") and usable("It looks like the sort of thing we like.")
     assert not usable("Like I said it early.") and not usable("We had to like jump in.")
+    assert carries_on("we should".split(), "start") and carries_on("the thing is".split(), "we") and carries_on("I think".split(), "we")
+    assert not carries_on("we should".split(), "the") and not carries_on("I was going to".split(), "i") and not carries_on("write a".split(), "write")
+    for seed in range(200):
+        words = "Start with the easy questions.".split()
+        abandon(words, random.Random(seed), set(), {}, cue=False)
+        assert " ".join(words) == "Start with the easy questions.", words
     cuts = set()
     for seed in range(300):
         words = "Put it on the table.".split()

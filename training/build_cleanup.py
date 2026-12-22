@@ -278,7 +278,7 @@ def misheard_pairs(texts: Texts, heard: Path, rng: random.Random):
 
 def teacher_pairs(texts: Texts, rewrites: list[Path], rng: random.Random):
     rows = [r for path in rewrites for r in map(json.loads, path.open())
-            if r["mode"] not in ("ramble", "message") and not r["why"] and not reject(r["mode"], r["text"], r["out"])]  # rules may be stricter since
+            if r["mode"] not in ("ramble", "message") and r["why"] != "cut off" and not reject(r["mode"], r["text"], r["out"])]  # judged by today's rules
     count = Counter(r["mode"] for r in rows)
     for r in rows:
         for _ in range(max(1, min(4, ENOUGH // count[r["mode"]]))):  # a small run has few, so each is said several ways
