@@ -42,9 +42,11 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
 
 ## Cleanup recipe
 
-**Test set.** `cleanup/testset.jsonl` has 302 made-up dictations with the text they should become: fillers, repeats, restarts without
-a cue ("we should, the meeting is on Friday"), spoken corrections, good text to leave alone (real "like", deliberate repeats, questions
-and requests), the casual, formal and prompt styles, and dictations with nearby on-screen text that must not leak in.
+**Test set.** `cleanup/testset.jsonl` has 382 made-up dictations with the text they should become: fillers, repeats, restarts without
+a cue ("we should, the meeting is on Friday"), words broken off and said again ("on the t on the table"), sentences cut in two by a
+pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
+"like", deliberate repeats, questions and requests, "never mind" that is meant), the casual, formal and prompt styles, and dictations
+with nearby on-screen text that must not leak in.
 `cleanup/score.py outputs.jsonl` reports how often each defect was fixed and how often good text came through intact, separately, since
 one number hides a model that fixes more by breaking more. A defect counts as fixed only if nothing else was lost.
 `coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
@@ -62,12 +64,14 @@ The model in Glide 2.1.2, Dec 2026 (it was never taught styles or nearby text):
 | Nearby text kept out | 0% | |
 
 **Data.** `build_cleanup.py` keeps the exact targets of the first run, written text made spoken by rules (`cleanup/noise.py`), and adds what
-that run lacked: restarts without a cue, fillers without commas, and "like" and repeats that are meant. `cleanup/teacher.py` has a large open
+that run lacked: restarts without a cue, broken-off words, false sentence breaks, fillers without commas, and "like" and repeats that are
+meant. Where our recognizer got one name wrong on labelled public speech (about one clip in four with a rare name in it), the pair puts it
+right if the name is among the known words or on screen, and keeps what was heard if it is not. `cleanup/teacher.py` has a large open
 model (Qwen4-35B-A3B, Apache 2.0) clean up public speech transcribed by our own recognizer (YODAS), and write the formal and prompt
 versions. A rewrite is dropped if a name, number or negation went missing or anything was added. Some pairs of every kind carry
 nearby text the target ignores.
 
-**Prompt.** The system prompt is unchanged. A style and nearby text go at the front of the user's message (`user_turn` in
+**Prompt.** The system prompt is unchanged. A style, known words that sound like something in the transcript, and nearby text go at the front of the user's message (`user_turn` in
 `cleanup/common.py`), after the part the app caches, so a plain cleanup costs what it did.
 
 **Training.** `cleanup/sft.py`, one epoch, with an extra penalty on the words of the message that the answer leaves out

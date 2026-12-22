@@ -76,6 +76,10 @@ def reject(mode: str, text: str, out: str) -> str | None:
         return "greeting, sign-off or introduction"
     if mode in TOLD:
         return "list" if "\n" in out.strip() else "length" if not 6 <= len(wrote) <= 160 else None
+    if re.search(r"\bthe (speaker|user)\b", out, re.I) and not re.search(r"\bthe (speaker|user)\b", text, re.I):
+        return "talks about the speaker"
+    if re.fullmatch(r"(?:[-*•]|\d+[.)]) .*", out.strip()):
+        return "list of one"
     if missing := numbers(text) - numbers(out):
         return f"lost number {sorted(missing)[0]}"
     if added := numbers(out) - numbers(text):
@@ -140,6 +144,8 @@ def selftest():
     formal = "yeah we can't move the 3 boxes to Oslo before Friday"
     assert reject("formal", formal, "We cannot move the three boxes to Oslo before Friday.") is None
     assert reject("formal", formal, "We can move the three boxes to Oslo before Friday.") == "negation"
+    assert reject("formal", formal, "The speaker cannot move the three boxes to Oslo before Friday.") == "talks about the speaker"
+    assert reject("prompt", formal, "- We can't move the three boxes to Oslo before Friday.") == "list of one"
     assert reject("formal", formal, "We cannot move the boxes to Oslo before Friday.") == "lost number three"
     assert reject("formal", formal, "We cannot move the three boxes before Friday.") == "lost name oslo"
     assert reject("formal", formal, "We cannot move the three boxes to Oslo before Friday, Anna.") == "added name anna"
