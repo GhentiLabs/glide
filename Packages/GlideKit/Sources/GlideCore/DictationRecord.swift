@@ -12,7 +12,7 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var refinedText: String
     /// The field's text once the user stopped editing, if it could be tracked.
     public var finalText: String?
-    /// What the user really said, typed in while checking a fix. Outranks the transcript and the recording.
+    /// The transcript with its misheard words put right, once the user has vouched for which those are.
     public var saidText: String?
     public var diff: [EditSpan]
     public var verdict: Verdict
@@ -65,6 +65,8 @@ public struct EditSpan: Codable, Sendable, Equatable {
     public var kind: Kind
     /// It sounds like a mishearing but the recording doesn't bear that out, so it waits for the user before teaching a word.
     public var unclear: Bool?
+    /// The user picked `kind`, so it stays when labels are redone.
+    public var chosen: Bool?
 
     public init(pastedWords: Range<Int>, finalWords: Range<Int>, before: String, after: String, kind: Kind) {
         self.pastedWords = pastedWords
@@ -74,12 +76,48 @@ public struct EditSpan: Codable, Sendable, Equatable {
         self.kind = kind
     }
 
-    /// The span once the user has said it's right.
+    /// Why the user changed something, which decides what it teaches.
+    public enum Cause: CaseIterable, Sendable {
+        /// The recognizer wrote something they didn't say. Teaches the dictionary.
+        case misheard
+        /// They said it, and Glide should have written it this way. Teaches cleanup.
+        case cleanup
+        /// They changed their mind. Teaches nothing.
+        case mine
+    }
+
+    /// Nil while it's unclear.
+    public var cause: Cause? {
+        if unclear == true { return nil }
+        return switch kind {
+        case .misheard: .misheard
+        case .restored, .formatting, .cleanup: .cleanup
+        case .rewrite, .addition: .mine
+        }
+    }
+
+    /// The span with the cause the user picked.
+    public func decided(_ cause: Cause) -> EditSpan {
+        var span = settled
+        span.chosen = true
+        guard cause != self.cause else { return span }
+        span.kind = switch cause {
+        case .misheard: .misheard
+        case .cleanup: .cleanup
+        case .mine: before.isEmpty ? .addition : .rewrite
+        }
+        return span
+    }
+
+    /// The span as a mishearing, if the user were to say it's right.
     public var settled: EditSpan {
         var span = self
         span.unclear = nil
         return span
     }
+
+    /// The span once the user has said it's right, which is the same as picking the cause it shows.
+    public var agreed: EditSpan { settled.cause.map(settled.decided) ?? settled }
 }
 
 public enum Verdict: String, Codable, Sendable {

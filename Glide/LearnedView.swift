@@ -3,36 +3,38 @@ import Charts
 import GlideCore
 import SwiftUI
 
-/// What Glide picked up from your fixes, from the result down to the evidence.
+/// The words Glide listens for, and every correction it learned from.
 struct LearnedView: View {
     @Environment(AppModel.self) private var app
 
-    @State private var fixes = false
     @State private var query = ""
     @State private var adding = false
     @State private var draft = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HStack {
-                    PageHeading(title: "Dictionary", subtitle: "Names, terms and corrections Glide learns from you.")
-                    Button("Add word", systemImage: "plus") { adding = true }.buttonStyle(GlideButton())
+        @Bindable var app = app
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack {
+                        PageHeading(title: "Dictionary", subtitle: "Names, terms and corrections Glide learns from you.")
+                        Button("Add word", systemImage: "plus") { adding = true }.buttonStyle(GlideButton())
+                    }
+                    HStack {
+                        PageTabs(first: "Words", second: "Corrections", showSecond: $app.showsCorrections)
+                        Spacer()
+                        SearchPill(query: $query, prompt: app.showsCorrections ? "Search corrections" : "Search dictionary")
+                    }
+                    if app.showsCorrections {
+                        EditRate(records: app.store.records)
+                        CorrectionsView(query: query, scroll: scroll)
+                        AppsSection(records: app.store.records)
+                    } else {
+                        dictionary
+                    }
                 }
-                HStack {
-                    PageTabs(first: "Words", second: "Corrections", showSecond: $fixes)
-                    Spacer()
-                    if !fixes { SearchPill(query: $query, prompt: "Search dictionary") }
-                }
-                if fixes {
-                    EditRate(records: app.store.records)
-                    FixesSection()
-                    AppsSection(records: app.store.records)
-                } else {
-                    dictionary
-                }
+                .pageInsets().frame(maxWidth: Tokens.contentWidth).frame(maxWidth: .infinity)
             }
-            .pageInsets().frame(maxWidth: Tokens.contentWidth).frame(maxWidth: .infinity)
         }
         .alert("Add a word", isPresented: $adding) {
             TextField("Name or term", text: $draft)
@@ -43,7 +45,7 @@ struct LearnedView: View {
                 app.store.upsert(DictionaryEntry(word: word))
                 draft = ""
                 query = ""
-                fixes = false
+                app.showsCorrections = false
             }
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -114,20 +116,14 @@ private struct EditRate: View {
     var body: some View {
         let weeks = weeks
         let now = weeks.last, before = weeks.dropLast().last
-        HStack(alignment: .center, spacing: 24) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Edit rate this week").font(.subheadline).foregroundStyle(.secondary)
-                if let now, now.followed > 0 {
-                    Text(now.rate, format: .percent.precision(.fractionLength(0)))
-                        .font(Ghenti.font(22, .medium)).monospacedDigit()
-                    Text("\(now.edited) of \(now.followed) dictations fixed" + (before.map { $0.followed > 0 ? ". Last week \(Int(($0.rate * 100).rounded()))%." : "." } ?? "."))
-                        .font(.callout).foregroundStyle(.secondary)
-                } else {
-                    Text("Nothing yet").font(Ghenti.font(22, .medium))
-                    Text("Dictate into any app and fix what Glide got wrong.").font(.callout).foregroundStyle(.secondary)
-                }
+        HStack(alignment: .center, spacing: 10) {
+            if let now, now.followed > 0 {
+                Text(now.rate, format: .percent.precision(.fractionLength(0))).font(Ghenti.font(20, .medium)).monospacedDigit()
+                Text("of dictations corrected this week, \(now.edited) of \(now.followed)" + (before.map { $0.followed > 0 ? ". Last week \(Int(($0.rate * 100).rounded()))%." : "." } ?? "."))
+                    .font(Ghenti.font(13)).foregroundStyle(Tokens.muted).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("No dictations followed this week").font(Ghenti.font(13)).foregroundStyle(Tokens.muted)
             }
-            .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             if weeks.filter({ $0.followed > 0 }).count >= 2 {
                 Chart(weeks.filter { $0.followed > 0 }) {
@@ -138,60 +134,33 @@ private struct EditRate: View {
                 .foregroundStyle(Tokens.tintGraphic)
                 .chartYAxis(.hidden).chartXAxis(.hidden)
                 .chartYScale(domain: 0...1)
-                .frame(width: 180, height: 52)
+                .frame(width: 130, height: 28)
                 .accessibilityLabel("Edit rate over the last eight weeks")
             }
         }
-        .card(padding: 18)
+        .card(padding: 14)
     }
-}
-
-private struct FixesSection: View {
-    @Environment(AppModel.self) private var app
-    @State private var draft: FixDraft?
-
-    var body: some View {
-        let fixes = app.store.records.filter { !$0.diff.isEmpty }.prefix(100)
-        VStack(alignment: .leading, spacing: 14) {
-            SectionTitle("Recent corrections")
-            if fixes.isEmpty {
-                EmptyNote("Fix a dictation in any app and it shows up here.")
-            } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(fixes) { record in
-                        FixRow(record: record, draft: $draft)
-                        if record.id != fixes.last?.id { Divider().padding(.leading, 12) }
-                    }
-                }
-                .card(padding: 6)
-            }
-        }
-        .onDisappear { app.player.stop() }
-    }
-
 }
 
 /// A word Glide listens for. Hovering offers to forget it.
-struct WordChip: View {
+private struct WordChip: View {
     let entry: DictionaryEntry
-    /// Sized for a row's detail line.
-    var small = false
     @Environment(AppModel.self) private var app
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 5) {
-            Text(entry.word).font(Ghenti.font(small ? 11 : 14, .medium))
-            if !small { Spacer(minLength: 0) }
+            Text(entry.word).font(Ghenti.font(14, .medium))
+            Spacer(minLength: 0)
             if hovering {
                 Button("Forget \(entry.word)", systemImage: "xmark") { forget() }
                     .labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size: 9, weight: .bold))
             }
         }
-        .foregroundStyle(small ? Tokens.tint : Tokens.ink)
-        .padding(.horizontal, small ? 8 : 14).padding(.vertical, small ? 2 : 11)
-        .background(small ? Tokens.tint.opacity(0.1) : Tokens.cardFill, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(small ? .clear : Tokens.rule))
+        .foregroundStyle(Tokens.ink)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .background(Tokens.cardFill, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Tokens.rule))
         .contentShape(Rectangle())
         .contextMenu { Button("Forget word", role: .destructive, action: forget) }
         .onHover { hovering = $0 }
@@ -262,95 +231,84 @@ extension DictationRecord {
 
 /// Draws an edit on the text: removed words struck through, replacements dotted underneath, added words underlined.
 enum EditMarks {
-    static func text(for record: DictationRecord) -> AttributedString {
-        guard let final = record.finalText, !record.diff.isEmpty else { return AttributedString(record.finalText ?? record.refinedText) }
+    private enum Mark { case kept, removed, replaced, added }
+    /// A word, how the edit left it, and its place in the text Glide wrote if it has one.
+    private typealias Piece = (text: String, mark: Mark, index: Int?)
+
+    private static func pieces(of record: DictationRecord) -> [Piece] {
         let pasted = record.refinedText.split(whereSeparator: \.isWhitespace).map(String.init)
-        let kept = final.split(whereSeparator: \.isWhitespace).map(String.init)
-        var out = AttributedString()
-        var p = 0
-        func add(_ words: ArraySlice<String>, _ style: (inout AttributedString) -> Void = { _ in }) {
-            guard !words.isEmpty else { return }
-            if !out.characters.isEmpty { out += AttributedString(" ") }  // unstyled, so marks start on the word
-            var piece = AttributedString(words.joined(separator: " "))
-            style(&piece)
-            out += piece
-        }
+        let kept = (record.finalText ?? record.refinedText).split(whereSeparator: \.isWhitespace).map(String.init)
+        var pieces: [Piece] = [], p = 0
         for span in record.diff.sorted(by: { $0.pastedWords.lowerBound < $1.pastedWords.lowerBound })
         where span.pastedWords.upperBound <= pasted.count && span.finalWords.upperBound <= kept.count {
-            add(pasted[p..<max(p, span.pastedWords.lowerBound)])
-            let replaced = !span.pastedWords.isEmpty && !span.finalWords.isEmpty
-            add(pasted[span.pastedWords]) {
-                $0.swiftUI.strikethroughStyle = .single
-                $0.swiftUI.foregroundColor = .secondary
-            }
-            add(kept[span.finalWords]) {
-                $0.swiftUI.underlineStyle = replaced ? Text.LineStyle(pattern: .dot) : .single
-                $0.swiftUI.foregroundColor = Tokens.tint
-            }
+            pieces += (p..<max(p, span.pastedWords.lowerBound)).map { (pasted[$0], .kept, $0) }
+            pieces += span.pastedWords.map { (pasted[$0], .removed, $0) }
+            pieces += span.finalWords.map { (kept[$0], span.pastedWords.isEmpty ? .added : .replaced, nil) }
             p = max(p, span.pastedWords.upperBound)
         }
-        add(pasted[min(p, pasted.count)...])
+        return pieces + (min(p, pasted.count)..<pasted.count).map { (pasted[$0], .kept, $0) }
+    }
+
+    private static func draw(_ pieces: some Collection<Piece>, _ style: (inout AttributedString, Piece) -> Void = { _, _ in }) -> AttributedString {
+        var out = AttributedString(), last: Mark?
+        for piece in pieces {
+            // The mark runs on between words of one change, and starts on the word.
+            if let last { out += marked(" ", last == piece.mark ? last : .kept) }
+            var word = marked(piece.text, piece.mark)
+            style(&word, piece)
+            out += word
+            last = piece.mark
+        }
         return out
     }
 
-    /// What Glide wrote around the user's changes, with the changed words marked and `saying` the one playing now.
-    static func wrote(_ record: DictationRecord, saying: Int?, playable: Bool) -> AttributedString {
-        excerpt(of: record.refinedText, changes: record.diff.map(\.pastedWords), mark: Color.secondary.opacity(0.18)) { word, i in
-            if playable { word.link = URL(string: "glide-word:\(i)") }
-            if i == saying { word.swiftUI.backgroundColor = Tokens.tint.opacity(0.35) }
+    private static func marked(_ text: String, _ mark: Mark) -> AttributedString {
+        var text = AttributedString(text)
+        switch mark {
+        case .kept: break
+        case .removed:
+            text.swiftUI.strikethroughStyle = .single
+            text.swiftUI.foregroundColor = .secondary
+        case .replaced, .added:
+            text.swiftUI.underlineStyle = mark == .added ? .single : Text.LineStyle(pattern: .dot)
+            text.swiftUI.foregroundColor = Tokens.tint
+        }
+        return text
+    }
+
+    static func text(for record: DictationRecord) -> AttributedString {
+        record.diff.isEmpty ? AttributedString(record.finalText ?? record.refinedText) : draw(pieces(of: record))
+    }
+
+    /// The changes with a few words around each, for one line.
+    static func line(for record: DictationRecord) -> AttributedString {
+        let pieces = pieces(of: record)
+        let changed = pieces.indices.filter { pieces[$0].mark != .kept }.map { $0..<$0 + 1 }
+        var out = AttributedString()
+        for part in excerpts(around: changed, of: pieces.count, margin: 4) {
+            if part.lowerBound > 0 { out += AttributedString(out.characters.isEmpty ? "… " : " … ") }
+            out += draw(pieces[part])
+        }
+        return out
+    }
+
+    /// The whole dictation, with the word being said marked. Each word Glide wrote is a link that `word(in:)` reads.
+    static func transcript(of record: DictationRecord, saying: Int?, playable: Bool) -> AttributedString {
+        draw(pieces(of: record)) { word, piece in
+            guard let index = piece.index else { return }
+            if playable { word.link = URL(string: "glide-word:\(index)") }
+            if index == saying { word.swiftUI.backgroundColor = Tokens.tint.opacity(0.3) }
         }
     }
 
-    /// The word a link made by `wrote` stands for.
     static func word(in url: URL) -> Int? {
         url.scheme == "glide-word" ? Int(url.absoluteString.dropFirst("glide-word:".count)) : nil
     }
 
-    /// What the user made of it, with their words marked.
-    static func changed(_ record: DictationRecord) -> AttributedString {
-        excerpt(of: record.finalText ?? record.refinedText, changes: record.diff.map(\.finalWords), mark: Tokens.tint.opacity(0.16))
-    }
-
-    private static func excerpt(
-        of text: String, changes: [Range<Int>], mark: Color, style: (inout AttributedString, Int) -> Void = { _, _ in }
-    ) -> AttributedString {
-        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        let isChanged = { (i: Int) in changes.contains { $0.contains(i) } }
-        var out = AttributedString()
-        for part in excerpts(around: changes.filter { $0.upperBound <= words.count }, of: words.count) {
-            if part.lowerBound > 0 { out += AttributedString(out.characters.isEmpty ? "… " : " … ") }
-            for i in part {
-                if i > part.lowerBound {
-                    var space = AttributedString(" ")
-                    if isChanged(i), isChanged(i - 1) { space.swiftUI.backgroundColor = mark }
-                    out += space
-                }
-                var word = AttributedString(words[i])
-                if isChanged(i) { word.swiftUI.backgroundColor = mark }
-                style(&word, i)
-                out += word
-            }
-            if part.upperBound == words.count { return out }
-        }
-        return out + AttributedString(out.characters.isEmpty ? "" : " …")
-    }
-
-    /// "misheard · formatting", or "not used" when the user ruled the edit out.
+    /// "Misheard, My change", or "Not used" when the user ruled the edit out.
     static func summary(for record: DictationRecord) -> String {
-        guard record.excluded != true else { return "not used" }
-        var seen: [String] = []
-        for name in record.diff.map(\.name) where !seen.contains(name) { seen.append(name) }
-        return seen.joined(separator: " · ")
-    }
-}
-
-extension EditSpan {
-    fileprivate var name: String {
-        switch kind {
-        case _ where unclear == true: "unclear"
-        case .rewrite: "reworded"
-        case .addition: "added"
-        case .misheard, .formatting, .cleanup, .restored: kind.rawValue
-        }
+        if record.excluded == true { return "Not used" }
+        let found = EditSpan.Cause.allCases.filter { cause in record.diff.contains { $0.cause == cause } }.map(\.title)
+        return (found + (record.diff.contains { $0.cause == nil } ? ["Unclear"] : [])).joined(separator: ", ")
     }
 }

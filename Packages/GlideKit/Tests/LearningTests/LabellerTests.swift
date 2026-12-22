@@ -159,25 +159,75 @@ import Testing
         #expect(place(0..<0) == 0..<0)
     }
 
-    // MARK: With what the user says they said
+    // MARK: With what the user picks
 
-    @Test func whatTheUserSaysTheySaidDecides() {
-        let pasted = "ask the pig about the big plan", final = "Ask the vicar about the large plan today."
-        let spans = Labeller.label(raw: pasted, pasted: pasted, final: final, said: "ask the vicar about the big plan")
-        #expect(spans.filter { $0.kind == .misheard }.map(\.after) == ["vicar"])
-        #expect(spans.filter { $0.kind == .rewrite }.map(\.after) == ["large"])
-        #expect(spans.filter { $0.kind == .addition }.map(\.after) == ["today."])
-        #expect(!spans.contains { $0.unclear == true })
+    private func fix(_ pasted: String, _ final: String, raw: String? = nil) -> DictationRecord {
+        var record = DictationRecord(app: nil, rawTranscript: raw ?? pasted, refinedText: pasted, finalText: final)
+        record.diff = Labeller.label(raw: record.rawTranscript, pasted: pasted, final: final)
+        return record
     }
 
-    @Test func whatWasSaidStartsFromTheMisheardWordsPutRight() {
-        var record = DictationRecord(
-            app: nil, rawTranscript: "um deploy it to cooper netties on the big cluster", refinedText: "Deploy it to cooper netties on the big cluster.",
-            finalText: "Deploy it to Kubernetes on the large cluster.")
-        record.diff = Labeller.label(raw: record.rawTranscript, pasted: record.refinedText, final: record.finalText!)
-        #expect(Labeller.likelySaid(record) == "um deploy it to Kubernetes on the big cluster")
-        record.saidText = "deploy it to Kubernetes"
-        #expect(Labeller.likelySaid(record) == "deploy it to Kubernetes")
+    @Test func aPickedCauseOutlastsNewLabelsOnlyForTheSameChange() {
+        let old = fix("ask the pig about the big plan", "ask the vicar about the large plan").diff.map { $0.decided(.misheard) }
+        #expect(old.map(\.kind) == [.misheard, .misheard])
+        let edited = fix("ask the pig about the big plan", "ask the vicar about the huge plan").diff
+        let kept = Labeller.keepingChoices(of: old, in: edited)
+        #expect(kept.map(\.kind) == [.misheard, .rewrite])
+        #expect(kept.map(\.chosen) == [true, nil])
+    }
+
+    @Test func everyCauseCanBePickedAndSettlesAnUnclearChange() {
+        var span = fix("Send it to Marta today.", "Send it to Mirotto today.").diff[0]
+        span.unclear = true
+        #expect(span.cause == nil)
+        for cause in EditSpan.Cause.allCases {
+            #expect(span.decided(cause).cause == cause)
+            #expect(span.decided(cause).unclear == nil && span.decided(cause).chosen == true)
+        }
+        // Agreeing with formatting keeps it formatting; new words the user added stay additions.
+        #expect(fix("Is it done.", "Is it done?").diff[0].decided(.cleanup).kind == .formatting)
+        #expect(fix("Call me", "Call me tomorrow").diff[0].decided(.misheard).decided(.mine).kind == .addition)
+    }
+
+    @Test func aPickedNameIsLearnedEvenIfTheSpellCheckerKnowsIt() {
+        let known: (String) -> Bool = { ["moretti", "vicar", "marta", "pig"].contains($0) }
+        let name = fix("Send it to Marta today.", "Send it to Moretti today.").diff[0]
+        #expect(Labeller.vocabulary(from: [name], isCommonWord: known).isEmpty)
+        #expect(Labeller.vocabulary(from: [name.decided(.misheard)], isCommonWord: known).map(\.word) == ["Moretti"])
+        // An everyday word still isn't, since boosting it would replace words the user meant.
+        #expect(Labeller.vocabulary(from: [fix("ask the pig", "ask the vicar").diff[0].decided(.misheard)], isCommonWord: known).isEmpty)
+    }
+
+    @Test func agreeingWithAFixTeachesWhatPickingItsCauseWould() {
+        let known: (String) -> Bool = { ["moretti", "marta"].contains($0) }
+        var span = fix("Send it to Marta today.", "Send it to Moretti today.").diff[0]
+        #expect(Labeller.vocabulary(from: [span.agreed], isCommonWord: known).map(\.word) == ["Moretti"])
+        span.unclear = true
+        #expect(span.agreed.cause == .misheard && span.agreed.chosen == true)
+        #expect(fix("Send it Monday.", "Send it Tuesday.").diff[0].agreed.cause == .mine)
+    }
+
+    @Test func aWordOtherFixesTeachIsNotTakenBack() {
+        let first = fix("deploy it to cooper netties", "deploy it to Kubernetes")
+        var second = fix("restart cooper netties now", "restart Kubernetes now")
+        let taught = { (heard: String?) in
+            Labeller.isTaught("kubernetes", from: heard, besides: first.id, in: [first, second], isCommonWord: { _ in false })
+        }
+        #expect(taught(nil) && taught("Cooper Netties") && !taught("cuba nettie"))
+        second.diff = second.diff.map { $0.decided(.mine) }
+        #expect(!taught(nil))
+        second.diff = second.diff.map { $0.decided(.misheard) }
+        second.excluded = true
+        #expect(!taught(nil))
+    }
+
+    @Test func whatWasSaidIsTheTranscriptWithMisheardWordsPutRight() {
+        var record = fix(
+            "Deploy it to cooper netties on the big cluster.", "Deploy it to Kubernetes on the large cluster.",
+            raw: "um deploy it to cooper netties on the big cluster")
+        #expect(Labeller.said(in: record) == "um deploy it to Kubernetes on the big cluster")
+        record.diff[0].unclear = true
+        #expect(Labeller.said(in: record) == record.rawTranscript)
     }
 
     @Test func eachPastedWordKnowsWhenItWasSaid() {
