@@ -55,11 +55,39 @@ extension AppModel {
             meetings.save(record)
             showMeetingPanel()
             if !room { Task { await watchZoom(record.id, recorder) } }
+            Task { await transcribeLive(record, recorder) }
             log.notice("recording a meeting: \(record.app, privacy: .public)")
         } catch {
             log.error("call recording failed: \(error.localizedDescription, privacy: .public)")
             bar.show(Toast(symbol: "exclamationmark.triangle", title: "Couldn't record", message: error.localizedDescription, duration: 8))
             meetings.delete(record.id)
+        }
+    }
+
+    /// Fills `liveLines` every two seconds. Everyone else on a call is one speaker until the end, when voices are told apart.
+    private func transcribeLive(_ record: Meeting, _ recorder: MeetingRecorder) async {
+        liveLines = []
+        var mic = LiveWords(), call = LiveWords()
+        while meeting?.meeting.id == record.id {
+            try? await Task.sleep(for: .seconds(2))
+            // The model is still loading: what's said meanwhile is read once it has.
+            if modelProgress != nil, !modelFailed { continue }
+            let sound = recorder.take()
+            do {
+                try await mic.hear(sound.mic) { try await recognizer.words(in: $0) }
+                try await call.hear(sound.call) { try await recognizer.words(in: $0) }
+            } catch {
+                log.error("live transcript: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            let words = (mic: mic.words, call: call.words), room = record.title != nil
+            let lines = await Task.detached {
+                var record = record
+                record.transcript(you: room ? nil : words.mic, call: room ? words.mic : words.call, turns: [])
+                return record.lines
+            }.value
+            guard meeting?.meeting.id == record.id else { return }
+            if liveLines != lines { liveLines = lines }
         }
     }
 

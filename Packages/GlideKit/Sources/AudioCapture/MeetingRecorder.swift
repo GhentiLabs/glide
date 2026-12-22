@@ -21,6 +21,8 @@ public final class MeetingRecorder: @unchecked Sendable {
     public var elapsed: TimeInterval { control.sync { mic.elapsed(at: pausedAt ?? .now) } }
     public var microphoneLevel: Float { mic.level }
     public var callLevel: Float { call?.level ?? 0 }
+    /// What each track gained since the last call, at 16 kHz, so it can be transcribed while it's recorded.
+    public func take() -> (mic: [Float], call: [Float]) { (mic.take(), call?.take() ?? []) }
     private let mic: Track
     /// Nil for a meeting in a room.
     private let call: Track?
@@ -183,6 +185,14 @@ final class Track: @unchecked Sendable {
         lock.withLock { Date.now.timeIntervalSince(lastSound) < 0.6 ? min(1, peak.squareRoot() * 2) : 0 }
     }
     func elapsed(at date: Date) -> TimeInterval { lock.withLock { max(0, date.timeIntervalSince(origin)) } }
+    /// Written to the file since the last `take`.
+    private var fresh: [Float] = []
+    func take() -> [Float] {
+        lock.withLock {
+            defer { fresh = [] }
+            return fresh
+        }
+    }
 
     func skip(_ gap: TimeInterval) {
         lock.withLock {
@@ -229,9 +239,12 @@ final class Track: @unchecked Sendable {
             if due - file.length > 8_000, let silence = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(due - file.length)) {
                 silence.frameLength = silence.frameCapacity
                 try? file.write(from: silence)
+                fresh += [Float](repeating: 0, count: Int(silence.frameLength))
             }
             if let samples = out.floatChannelData?[0] {
-                let value = UnsafeBufferPointer(start: samples, count: Int(out.frameLength)).reduce(Float(0)) { max($0, abs($1)) }
+                let samples = UnsafeBufferPointer(start: samples, count: Int(out.frameLength))
+                fresh += samples
+                let value = samples.reduce(Float(0)) { max($0, abs($1)) }
                 if value > 0.001 {
                     peak = value
                     lastSound = .now

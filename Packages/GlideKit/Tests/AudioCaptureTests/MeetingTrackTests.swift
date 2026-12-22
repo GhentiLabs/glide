@@ -22,10 +22,14 @@ import Testing
         defer { try? FileManager.default.removeItem(at: url) }
         let track = try Track(url: url, origin: Date(timeIntervalSinceNow: -2))
         track.append(tone(sampleRate: 48_000))
+        var taken = track.take()
         track.append(tone(sampleRate: 24_000))
+        taken += track.take()
         track.close()
 
         let samples = try samples(url)
+        // The live transcript reads the same sound on the same clock.
+        #expect(taken.count == samples.count && track.take().isEmpty)
         // The first half second ends at 2 s; the second follows it.
         #expect(abs(samples.count - 40_000) < 1_600, "got \(samples.count)")
         #expect((samples[..<22_000].map(abs).max() ?? 1) == 0)
