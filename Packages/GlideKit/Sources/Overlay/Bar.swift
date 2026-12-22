@@ -8,6 +8,7 @@ public final class BarModel {
     public var state: SessionState = .idle {
         didSet {
             if state != oldValue { stateChanged = .now }
+            if oldValue == .idle, state != .idle { onStart() }
             // A new dictation needs the space a popup sits in, and the user has moved on from it.
             if state.isRecording, toast != nil { dismissToast() }
             if !isBusy { showNextPending() }
@@ -32,6 +33,8 @@ public final class BarModel {
     public var onStop: () -> Void = {}
     public var onCancel: () -> Void = {}
     public var onOpenSettings: () -> Void = {}
+    /// A dictation is starting; the panel checks it can be seen.
+    @ObservationIgnored var onStart: () -> Void = {}
 
     var anchor: BarAnchor
     var dragging = false
@@ -204,14 +207,26 @@ public final class BarPanel {
         DistributedNotificationCenter.default().addObserver(
             forName: .init("com.apple.dock.prefchanged"), object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.followDock() } }
+        model.onStart = { [weak self] in self?.rejoinSpace() }
     }
 
     /// The Dock takes a moment to come or go, so look now and again once it has settled.
     private func followDock() {
         place(animated: true)
+        rejoinSpace()
         Task {
             try? await Task.sleep(for: .seconds(0.8))
             if !model.dragging { place(animated: true) }
+            rejoinSpace()
+        }
+    }
+
+    /// macOS can drop a panel from a full-screen Space and leave it on the desktop, where it still counts as visible.
+    /// Ordering it front puts it back. Checks all of Glide's floating panels, so a meeting's controls come back too.
+    private func rejoinSpace() {
+        for case let panel as NSPanel in NSApp.windows
+        where panel.isVisible && !panel.isOnActiveSpace && panel.collectionBehavior.contains(.canJoinAllSpaces) {
+            panel.orderFrontRegardless()
         }
     }
 
