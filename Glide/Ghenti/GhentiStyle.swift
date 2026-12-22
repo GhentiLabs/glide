@@ -20,6 +20,11 @@ enum Ghenti {
         return .custom("Geist", size: size).weight(weight)
     }
 
+    static func nsFont(_ size: CGFloat) -> NSFont {
+        registerFonts
+        return NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: "Geist"]), size: size) ?? .systemFont(ofSize: size)
+    }
+
     private static let registerFonts: Void = {
         if let url = Bundle.main.url(forResource: "Geist", withExtension: "ttf") {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
