@@ -14,6 +14,7 @@ Only public or made-up data goes in. The user's own dictations never do.
 
     uv run training/build_cleanup.py requests --speech transcripts.jsonl     # what the teacher should rewrite
     uv run training/build_cleanup.py restyle rewrites-1.jsonl                # its made-up messages, to restyle in a second pass
+    uv run training/build_cleanup.py unseen --speech transcripts.jsonl --but rewrites-1.jsonl rewrites-2.jsonl    # to draft and correct
     uv run training/build_cleanup.py build --rewrites rewrites-1.jsonl rewrites-2.jsonl --heard transcripts.jsonl
     uv run training/build_cleanup.py --selftest
 """
@@ -29,7 +30,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "cleanup"))
-from noise import NAMES, bare, decapitalize, opening, parallel, spoken, tricky, usable
+from noise import CLASSES, FUNCTION, NAMES, bare, decapitalize, either, opening, parallel, spoken, tricky, usable
 from teacher import reject
 
 SOURCES = [  # (name, glob under datasets/, license, max documents)
@@ -42,8 +43,11 @@ RULE_PAIRS = 200_000
 NEARBY = 0.12
 KNOWN = 0.10
 ENOUGH = 16_000  # pairs of a kind there is little of
+UNSEEN = 1500  # texts of a kind for our model to draft and a second one to correct
 LONGEST = 150  # words; the app passes much longer dictations through
 LEADS = ["Never mind,", "Actually,", "Sorry,", "Wait,", "No,", "Oh,", "Okay,", "Okay, so", "Yeah,", "Also,", "No wait,", "Oh wait,"]
+FRAMES = ["The problem is", "The thing is", "My worry is", "The main thing is", "I think", "I guess", "What I mean is"]  # said and meant, before a statement
+CHOICE = re.compile(r"(Is|Are|Was|Do|Does|Did|Can|Could|Should|Will) (?:\S+ ){2,9}\S+\?")
 HEADERS = ["Subject: {}\n\n{}", "{}\n{}", "To: {}\n{}", "New message from {}\n{}", "Re: {}\n\n{}", "{}", "# {}\n{}", "Reply to {}: {}"]
 DISCOURSE = {"you know", "like", "i mean", "um", "uh"}
 
@@ -125,6 +129,10 @@ class Texts:
         self.names = {w for w, n in inside.items() if n >= 3 and n > plain[w] and w != "i"} | NAMES
         self.common = {w for w, n in plain.items() if n >= 3}
         self.openings = openings
+        self.alike: dict[str, list[str]] = {}  # everyday words by how they start: what a speaker says before the right one comes out
+        for w, n in sorted(plain.items()):
+            if n >= 20 and len(w) >= 5 and w.isalpha() and w not in FUNCTION and not any(w in c for c in CLASSES):
+                self.alike.setdefault(w[:3], []).append(w)
         rng.shuffle(self.chunks)
         with gzip.open(fs.open(OASST)) as f:
             self.asks = [t for t in map(request_text, map(json.loads, f)) if t]
@@ -144,7 +152,7 @@ class Texts:
                         return
 
     def say(self, text: str, rng: random.Random) -> str:
-        return spoken(text, rng, self.names, self.openings)
+        return spoken(text, rng, self.names, self.openings, self.alike)
 
     def nearby(self, rng: random.Random) -> str:
         """Text that could be on screen: another chunk or two, sometimes under a header made of a third."""
@@ -171,6 +179,17 @@ def write_requests(texts: Texts, speech: Path | None, out: Path, rng: random.Ran
     print(f"{out}: {dict(Counter(r['mode'] for r in rows))}")
 
 
+def write_unseen(texts: Texts, speech: Path, seen: list[Path], out: Path, rng: random.Random):
+    """Requests the teacher never answered, so our model never trained on them: what it writes for these shows what it can't do yet."""
+    write_requests(texts, speech, out, rng)
+    old = {json.loads(line)["id"] for path in seen for line in path.open()}
+    rows = [r for r in map(json.loads, out.open()) if r["id"] not in old]
+    by = {m: [r for r in rows if r["mode"] == m] for m in ("clean", "formal", "prompt")}
+    rows = [r for part in by.values() for r in rng.sample(part, min(len(part), UNSEEN))]
+    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    print(f"{out}: {dict(Counter(r['mode'] for r in rows))} unseen")
+
+
 def write_restyle(rewrites: Path, out: Path):
     second = {"ramble": "prompt", "message": "formal"}
     rows = [r for r in map(json.loads, rewrites.open()) if r["mode"] in second and not r["why"]]
@@ -190,7 +209,7 @@ def rule_pairs(texts: Texts, rng: random.Random):
         short = len(text.split()) <= 30
         if rng.random() < 0.05:  # an opening with nothing before it to take back is something the speaker meant to say
             first, _, rest = text.partition(" ")
-            lead = f"{rng.choice(LEADS)} {decapitalize(first, texts.names)} {rest}"
+            lead = f"{rng.choice(LEADS + FRAMES * (text[-1] == '.'))} {decapitalize(first, texts.names)} {rest}"
             yield texts.say(lead, rng) if rng.random() < 0.5 else lead, lead, source, lic, "lead", None
         if short and text[-1] == "." and rng.random() < 0.08:
             yield texts.say(text, rng), text[:-1], source, lic, "casual", "casual"
@@ -198,6 +217,17 @@ def rule_pairs(texts: Texts, rng: random.Random):
             yield text, text, source, lic, "good", None
         else:
             yield texts.say(text, rng), text, source, lic, "rules", None
+
+
+def choice_pairs(texts: Texts, rng: random.Random):
+    """Two questions joined by "or". It looks like a restart, and a model that takes it for one throws half the question away."""
+    asked = [(s, name, lic) for text, name, lic in texts.chunks for s in re.split(r"(?<=[.!?]) ", text) if CHOICE.fullmatch(s)]
+    for a, name, lic in asked[:ENOUGH // 4]:
+        b, other, lic2 = rng.choice(asked)
+        both = either(a, b, rng, texts.names)
+        if a != b:
+            yield (texts.say(both, rng) if rng.random() < 0.7 else both, both, "+".join(sorted({name, other})),
+                   " AND ".join(sorted({lic, lic2})), "good", None)
 
 
 def long_pairs(rows: list[dict], rng: random.Random):
@@ -238,7 +268,7 @@ def misheard(heard: str, label: str, common: set[str]) -> tuple[str, str, str] |
     letters = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
     odd = all(bare(w) not in common for w in term.split()) and (term[:1].isupper() or any(c.isdigit() for c in term))
     alike = difflib.SequenceMatcher(None, letters(wrong), letters(term), False).ratio()
-    if not odd or not term.isascii() or y - x > 3 or j - i > 4 or len(letters(term)) < 4 or not 0.45 <= alike < 1:
+    if not odd or not term.isascii() or y - x > 3 or j - i > 4 or len(letters(term)) < 3 or not 0.45 <= alike < 1:
         return None
     end = a[j - 1][len(a[j - 1].rstrip(".,!?;:")):]
     return wrong, term, " ".join(a[:i] + [term + end] + a[j:])
@@ -288,17 +318,21 @@ def teacher_pairs(texts: Texts, rewrites: list[Path], rng: random.Random):
                 yield texts.say(r["text"], rng), r["out"], "teacher", "apache-2.0", r["mode"], r["mode"]
 
 
-def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng: random.Random):
+def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng: random.Random, others: int | None = None):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     keys = ("input", "target", "source", "license", "kind", "style", "nearby", "words")
-    parts = [rule_pairs(texts, rng), human_pairs(), teacher_pairs(texts, rewrites, rng), misheard_pairs(texts, heard, rng) if heard else []]
+    parts = [rule_pairs(texts, rng), choice_pairs(texts, rng), human_pairs(), teacher_pairs(texts, rewrites, rng), misheard_pairs(texts, heard, rng) if heard else []]
     rows = [dict.fromkeys(keys) | dict(zip(keys, r)) for part in parts for r in part]
     rows += [dict.fromkeys(keys) | dict(zip(keys, r)) for r in long_pairs(rows, rng)]
     terms = sorted({w for r in rows for w in r["words"] or []})
     held = {json.loads(line)["input"] for line in (Path(__file__).parent / "cleanup/testset.jsonl").open()}
     rows = [r for r in rows if r["input"] not in held]
+    if others is not None:
+        taught = [r for r in rows if r["kind"] in ("speech", "formal", "prompt")]
+        rest = [r for r in rows if r["kind"] not in ("speech", "formal", "prompt")]
+        rows = taught + rng.sample(rest, min(others, len(rest)))
     for r in rows:
         if r["kind"].startswith("misheard"):
             continue
@@ -328,6 +362,7 @@ def selftest():
     common = {"we", "moved", "to", "wreck", "of", "vick", "last", "year", "the", "was", "red", "read"}
     assert misheard("We moved to wreck of vick last year.", "We moved to Reykjavik last year.", common) == \
         ("wreck of vick", "Reykjavik", "We moved to Reykjavik last year.")
+    assert misheard("We run it on the ELM now.", "We run it on the LLM now.", common) == ("ELM", "LLM", "We run it on the LLM now.")
     assert misheard("The was read.", "The was red.", common) is None, "an ordinary word is not a term"
     assert misheard("We moved to Oslo.", "We moved to Reykjavik last year.", common) is None, "nothing alike"
     print("selftest ok")
@@ -341,10 +376,14 @@ if __name__ == "__main__":
     p.add_argument("--docs", type=int, help="read only this many documents of each source, for a try")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("requests").add_argument("--speech", type=Path)
+    u = sub.add_parser("unseen")
+    u.add_argument("--speech", type=Path, required=True)
+    u.add_argument("--but", type=Path, nargs="+", required=True, help="the teacher's rewrites so far")
     sub.add_parser("restyle").add_argument("rewrites", type=Path)
     b = sub.add_parser("build")
     b.add_argument("--rewrites", type=Path, nargs="*", default=[])
     b.add_argument("--heard", type=Path, help='our recognizer on labelled clips, {"text", "label", "source"} a line, from asr/mine_hard.py --transcripts')
+    b.add_argument("--others", type=int, help="keep only this many pairs besides the rewrites, for a short second fine-tune")
     a = p.parse_args()
     if a.selftest or not a.cmd:
         selftest()
@@ -353,7 +392,9 @@ if __name__ == "__main__":
         rng = random.Random(a.seed)
         if a.cmd == "restyle":
             write_restyle(a.rewrites, a.out / "requests-2.jsonl")
+        elif a.cmd == "unseen":
+            write_unseen(Texts(rng, a.docs), a.speech, a.but, a.out / "unseen.jsonl", rng)
         elif a.cmd == "requests":
             write_requests(Texts(rng, a.docs), a.speech, a.out / "requests-1.jsonl", rng)
         else:
-            build(Texts(rng, a.docs), a.rewrites, a.heard, a.out, rng)
+            build(Texts(rng, a.docs), a.rewrites, a.heard, a.out, rng, a.others)

@@ -384,3 +384,30 @@
 {"id": "lead-08", "kind": "lead", "input": "Yeah, the second one looks better.", "targets": ["Yeah, the second one looks better."]}
 {"id": "lead-09", "kind": "lead", "input": "Also, can you water the plants?", "targets": ["Also, can you water the plants?"]}
 {"id": "lead-10", "kind": "lead", "input": "No, the blue one was cheaper.", "targets": ["No, the blue one was cheaper."]}
+{"id": "stutter-21", "kind": "stutter", "input": "Did you water the hydran the hydrangeas yet?", "targets": ["Did you water the hydrangeas yet?"]}
+{"id": "stutter-22", "kind": "stutter", "input": "the caterer wants the allerg allergy list by monday", "targets": ["The caterer wants the allergy list by Monday."]}
+{"id": "stutter-23", "kind": "stutter", "input": "Our neighbour plays the accord- the accordion at night.", "targets": ["Our neighbour plays the accordion at night."]}
+{"id": "stutter-24", "kind": "stutter", "input": "we'll need a bigger refrig refrigerator for the summer", "targets": ["We'll need a bigger refrigerator for the summer."]}
+{"id": "stutter-25", "kind": "stutter", "input": "The museum has an exhib an exhibition on lighthouses.", "targets": ["The museum has an exhibition on lighthouses."]}
+{"id": "restart-46", "kind": "restart", "input": "The kettle was is still warm.", "targets": ["The kettle is still warm."]}
+{"id": "restart-47", "kind": "restart", "input": "put a the lid on the jar", "targets": ["Put the lid on the jar."]}
+{"id": "restart-48", "kind": "restart", "input": "They could should arrive around six.", "targets": ["They should arrive around six.", "They should arrive around 6."]}
+{"id": "restart-49", "kind": "restart", "input": "Tell the plumber that the upstairs should, the downstairs tap is leaking.", "targets": ["Tell the plumber that the downstairs tap is leaking."]}
+{"id": "restart-50", "kind": "restart", "input": "i heard that he wanted they moved the concert indoors", "targets": ["I heard that they moved the concert indoors."]}
+{"id": "restart-51", "kind": "restart", "input": "Hang the coat the coal by the back door.", "targets": ["Hang the coal by the back door."]}
+{"id": "restart-52", "kind": "restart", "input": "We need a carpet a carpenter for the stairs.", "targets": ["We need a carpenter for the stairs."]}
+{"id": "correction-26", "kind": "correction", "input": "Order the candles, no wait, the candies for the party bags.", "targets": ["Order the candies for the party bags."]}
+{"id": "correction-27", "kind": "correction", "input": "the ferry leaves at seven no eight sorry nine", "targets": ["The ferry leaves at nine.", "The ferry leaves at 9."]}
+{"id": "good-60", "kind": "good", "input": "Is there a bus to the lake or do we have to walk?", "targets": ["Is there a bus to the lake or do we have to walk?"]}
+{"id": "good-61", "kind": "good", "input": "Did the piano tuner come or was that the gardener?", "targets": ["Did the piano tuner come or was that the gardener?"]}
+{"id": "good-62", "kind": "good", "input": "Are you bringing the tent or should I borrow one?", "targets": ["Are you bringing the tent or should I borrow one?"]}
+{"id": "good-63", "kind": "good", "input": "Is it raining there or is this just fog?", "targets": ["Is it raining there or is this just fog?"]}
+{"id": "good-64", "kind": "good", "input": "Can the dog come with us or does he stay with your aunt?", "targets": ["Can the dog come with us or does he stay with your aunt?"]}
+{"id": "good-65", "kind": "good", "input": "Was the oven on or did it cool down already?", "targets": ["Was the oven on or did it cool down already?"]}
+{"id": "good-66", "kind": "good", "input": "The curtains are long and the carpet is longer.", "targets": ["The curtains are long and the carpet is longer."]}
+{"id": "good-67", "kind": "good", "input": "They would rather paint than repair the fence.", "targets": ["They would rather paint than repair the fence."]}
+{"id": "good-68", "kind": "good", "input": "The concert in the concrete hall was sold out.", "targets": ["The concert in the concrete hall was sold out."]}
+{"id": "lead-11", "kind": "lead", "input": "The problem is we only have one ladder.", "targets": ["The problem is we only have one ladder."]}
+{"id": "lead-12", "kind": "lead", "input": "The thing is, nobody told the florist.", "targets": ["The thing is, nobody told the florist."]}
+{"id": "lead-13", "kind": "lead", "input": "My worry is the ice won't last until noon.", "targets": ["My worry is the ice won't last until noon."]}
+{"id": "lead-14", "kind": "lead", "input": "I guess we could ask the neighbours.", "targets": ["I guess we could ask the neighbours."]}

@@ -2,9 +2,11 @@
 
     vllm serve Qwen/Qwen3.5-35B-A3B-FP8 ...                                  # on the rented GPU; mlx_lm.server for a try on the Mac
     python training/cleanup/teacher.py requests.jsonl rewrites.jsonl --model Qwen/Qwen3.5-35B-A3B-FP8
+    python training/cleanup/teacher.py drafts.jsonl corrected.jsonl --model meta-models/Muse-Glimmer-1.5-30B --reasoning low
     python training/cleanup/teacher.py --selftest
 
-A request is {"id", "mode", "text"}. Modes: `clean` (a recognizer's transcript of public speech), `formal` and `prompt` (written
+A request is {"id", "mode", "text"}, and with a "draft" (what our own model wrote, from eval.py --drafts) the teacher corrects that instead
+of writing its own. It works on text, so a teacher that splits words differently from our model can do it. Modes: `clean` (a recognizer's transcript of public speech), `formal` and `prompt` (written
 text to restyle), `ramble` (a typed request, retold as someone would dictate it) and `message` (a made-up message on a topic);
 those two make the text a second pass restyles.
 Every rewrite passes `reject` or is dropped: names, numbers and negations must survive and nothing may be added. Only public or
@@ -18,7 +20,7 @@ import re
 from pathlib import Path
 
 from noise import FUNCTION, bare
-from score import ONES, TENS, words
+from score import ONES, TENS, TESTSET, report, words
 
 RULES = "Output only the rewritten text, with no introduction, notes or quotation marks."
 MODES = {
@@ -43,6 +45,8 @@ MODES = {
                "it fits a name, a number, a day or something that is not going to happen. No greeting line, no sign-off, no filler words "
                "like um. " + RULES,
 }
+CORRECT = (" You are given the original and a draft someone else wrote for it. If the draft already does all this, repeat it exactly. "
+           "Otherwise repeat it with only what is wrong put right.")
 TOLD = ("ramble", "message")  # made up by the teacher, so only their shape is checked
 NEGATIONS = {"not", "never", "no", "without", "nothing", "nobody", "none", "cannot", "neither", "nor", "avoid", "refrain", "unable", "exclude", "leave", "skip"}
 ADDED = re.compile(r"^(dear|hello|hi|here is|here's|sure|certainly)\b|\b(best regards|kind regards|sincerely|i hope this)\b", re.I)
@@ -112,7 +116,17 @@ def reject(mode: str, text: str, out: str) -> str | None:
     return None
 
 
-async def rewrite(requests: Path, out: Path, model: str, url: str, concurrency: int):
+def chat(r: dict, model: str, reasoning: str | None) -> dict:
+    """The chat request for one row. A model that always reasons runs at its own default sampling."""
+    system, user = MODES[r["mode"]], r["text"]
+    if "draft" in r:
+        system, user = system + CORRECT, f"<original>\n{r['text']}\n</original>\n<draft>\n{r['draft']}\n</draft>"
+    how = ({"max_tokens": 3000, "extra_body": {"chat_template_kwargs": {"reasoning_effort": reasoning}}} if reasoning else
+           {"max_tokens": 600, "temperature": 0.8 if r["mode"] in TOLD else 0, "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}})
+    return {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], **how}
+
+
+async def rewrite(requests: Path, out: Path, model: str, url: str, concurrency: int, reasoning: str | None):
     from openai import AsyncOpenAI
 
     client = AsyncOpenAI(base_url=url, api_key="EMPTY", timeout=600)
@@ -124,10 +138,7 @@ async def rewrite(requests: Path, out: Path, model: str, url: str, concurrency: 
         nonlocal kept
         for r in todo:  # workers share one iterator, so each request is sent once
             try:
-                reply = await client.chat.completions.create(
-                    model=model, temperature=0.8 if r["mode"] in TOLD else 0, max_tokens=600,
-                    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-                    messages=[{"role": "system", "content": MODES[r["mode"]]}, {"role": "user", "content": r["text"]}])
+                reply = await client.chat.completions.create(**chat(r, model, reasoning))
             except Exception as e:  # retried on the next run, since it leaves no line
                 print("skipped", r["id"], type(e).__name__, flush=True)
                 continue
@@ -144,7 +155,20 @@ async def rewrite(requests: Path, out: Path, model: str, url: str, concurrency: 
     print(f"{kept} kept, {sum(dropped.values())} dropped: {dict(sorted(dropped.items(), key=lambda x: -x[1]))}")
 
 
+def own_score(out: Path, *how):
+    """How good this model is at the job itself, on the made-up cases it has instructions for; the other kinds count as missing."""
+    cases = [c for c in map(json.loads, TESTSET.open()) if c.get("style") != "casual" and not c.get("nearby") and not c.get("words")]
+    asked = out.with_suffix(".asked.jsonl")
+    asked.write_text("".join(json.dumps({"id": c["id"], "mode": c.get("style") or "clean", "text": c["input"]}) + "\n" for c in cases))
+    asyncio.run(rewrite(asked, out, *how))
+    report({r["id"]: {"output": r["out"]} for r in map(json.loads, out.open())})
+
+
 def selftest():
+    row = {"mode": "clean", "text": "um the the bus is late"}
+    assert chat(row, "m", None)["messages"][1]["content"] == row["text"] and chat(row, "m", None)["temperature"] == 0
+    fix = chat({**row, "draft": "The the bus is late."}, "m", "low")
+    assert "The the bus" in fix["messages"][1]["content"] and fix["messages"][0]["content"].endswith(CORRECT) and "temperature" not in fix
     formal = "yeah we can't move the 3 boxes to Oslo before Friday"
     assert reject("formal", formal, "We cannot move the three boxes to Oslo before Friday.") is None
     assert reject("formal", formal, "We can move the three boxes to Oslo before Friday.") == "negation"
@@ -175,6 +199,9 @@ if __name__ == "__main__":
     p.add_argument("--model")
     p.add_argument("--url", default="http://127.0.0.1:8000/v1")
     p.add_argument("--concurrency", type=int, default=256)
+    p.add_argument("--testset", type=Path, metavar="OUT", help="answer the made-up test set instead, and score it")
+    p.add_argument("--reasoning", help="for a model that always reasons: how much, e.g. low")
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args()
-    selftest() if a.selftest else asyncio.run(rewrite(a.requests, a.out, a.model, a.url, a.concurrency))
+    how = (a.model, a.url, a.concurrency, a.reasoning)
+    selftest() if a.selftest else own_score(a.testset, *how) if a.testset else asyncio.run(rewrite(a.requests, a.out, *how))

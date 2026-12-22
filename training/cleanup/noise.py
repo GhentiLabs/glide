@@ -59,6 +59,10 @@ ASKS = set("what what's how why where who which can could do does did is are was
 TAKES_CLAUSE = {"is", "if", "think", "thinking", "said", "say", "when", "because", "so", "that", "know", "time", "and", "but", "as", "what", "how", "why", "where", "maybe"}
 TAKES_NOUN = {"was", "were", "are", "be", "to", "in", "for", "with", "of", "after", "at", "on", "by", "from", "about", "it's", "that's", "there's", "have", "need", "want", "all"}
 PREPOSITIONS = {"at", "to", "for", "with", "from", "on", "in", "by", "about", "near", "before", "after"}
+# After these an article can't come next, so "we should the" is plainly given up; after any other function word it can.
+DANGLING = set("his their i we they he she can could should would will must can't don't didn't i'll we'll i'm we're they're i'd we'd let's".split())
+# Small words said one for another, where the two never stand side by side: "it was is ready", "put a the lid on".
+SLIPS = [{"the", "a", "my", "your", "our"}, {"is", "was", "are", "were"}, {"can", "could", "will", "would", "should"}, {"we", "they", "he", "she"}]
 DOUBLES = {"had", "that", "very", "really", "no", "bye", "so", "much", "many", "knock", "again", "ha"}
 
 
@@ -97,13 +101,15 @@ def bare(w: str) -> str:
     return w.lower().strip(".,!?;:\"'()")
 
 
-def alternative(w: str, rng: random.Random, names: set[str] = frozenset()) -> str | None:
-    """A word the speaker could have said by mistake for `w`, written like it."""
+def alternative(w: str, rng: random.Random, names: set[str] = frozenset(), alike: dict[str, list[str]] = {}) -> str | None:
+    """A word the speaker could have said by mistake for `w`, written like it: one of its kind, or one in `alike` that starts the same."""
     b = bare(w)
     row = next((c for c in CLASSES if b in c), None) or (NAMES if w[:1].isupper() and b in names else None)
-    if row is None:
+    if row is None and len(b) >= 5 and b not in names:
+        row = {x for x in alike.get(b[:3], []) if not x.startswith(b) and not b.startswith(x)}
+    wrong = rng.choice(sorted(row - {b})) if row and row - {b} else None
+    if wrong is None:
         return None
-    wrong = rng.choice(sorted(row - {b}))
     return wrong.capitalize() if w[:1].isupper() else wrong
 
 
@@ -111,9 +117,9 @@ def decapitalize(w: str, names: set[str]) -> str:
     return w if w == "I" or w.startswith("I'") or bare(w) in names or w[1:2].isupper() else w[:1].lower() + w[1:]
 
 
-def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool) -> bool:
+def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool, alike: dict[str, list[str]] = {}) -> bool:
     """Says a wrong word first, usually backing up to the function words before it: "to Tom to Sarah". True if it could."""
-    spots = [(i, a) for i, w in enumerate(words) if (i or not w[:1].isupper()) and (a := alternative(w, rng, names))]
+    spots = [(i, a) for i, w in enumerate(words) if (i or not w[:1].isupper()) and (a := alternative(w, rng, names, alike))]
     if not spots:
         return False
     i, wrong = rng.choice(spots)
@@ -140,14 +146,24 @@ def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool) 
     return True
 
 
+def slip(words: list[str], rng: random.Random):
+    """A wrong small word right before the right one."""
+    spots = [(i, row) for i, w in enumerate(words) if i and w.isalpha() and words[i - 1][-1].isalnum() for row in SLIPS if w in row]
+    if spots:
+        i, row = rng.choice(spots)
+        words.insert(i, rng.choice(sorted(row - {words[i]})) + rng.choice(["", "", ","]))
+
+
 def carries_on(fragment: list[str], first: str) -> bool:
     """Whether a sentence starting with `first` could be the rest of `fragment`: "we should" + "start with". Then nobody can hear that
     it was given up, and a target without it teaches the model to drop words that were meant."""
     last = bare(fragment[-1])
+    if last == first or any({last, first} <= row for row in SLIPS):
+        return True  # "a look at the a map" is one wrong word, not a dropped sentence
+    if first in ARTICLES:
+        return last in TAKES_CLAUSE | TAKES_NOUN | FUNCTION - DANGLING
     if first in STARTS or bare(fragment[0]) == first:
         return last in TAKES_CLAUSE
-    if first in ARTICLES:
-        return last in TAKES_CLAUSE | TAKES_NOUN
     if first in ASKS:
         return last in TAKES_CLAUSE | {"i", "we", "you", "he", "she", "they", "it", "this"}
     return True  # a verb or a noun can follow nearly anything
@@ -157,15 +173,18 @@ def abandon(words: list[str], rng: random.Random, names: set[str], openings: dic
     """Starts another sentence, drops it and says this one: "I was going to I decided to stay home"."""
     at = 0
     clauses = [i + 1 for i, w in enumerate(words[:-3]) if w.lower() in CLAUSE and i > 2]
+    # Or in the middle of one, from a word people go back to: "make sure the kitchen should the whole house is clean".
+    middle = [i for i, w in enumerate(words[:-2]) if i > 1 and words[i - 1][-1].isalnum() and w in STARTS | ARTICLES and w in openings]
     if clauses and rng.random() < 0.25:
         at = rng.choice(clauses)
+    elif middle and rng.random() < 0.25:
+        at = rng.choice(middle)
     same = openings.get(bare(words[at]), [])
-    tries = [(rng.choice(same) if same and rng.random() < 0.4 else rng.choice(OPENINGS)).split() for _ in range(6)]
+    tries = [(rng.choice(same) if same and (at in middle or rng.random() < 0.4) else rng.choice(OPENINGS)).split() for _ in range(6)]
     fragment = next((f for f in tries if f != words[at:at + len(f)] and (cue or not carries_on(f, bare(words[at])))), None)
     if not fragment:
         return
-    if at == 0:
-        fragment[0] = fragment[0][:1].upper() + fragment[0][1:]
+    fragment[0] = decapitalize(fragment[0], names) if at else fragment[0][:1].upper() + fragment[0][1:]
     fragment[-1] += rng.choice(["", "", "", "", "", ",", ",", ",", "...", " -", "."])
     if cue:
         fragment += (rng.choice(SENTENCE_CUES) + rng.choice(["", ","])).split()
@@ -200,6 +219,12 @@ def parallel(text: str, rng: random.Random, names: set[str]) -> str | None:
     return " ".join(words[:i - 1] + [", ".join(items[:-1]) + joint + items[-1]] + words[i + 1:])
 
 
+def either(a: str, b: str, rng: random.Random, names: set[str]) -> str:
+    """Two questions asked as one choice, where both halves are meant: "Is there a map or do we follow the river?"."""
+    first, _, rest = b.partition(" ")
+    return f"{a[:-1]}{rng.choice(['', '', ','])} or {decapitalize(first, names)} {rest}"
+
+
 def stutter(words: list[str], rng: random.Random, names: set[str]):
     """Breaks off inside a word and says it again, often from a few words back: "on the t on the table"."""
     spots = [i for i, w in enumerate(words) if len(bare(w)) >= 4 and bare(w).isalpha()]
@@ -209,7 +234,8 @@ def stutter(words: list[str], rng: random.Random, names: set[str]):
     back = rng.choice([0, 1, 1, 2, 2, 3])
     while back and (back > i or not all(w[-1].isalnum() for w in words[i - back:i])):
         back -= 1
-    cut = words[i][:rng.choice([1, 1, 2, 2, 3])] + rng.choice(["", "", "", "-", "-", ",", "..."])
+    most = max(3, len(bare(words[i])) - 2)  # "the rehear the rehearsal": people also stop near the end of a long word
+    cut = words[i][:rng.choice([1, 1, 2, 2, 3, rng.randint(3, most)])] + rng.choice(["", "", "", "-", "-", ",", "..."])
     said = words[i - back:i] + [cut]
     if i - back == 0:
         words[0] = decapitalize(words[0], names)
@@ -233,7 +259,7 @@ def opening(sentence: str, rng: random.Random) -> str | None:
     return " ".join(w[:rng.choice(cuts)]) if cuts else None
 
 
-def spoken(clean: str, rng: random.Random, names: set[str] = frozenset(), openings: dict[str, list[str]] = {}) -> str:
+def spoken(clean: str, rng: random.Random, names: set[str] = frozenset(), openings: dict[str, list[str]] = {}, alike: dict[str, list[str]] = {}) -> str:
     """`clean` as a recognizer might give it back. About one in four has nothing to remove, only format to fix."""
     text = clean.replace("&", "and")
     if rng.random() < 0.7:
@@ -243,15 +269,17 @@ def spoken(clean: str, rng: random.Random, names: set[str] = frozenset(), openin
         for words in sents:
             r = rng.random()
             if r < 0.22:
-                take_back(words, rng, names, cue=False) or abandon(words, rng, names, openings, cue=False)
+                take_back(words, rng, names, False, alike) or abandon(words, rng, names, openings, cue=False)
             elif r < 0.40:
                 abandon(words, rng, names, openings, cue=False)
             elif r < 0.52:
-                take_back(words, rng, names, cue=True)
+                take_back(words, rng, names, True, alike)
             elif r < 0.55:
                 abandon(words, rng, names, openings, cue=True)
             if rng.random() < 0.15:
                 stutter(words, rng, names)
+            if rng.random() < 0.05:
+                slip(words, rng)
             if rng.random() < 0.10:
                 pause(words, rng)
         fill, repeat = rng.choice([0, 0.04, 0.08, 0.15]), rng.choice([0, 0.02, 0.06])
@@ -323,6 +351,12 @@ def selftest():
         assert words[-1] == "table." and len(words) > 5, words
         cuts.add(" ".join(words))
     assert {"Put it on the t on the table.", "Put it on the ta- the table."} <= cuts, cuts
+    cuts = set()
+    for seed in range(300):
+        words = "Check the rehearsal.".split()
+        stutter(words, random.Random(seed), set())
+        cuts.add(" ".join(words))
+    assert "Check the rehear the rehearsal." in cuts and not any("rehearsa " in c for c in cuts), cuts
     made = {parallel("Send it to Tom today.", random.Random(s), {"tom"} | NAMES) for s in range(40)} - {None}
     assert len(made) > 10 and all(re.fullmatch(r"Send it to Tom((, | and | or |, and )to [A-Z][a-z]+)+ today\.", m) for m in made), made
     assert parallel("He ran home. He ate.", random.Random(0), set()) in {f"He ran home, {j}he ate." for j in ("", "and ", "but ")}
@@ -331,6 +365,19 @@ def selftest():
     words = "We can meet at the station.".split()
     pause(words, random.Random(1))
     assert re.sub(r"[.?]", "", " ".join(words)).lower() == "we can meet at the station" and " ".join(words[:-1]).count("."), words
+    assert carries_on("the kitchen in".split(), "the") and carries_on("a look at the".split(), "a") and not carries_on("the kitchen should".split(), "the")
+    middles = set()
+    for seed in range(400):
+        words = "Please make sure the whole house is clean.".split()
+        abandon(words, random.Random(seed), set(), {"the": ["The kitchen should", "The kitchen in"]}, cue=False)
+        middles.add(" ".join(words))
+    assert "Please make sure the kitchen should the whole house is clean." in middles, middles
+    assert not any("kitchen in" in m for m in middles), middles
+    words = "The soup is ready.".split()
+    slip(words, random.Random(0))
+    assert re.fullmatch(r"The soup (was|are|were),? is ready\.", " ".join(words)), words
+    assert alternative("concrete", random.Random(0), alike={"con": ["concrete", "concretes", "concert"]}) == "concert"
+    assert either("Is it far?", "Do we need a map?", random.Random(0), set()) in ("Is it far or do we need a map?", "Is it far, or do we need a map?")
     # The last take is always the right one, whatever was taken back.
     for seed in range(200):
         words = "The meeting is on Monday.".split()

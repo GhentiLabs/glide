@@ -42,10 +42,10 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
 
 ## Cleanup recipe
 
-**Test set.** `cleanup/testset.jsonl` has 386 made-up dictations with the text they should become: fillers, repeats, restarts without
-a cue ("we should, the meeting is on Friday"), words broken off and said again ("on the t on the table"), sentences cut in two by a
-pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
-"like", deliberate repeats, questions and requests, "never mind" that is meant), the casual, formal and prompt styles, and dictations
+**Test set.** `cleanup/testset.jsonl` has 413 made-up dictations with the text they should become: fillers, repeats, restarts without
+a cue ("we should, the meeting is on Friday"), a wrong word right before the right one ("a carpet a carpenter"), words broken off and
+said again ("on the t on the table"), sentences cut in two by a pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
+"like", deliberate repeats, questions and requests, either/or questions, "never mind" and "the problem is" that are meant), the casual, formal and prompt styles, and dictations
 with nearby on-screen text that must not leak in.
 `cleanup/score.py outputs.jsonl` reports how often each defect was fixed and how often good text came through intact, separately, since
 one number hides a model that fixes more by breaking more. A defect counts as fixed only if nothing else was lost.
@@ -57,18 +57,19 @@ never taught styles, nearby text or known words:
 
 | | Shipped | Small run | Bar |
 | --- | --- | --- | --- |
-| Restarts without a cue, fixed | 0% | 86% | 80% |
+| Restarts without a cue, fixed | 0% | 80% | 80% |
 | Fillers | 31% | 82% | 90% |
 | Repeats | 36% | 96% | |
-| Spoken corrections | 36% | 84% | |
-| Broken-off words | 0% | 95% | |
+| Spoken corrections | 33% | 85% | |
+| Broken-off words | 0% | 92% | |
 | Sentences cut by a pause | 0% | 80% | |
 | Misheard names, given the right one | 0% | 50% | |
 | Casual / formal / prompt style | 13 / 5 / 10% | 100 / 95 / 35% | |
-| Good text left intact | 98% | 99% | 98% |
+| Good text left intact | 98% | 98% | 98% |
+| Meant openings kept ("the problem is") | 100% | 86% | |
 | Nearby text kept out | 0% | 100% | |
 
-The small run (`LIGHT=1`: 120k pairs, 0.4 of an epoch, $2.64 on one RTX PRO 6000) misses the bar on fillers, so it does not ship. What it
+The small run (120k pairs, 0.4 of an epoch, $2.64 on one RTX PRO 6000) misses the bar on fillers, so it does not ship. What it
 got wrong traced back to the data, fixed since and not trained yet:
 
 - An abandoned opening that still reads as part of the sentence ("we should start with...") taught it to drop openings that were meant.
@@ -76,6 +77,10 @@ got wrong traced back to the data, fixed since and not trained yet:
 - The teacher filter took the capital at the start of a bullet for an added name and dropped two thirds of the prompt lists, so
   prompts came out as one long line.
 - Misheard names were under 1% of the pairs, and "is it this or is it that?" was missing.
+- Two different questions joined by "or" ("Is it raining there or is this just fog?") lost their first half, and "the problem is" was
+  dropped as if it were a restart. Both are now taught as good text.
+- Words broken off late ("the rehear the rehearsal"), a wrong word that starts like the right one, a wrong small word ("the kettle was is
+  still warm") and restarts in the middle of a sentence were never in the data, so they stayed in.
 
 **Data.** `build_cleanup.py` keeps the exact targets of the first run, written text made spoken by rules (`cleanup/noise.py`), and adds what
 that run lacked: restarts without a cue, broken-off words, false sentence breaks, fillers without commas, and "like" and repeats that are
@@ -84,6 +89,12 @@ right if the name is among the known words or on screen, and keeps what was hear
 model (Qwen3.5-35B-A3B, Apache 2.0) clean up public speech transcribed by our own recognizer (YODAS), and write the formal and prompt
 versions. A rewrite is dropped if a name, number or negation went missing or anything was added. Some pairs of every kind carry
 nearby text the target ignores.
+
+**Corrections by a second model.** Rules know the right answer; for real speech and the styles nobody does. After the main fine-tune the
+0.8B drafts up to 1,500 texts of each kind it has never seen, Muse Glimmer 1.5 (30B, Apache 2.0) puts right what is wrong with them, and the
+0.8B trains briefly on the corrections that pass the same filter, mixed with fresh pairs of the other kinds. Glimmer splits words into
+different tokens than Qwen, so it corrects text instead of scoring tokens. It also takes the made-up test itself (`grader-eval.txt`), and
+the scores before and after (`qwen-eval.txt`, `more-eval.txt`) show whether its corrections helped.
 
 **Prompt.** The system prompt is unchanged. A style, known words that sound like something in the transcript, and nearby text go at the front of the user's message (`user_turn` in
 `cleanup/common.py`), after the part the app caches, so a plain cleanup costs what it did.
