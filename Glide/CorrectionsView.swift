@@ -130,7 +130,7 @@ private struct CorrectionList: View {
             switch press.key {
             case .space: app.player.toggle(item.record)
             case .return: approve(item, in: shown)
-            case .delete, .deleteForward: ignore(item)
+            case "\u{7F}", .deleteForward: ignore(item)  // what a Mac's Delete key sends; SwiftUI's `.delete` is U+0008
             case .escape: open = nil
             default:
                 guard let number = Int(press.characters), (1...EditSpan.Cause.allCases.count).contains(number) else { return .ignored }
