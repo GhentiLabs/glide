@@ -10,7 +10,7 @@ Only public or synthetic data is used here. The user's own dictations never leav
 | Script | Output | Private HF repo |
 | --- | --- | --- |
 | `build_dataset.py` | ~3,000 h English speech, 16 kHz Opus, from `sources.py` | `Stelath/glide-asr-en` |
-| `build_cleanup.py` | spoken → written text pairs, rule-made and teacher-made (see Cleanup recipe) | not uploaded; the first run's pairs are `Stelath/glide-cleanup-en` |
+| `build_cleanup.py` | spoken → written text pairs, rule-made and teacher-made (see Cleanup recipe) | `Stelath/tern-pairs` (the last two passes and the test set) |
 
 `build_dataset.py` resumes where it stopped. Both have `--selftest`.
 
@@ -71,7 +71,7 @@ text or known words:
 | Meant openings kept ("the problem is") | 100% | 100% | 100% | 100% | |
 | Nearby text kept out | 0% | 100% | 100% | 100% | |
 
-**The second blend is the best, and it still misses the bar on restarts** by four of 51. The fourteen it misses are left as they were said,
+**The second blend is the best and is published as [Tern 0.8B](https://huggingface.co/Stelath/tern-0.8b-coreml). It still misses the bar on restarts** by four of 51. The fourteen it misses are left as they were said,
 so they cost a fix but lose nothing. The prompt style isn't ready in any of them: it can add a requirement nobody gave.
 
 **Score on the Neural Engine, not in MLX.** The first blend passed in MLX (80% of restarts, 98.2% of good text) and not on the Neural Engine.
@@ -165,7 +165,7 @@ latency had a median of 0.34 s and a p95 of 1.0 s, at 74 tokens/s. Real fillers 
 rule-made pairs miss. The next data source should be teacher rewrites of real Parakeet output.
 
 The app ran the SFT model in MLX, 8-bit (830 MB): it scored the same as bf16 on the dictations, at a 0.24 s median
-and 0.73 s p95. It now runs the Core ML split model on the Neural Engine (see Energy, and Swift runtime below). The full-precision SFT and GRPO models are private on Hugging Face (`Stelath/glide-cleanup-qwen3.5-0.8b-*`).
+and 0.73 s p95. It now runs the Core ML split model on the Neural Engine (see Energy, and Swift runtime below).
 
 ## Core ML probe (27 Nov 2026)
 
