@@ -94,6 +94,28 @@ import Testing
         #expect(pairs.last?.target == "So tell Dana the build is green.")
     }
 
+    @Test func whatTheUserSaysTheySaidIsTheTranscript() {
+        func checked(_ final: String, said: String) -> DictationRecord {
+            let raw = "um ask the pig about uh twenty two chairs"
+            var r = record(raw, pasted: "Ask the pig about uh 22 chairs.", final: final, at: 100)
+            r.saidText = said
+            r.diff = Labeller.label(raw: raw, pasted: r.refinedText, final: final, said: said)
+            return r
+        }
+        let said = "um ask the vicar about uh twenty two chairs"
+        let pairs = Labeller.cleanupPairs(from: corrections() + [checked("Ask the vicar about 22 chairs.", said: said)], isMisspelled: { _ in false })
+        #expect(pairs.count == 33)
+        #expect(pairs.last?.input == said)
+        #expect(pairs.last?.target == "Ask the vicar about 22 chairs.")
+        // The wrong word is still in the text, or comes back when a rewrite is undone: either would teach "vicar" → "pig".
+        for final in ["Ask the pig about 22 chairs.", "Ask our priest about 22 chairs."] {
+            #expect(Labeller.cleanupPairs(from: corrections() + [checked(final, said: said)], isMisspelled: { _ in false }).count == 32)
+        }
+        // Only what the model is given has to fit.
+        #expect(Labeller.cleanupPairs(from: corrections() + [checked("Ask the vicar about 22 chairs.", said: said)], isMisspelled: { _ in false },
+                                      fits: { !$0.contains("vicar") }).count == 32)
+    }
+
     @Test func revertedWordsKeepTheTextsLayout() {
         // Added and deleted words come back out without disturbing the line breaks around them.
         let added = record("Notes\nship it", pasted: "Notes\nship it", final: "Notes\nship it today please", at: 0)

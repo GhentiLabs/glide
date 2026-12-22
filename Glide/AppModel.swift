@@ -205,7 +205,7 @@ final class AppModel {
         isTraining = true
         defer { isTraining = false }
         trainingNote = nil
-        let fitting = await cleaner.fitting(store.records.map(\.rawTranscript))
+        let fitting = await cleaner.fitting(store.records.map(Labeller.transcript))
         let examples = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
         guard !examples.isEmpty else { return }
         // The same corrections would only give the same result, and a few more hardly a different one.

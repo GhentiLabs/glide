@@ -13,19 +13,21 @@ extension Labeller {
     /// it is held out to judge training and whether the user corrected it. A correction is an edit with at least one fix to cleanup, formatting or words the
     /// cleanup model wrongly dropped; its misheard words, rewrites and additions go back to what was pasted, since the model
     /// can't know them from the transcript. Dictations kept as pasted are mixed in, up to twice as many as the corrections,
-    /// so the add-on doesn't forget what already worked. Doubted records wait until the user checks them, and transcripts
+    /// so the add-on doesn't forget what already worked. Where the user typed in what they really said, that is the transcript, and
+    /// the misheard words it puts right stay in the text. Doubted records wait until the user checks them, and transcripts
     /// the model doesn't `fit` are left out: it passes those through without cleaning. Nothing is returned until there are
     /// enough corrections, and enough of them held out.
     public static func cleanupPairs(
         from records: [DictationRecord], isMisspelled: (String) -> Bool, fits: (String) -> Bool = { _ in true }
     ) -> [(id: UUID, input: String, target: String, heldOut: Bool, corrected: Bool)] {
         let usable = records.filter {
-            $0.excluded != true && !$0.rawTranscript.isEmpty && fits($0.rawTranscript) && doubt($0, isMisspelled: isMisspelled) == nil
+            $0.excluded != true && !$0.rawTranscript.isEmpty && fits(transcript($0)) && doubt($0, isMisspelled: isMisspelled) == nil
         }
         let corrections = usable.compactMap { record -> (DictationRecord, String)? in
             guard record.verdict == .edited, record.diff.contains(where: { teaches.contains($0.kind) }),
                 let target = teachableTarget(record).map({ written($0, for: record) }),
-                target != written(record.refinedText, for: record)  // the fix it teaches may be undone pasting mid-sentence
+                target != written(record.refinedText, for: record),  // the fix it teaches may be undone pasting mid-sentence
+                record.saidText.map({ onlyWords(of: $0, in: target) }) ?? true
             else { return nil }
             return (record, target)
         }
@@ -35,7 +37,20 @@ extension Labeller {
         let kept = usable.filter { $0.verdict == .untouched }.sorted { $0.time > $1.time }.prefix(2 * corrections.count)
             .map { ($0, written($0.refinedText, for: $0)) }
         return (corrections + kept).sorted { $0.0.time < $1.0.time }.map { record, target in
-            (record.id, record.rawTranscript, target, isHeldOut(record.rawTranscript), corrected.contains(record.id))
+            // Held out by what was heard, so typing in what was said later doesn't move it to the other side.
+            (record.id, transcript(record), target, isHeldOut(record.rawTranscript), corrected.contains(record.id))
+        }
+    }
+
+    /// What the cleanup model should be given for `record`: the user's own account of what they said, or what was heard.
+    public static func transcript(_ record: DictationRecord) -> String { record.saidText ?? record.rawTranscript }
+
+    /// Whether every word of `text` was said. A misheard word the user left in the text, or that a rewrite went back to, would
+    /// otherwise teach the model to turn the right word into the wrong one.
+    static func onlyWords(of said: String, in text: String) -> Bool {
+        let after = words(text), all = folded(said)
+        return changedRuns(words(said).map(plain), after.map(plain)).allSatisfy {
+            $0.final.isEmpty || all.contains(folded(after[$0.final].joined(separator: " ")))
         }
     }
 
@@ -63,7 +78,9 @@ extension Labeller {
     /// Nil when the labels don't match the text.
     static func teachableTarget(_ record: DictationRecord) -> String? {
         guard let final = record.finalText else { return nil }
-        let others = record.diff.filter { !teaches.contains($0.kind) }.sorted { $0.finalWords.lowerBound < $1.finalWords.lowerBound }
+        // The right word is in the transcript once the user has typed in what they said.
+        let kept = record.saidText == nil ? teaches : teaches.union([.misheard])
+        let others = record.diff.filter { !kept.contains($0.kind) }.sorted { $0.finalWords.lowerBound < $1.finalWords.lowerBound }
         if others.isEmpty { return final }
         let pasted = words(record.refinedText), spots = final.ranges(of: /\S+/)
         var out = "", cursor = final.startIndex
