@@ -76,11 +76,11 @@ public enum Labeller {
         }
     }
 
-    /// The transcript with the words Glide misheard put right.
+    /// The transcript with the words Glide misheard put right. Unclear ones stay as they were heard.
     public static func said(in record: DictationRecord) -> String {
         var raw = words(record.rawTranscript)
         let place = places(of: words(record.refinedText), in: raw)
-        for span in record.diff.filter({ $0.kind == .misheard }).sorted(by: { $0.pastedWords.lowerBound > $1.pastedWords.lowerBound }) {
+        for span in record.diff.filter({ $0.cause == .misheard }).sorted(by: { $0.pastedWords.lowerBound > $1.pastedWords.lowerBound }) {
             raw.replaceSubrange(place(span.pastedWords), with: words(span.after))
         }
         return raw.joined(separator: " ")

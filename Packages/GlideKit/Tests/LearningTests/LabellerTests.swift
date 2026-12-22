@@ -199,10 +199,12 @@ import Testing
     }
 
     @Test func whatWasSaidIsTheTranscriptWithMisheardWordsPutRight() {
-        let record = fix(
+        var record = fix(
             "Deploy it to cooper netties on the big cluster.", "Deploy it to Kubernetes on the large cluster.",
             raw: "um deploy it to cooper netties on the big cluster")
         #expect(Labeller.said(in: record) == "um deploy it to Kubernetes on the big cluster")
+        record.diff[0].unclear = true
+        #expect(Labeller.said(in: record) == record.rawTranscript)
     }
 
     @Test func eachPastedWordKnowsWhenItWasSaid() {

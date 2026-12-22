@@ -125,7 +125,8 @@ private struct CorrectionList: View {
             return .handled
         }
         .onKeyPress(phases: .down) { press in
-            guard draft == nil, let item = shown.first(where: { $0.id == open }) else { return .ignored }
+            guard draft == nil, press.modifiers.isDisjoint(with: [.command, .control, .option]), let item = shown.first(where: { $0.id == open })
+            else { return .ignored }
             switch press.key {
             case .space: app.player.toggle(item.record)
             case .return: approve(item, in: shown)
@@ -140,6 +141,7 @@ private struct CorrectionList: View {
         .onChange(of: draft == nil) { _, done in if done { focused = true } }  // the keys come back after an edit
         .onAppear {
             focused = true
+            picked = filter  // so answering the last question doesn't switch the list
             // Starting on the first question shows what this page is for.
             if filter == .toCheck, let first = shown.first { show(first.id) }
         }

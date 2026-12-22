@@ -595,7 +595,7 @@ final class AppModel {
     private func vouch(for id: UUID) {
         guard let record = store.records.first(where: { $0.id == id }) else { return }
         let said = Labeller.said(in: record)
-        store.setSaid(id, record.diff.contains { $0.kind == .misheard } ? said : nil)
+        store.setSaid(id, record.diff.contains { $0.cause == .misheard } ? said : nil)
     }
 
     /// "Not a Correction" keeps the record out of learning and takes back what it taught.
