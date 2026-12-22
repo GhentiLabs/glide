@@ -70,6 +70,25 @@ import Testing
         #expect(store.records[0].verdict == .untouched)  // an empty edit changes nothing
     }
 
+    @Test func answeringForEveryChangeSettlesAFixAndSurvivesRelaunch() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = Store(directory: directory)
+        var name = EditSpan(pastedWords: 2..<3, finalWords: 2..<3, before: "Marta", after: "Mirotto", kind: .misheard)
+        name.unclear = true
+        let record = DictationRecord(
+            app: nil, rawTranscript: "Send Marta slides", refinedText: "Send it Marta big slides", finalText: "Send it Mirotto large slides",
+            diff: [name, EditSpan(pastedWords: 3..<4, finalWords: 3..<4, before: "big", after: "large", kind: .rewrite)], verdict: .edited)
+        store.add(record)
+
+        store.decide(record.id, change: 0, .mine)
+        #expect(store.records[0].diff.map(\.cause) == [.mine, .mine] && store.records[0].confirmed == nil)
+        store.decide(record.id, change: 1, .cleanup)
+        store.decide(record.id, change: 7, .cleanup)  // a change that isn't there
+        let reloaded = Store(directory: directory).records[0]
+        #expect(reloaded.diff.map(\.cause) == [.mine, .cleanup] && reloaded.confirmed == true)
+    }
+
     @Test func forgettingARecordRemovesOnlyItsLearnedWords() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

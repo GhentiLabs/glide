@@ -69,24 +69,18 @@ public enum Labeller {
         }
     }
 
-    /// Labels an edit whose real words the user typed in: a change was misheard when it brings in words they said and Glide didn't hear.
-    public static func label(raw: String, pasted: String, final: String, said: String) -> [EditSpan] {
-        let said = words(said).map(plain), heard = words(raw).map(plain)
-        return label(raw: raw, pasted: pasted, final: final).map { span in
-            guard !span.after.isEmpty, [.misheard, .rewrite, .addition].contains(span.kind) else { return span }
-            var span = span
-            let after = words(span.after).map(plain)
-            span.kind = contains(said, after) && !contains(heard, after) ? .misheard : span.before.isEmpty ? .addition : .rewrite
-            return span
+    /// `labels` with the causes the user picked before, wherever the same words changed the same way.
+    public static func keepingChoices(of old: [EditSpan], in labels: [EditSpan]) -> [EditSpan] {
+        labels.map { span in
+            old.first { $0.chosen == true && $0.pastedWords == span.pastedWords && $0.after == span.after }?.cause.map(span.decided) ?? span
         }
     }
 
-    /// The transcript with the words Glide misheard put right, as a start for the user to correct.
-    public static func likelySaid(_ record: DictationRecord) -> String {
-        if let said = record.saidText { return said }
+    /// The transcript with the words Glide misheard put right. Unclear ones stay as they were heard.
+    public static func said(in record: DictationRecord) -> String {
         var raw = words(record.rawTranscript)
         let place = places(of: words(record.refinedText), in: raw)
-        for span in record.diff.filter({ $0.kind == .misheard }).sorted(by: { $0.pastedWords.lowerBound > $1.pastedWords.lowerBound }) {
+        for span in record.diff.filter({ $0.cause == .misheard }).sorted(by: { $0.pastedWords.lowerBound > $1.pastedWords.lowerBound }) {
             raw.replaceSubrange(place(span.pastedWords), with: words(span.after))
         }
         return raw.joined(separator: " ")
@@ -122,17 +116,19 @@ public enum Labeller {
 
     /// Words worth adding to the vocabulary: the corrected side of misheard spans that holds a name or a word the model is unlikely to know.
     /// `isCommonWord` gets a lowercased word. Short terms are left out because boosting ignores them, and unclear ones until the user confirms.
-    public static func vocabulary(from spans: [EditSpan], isCommonWord: (String) -> Bool) -> [(word: String, heardAs: String)] {
+    /// A name the user picked as misheard counts even if the spell checker knows it.
+    public static func vocabulary(from spans: [EditSpan], isCommonWord: (String) -> Bool) -> [(word: String, heardAs: String, chosen: Bool)] {
         spans.filter { $0.kind == .misheard && $0.unclear != true }.compactMap { span in
             let word = span.after.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
             let heard = span.before.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
             // Capitalised where Glide wrote it lowercase is a name, even if the spell checker knows the word.
             let madeCapital = word.first?.isUppercase == true && heard.first?.isLowercase == true
-            let unusual = madeCapital || word.split(separator: " ").contains { w in
+            let pickedName = span.chosen == true && span.pastedWords.lowerBound > 0 && word.first?.isUppercase == true
+            let unusual = madeCapital || pickedName || word.split(separator: " ").contains { w in
                 w.dropFirst().contains(where: \.isUppercase) || w.contains(where: \.isNumber) || !isCommonWord(w.lowercased())
             }
             guard unusual, word.count >= 4, word.lowercased() != heard.lowercased(), !isWeakAlias(heard) else { return nil }
-            return (word, heard)
+            return (word, heard, span.chosen == true)
         }
     }
 

@@ -41,6 +41,8 @@ import Testing
         record.diff[1].unclear = true
         #expect(record.diff[1].after == "Kubernetes")
         #expect(Labeller.doubt(record, isMisspelled: isMisspelled) == .unclear("Kubernetes"))
+        record.finalSource = .history  // editing the text in Glide doesn't answer the question
+        #expect(Labeller.doubt(record, isMisspelled: isMisspelled) == .unclear("Kubernetes"))
         record.confirmed = true
         #expect(Labeller.doubt(record, isMisspelled: isMisspelled) == nil)
         // An everyday word teaches nothing, so it isn't worth asking about.
