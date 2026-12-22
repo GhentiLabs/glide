@@ -28,7 +28,6 @@ struct LearnedView: View {
                     if app.showsCorrections {
                         EditRate(records: app.store.records)
                         CorrectionsView(query: query, scroll: scroll)
-                        AppsSection(records: app.store.records)
                     } else {
                         dictionary
                     }
@@ -171,47 +170,6 @@ private struct WordChip: View {
     }
 
     private func forget() { app.store.remove(entries: [entry.id]) }
-}
-
-/// How often Glide could follow your edits in each app. Terminals and some web apps may not allow it.
-private struct AppsSection: View {
-    let records: [DictationRecord]
-    @State private var expanded = false
-
-    private var apps: [(id: String, name: String, followed: Int, total: Int)] {
-        Dictionary(grouping: records.filter { $0.verdict != .pending && $0.skipReason != .learningOff }) { $0.app ?? "" }
-            .map { id, group in
-                (id, group[0].appName ?? "Unknown app", group.filter { $0.verdict == .edited || $0.verdict == .untouched }.count, group.count)
-            }
-            .sorted { $0.total > $1.total }
-    }
-
-    var body: some View {
-        let apps = apps
-        if !apps.isEmpty {
-            DisclosureGroup(isExpanded: $expanded) {
-                VStack(spacing: 0) {
-                    ForEach(apps, id: \.id) { app in
-                        HStack {
-                            Text(app.name)
-                            Spacer()
-                            Text("followed \(app.followed) of \(app.total)").monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                .card(padding: 6)
-                .padding(.top, 10)
-            } label: {
-                SectionTitle("Apps")
-            }
-        }
-    }
-}
-
-extension DictationRecord {
-    @MainActor var appName: String? { InstalledApp.find(app)?.name }
 }
 
 /// An app's name and icon, kept after the first lookup because each one reads the disk.
