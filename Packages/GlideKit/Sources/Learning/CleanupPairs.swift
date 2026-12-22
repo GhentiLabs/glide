@@ -27,7 +27,7 @@ extension Labeller {
             guard record.verdict == .edited, record.diff.contains(where: { teaches.contains($0.kind) }),
                 let target = teachableTarget(record).map({ written($0, for: record) }),
                 target != written(record.refinedText, for: record),  // the fix it teaches may be undone pasting mid-sentence
-                record.saidText.map({ onlyWords(of: $0, in: target) }) ?? true
+                addsNothing(target, for: record)
             else { return nil }
             return (record, target)
         }
@@ -45,12 +45,16 @@ extension Labeller {
     /// What the cleanup model should be given for `record`: the user's own account of what they said, or what was heard.
     public static func transcript(_ record: DictationRecord) -> String { record.saidText ?? record.rawTranscript }
 
-    /// Whether every word of `text` was said. A misheard word the user left in the text, or that a rewrite went back to, would
-    /// otherwise teach the model to turn the right word into the wrong one.
-    static func onlyWords(of said: String, in text: String) -> Bool {
+    /// Whether every word of `text` was said, or is one the user wants cleanup to write. A misheard word the user left in the text, or
+    /// that a rewrite went back to, would otherwise teach the model to turn the right word into the wrong one. Without the user's
+    /// account of what they said there is nothing to check against.
+    static func addsNothing(_ text: String, for record: DictationRecord) -> Bool {
+        guard let said = record.saidText else { return true }
         let after = words(text), all = folded(said)
-        return changedRuns(words(said).map(plain), after.map(plain)).allSatisfy {
-            $0.final.isEmpty || all.contains(folded(after[$0.final].joined(separator: " ")))
+        let wanted = Set(record.diff.filter { $0.kind == .cleanup }.flatMap { words($0.after).map(plain) })
+        return changedRuns(words(said).map(plain), after.map(plain)).allSatisfy { run in
+            let unsaid = folded(after[run.final].filter { !wanted.contains(plain($0)) }.joined(separator: " "))
+            return unsaid.isEmpty || all.contains(unsaid)
         }
     }
 

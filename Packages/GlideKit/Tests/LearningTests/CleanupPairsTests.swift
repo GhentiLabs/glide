@@ -111,6 +111,11 @@ import Testing
         for final in ["Ask the pig about 22 chairs.", "Ask our priest about 22 chairs."] {
             #expect(Labeller.cleanupPairs(from: corrections() + [checked(final, said: said)], isMisspelled: { _ in false }).count == 32)
         }
+        // Unless the user says cleanup should have written it that way.
+        var chosen = checked("Ask the vicar about 22 seats.", said: said)
+        #expect(Labeller.cleanupPairs(from: corrections() + [chosen], isMisspelled: { _ in false }).last?.target == "Ask the vicar about 22 chairs.")
+        for i in chosen.diff.indices where chosen.diff[i].after == "seats." { chosen.diff[i].kind = .cleanup }
+        #expect(Labeller.cleanupPairs(from: corrections() + [chosen], isMisspelled: { _ in false }).last?.target == "Ask the vicar about 22 seats.")
         // Only what the model is given has to fit.
         #expect(Labeller.cleanupPairs(from: corrections() + [checked("Ask the vicar about 22 chairs.", said: said)], isMisspelled: { _ in false },
                                       fits: { !$0.contains("vicar") }).count == 32)
