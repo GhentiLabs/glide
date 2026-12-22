@@ -24,7 +24,7 @@ const (
 	maxTrainingBytes = 8 << 20 // decoded sealed training item
 	minSealedBytes   = 1 + 12 + 16
 	sealedVersion    = 0x01
-	wrappedKeyBytes  = 512 // RSA-4096 OAEP output
+	wrappedKeyBytes  = xwingEncapsulatedBytes + 512 + 16 // an RSA-4096 OAEP output inside X-Wing HPKE
 	jsonSlack        = 4 << 10
 	defaultPageSize  = 200
 	maxPageSize      = 500
@@ -42,7 +42,7 @@ func New(cfg config.Config, repo *repository.Repository) http.Handler {
 		repo:     repo,
 		objects:  newObjects(cfg),
 		verifier: newVerifier(cfg.AuthIssuer, cfg.AuthAudience, cfg.AuthJWKSURL),
-		training: &trainingKeys{url: cfg.TrainingKeyURL, client: &http.Client{Timeout: 10 * time.Second}},
+		training: &trainingKeys{url: cfg.TrainingKeyURL, xwing: cfg.TrainingXWingPublicKey, client: &http.Client{Timeout: 10 * time.Second}},
 	}
 	root := http.NewServeMux()
 	root.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -62,6 +62,7 @@ func New(cfg config.Config, repo *repository.Repository) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("POST /links/{id}", a.createMeetingLink)
 	api.HandleFunc("PUT /inbox/address", a.registerInbox)
+	api.HandleFunc("POST /inbox/keys", a.inboxKeys)
 	api.HandleFunc("GET /inbox", a.inbox)
 	api.HandleFunc("POST /inbox/team", a.sendTeam)
 	api.HandleFunc("POST /inbox/{id}", a.sendMeeting)
@@ -241,7 +242,7 @@ func (a *App) setTrainingConsent(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, consent, err)
 }
 
-// putTrainingItem stores wrappedKey (512 bytes) followed by the sealed item, as sent, at
+// putTrainingItem stores wrappedKey (1648 bytes) followed by the sealed item, as sent, at
 // training/<id>. The account is recorded only in the database, so turning sharing off can delete it.
 func (a *App) putTrainingItem(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
@@ -267,7 +268,7 @@ func (a *App) putTrainingItem(w http.ResponseWriter, r *http.Request) {
 		body, err = readBody(w, r, wrappedKeyBytes+maxTrainingBytes)
 	}
 	if err == nil && len(body) < wrappedKeyBytes {
-		err = fail(http.StatusBadRequest, "bad_request", "the body must start with a 512-byte RSA-4096 wrapped key")
+		err = fail(http.StatusBadRequest, "bad_request", "the body must start with a 1648-byte wrapped key")
 	}
 	if err == nil {
 		err = checkSealed(body[wrappedKeyBytes:])

@@ -181,9 +181,7 @@ struct ShareTranscriptSheet: View {
                 guard let team else { return }
                 try await api.sendToTeam(SharedTranscript(meeting, team: team.name), addresses: team.members.map(\.address), from: sender)
             case .person:
-                let id = UUID(), address = code.trimmingCharacters(in: .whitespacesAndNewlines)
-                let sealed = try MeetingInbox.seal(SharedTranscript(meeting), to: address, from: sender, id: id)
-                try await api.sendMeeting(id, address: address, sealed: sealed)
+                try await api.send(SharedTranscript(meeting), to: code.trimmingCharacters(in: .whitespacesAndNewlines), from: sender)
             }
             sent = true
         } catch GhentiError.badKey {
@@ -256,7 +254,7 @@ private struct TeamEditor: View {
     private func add() {
         let code = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, (try? MeetingInbox.recipient(code, sender: sender)) != nil else {
+        guard !label.isEmpty, MeetingInbox.isAddress(code, sender: sender) else {
             error = "Enter a name and another person’s receiving code."
             return
         }
@@ -366,7 +364,7 @@ struct SharedMeetings: View {
         do {
             guard let key = await app.account.session.appKey, app.account.user?.sub == sub else { throw GhentiError.signedOut }
             let receiver = try MeetingInbox(appKey: key.key, sub: sub)
-            try await app.account.api.registerInbox(receiver.address)
+            try await app.account.api.registerInbox(receiver)
             let messages = try await app.account.api.inbox()
             guard app.account.user?.sub == sub, !Task.isCancelled else { return }
             address = receiver.address

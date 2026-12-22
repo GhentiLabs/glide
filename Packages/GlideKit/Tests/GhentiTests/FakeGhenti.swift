@@ -17,6 +17,7 @@ final class FakeGhenti: HTTPTransport, WebAuthenticator, @unchecked Sendable {
     // API
     var records: [UUID: GlideAPI.Record] = [:]
     var audio: [UUID: Data] = [:]
+    var inboxKeys: [String: Data] = [:]
     var seq: Int64 = 0
     var keyKid = 0
 
@@ -64,6 +65,7 @@ final class FakeGhenti: HTTPTransport, WebAuthenticator, @unchecked Sendable {
         return lock.withLock { () -> (Data, HTTPURLResponse) in
             switch (request.httpMethod!, parts.first, parts.dropFirst().first.flatMap(UUID.init(uuidString:))) {
             case ("POST", "links", .some): return reply(201)
+            case ("POST", "inbox", nil): return parts.last == "keys" ? json(inboxKeys) : reply(204)
             case ("GET", "account", _):
                 return json(GlideAPI.Account(keyKid: keyKid, records: records.count, audioBytes: 0, training: .init(enabled: false, items: 0)))
             case ("GET", "records", nil):

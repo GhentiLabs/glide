@@ -2,6 +2,8 @@ package config
 
 import (
 	"bufio"
+	"crypto/hpke"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"strconv"
@@ -21,6 +23,8 @@ type Config struct {
 	S3CredentialsFile       string
 	// TrainingKeyURL is OpenBao transit's read-key endpoint for glide-training, through the agent's local proxy.
 	TrainingKeyURL string
+	// TrainingXWingPublicKey is the post-quantum half items are sealed to (TRAINING_XWING_PUBLIC_KEY, base64).
+	TrainingXWingPublicKey []byte
 }
 
 // Load reads the environment, first filling unset keys from SECRETS_ENV_FILE when it is set.
@@ -30,7 +34,15 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("load %s: %w", path, err)
 		}
 	}
+	xwing, err := base64.StdEncoding.DecodeString(os.Getenv("TRAINING_XWING_PUBLIC_KEY"))
+	if err == nil {
+		_, err = hpke.MLKEM768X25519().NewPublicKey(xwing)
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("TRAINING_XWING_PUBLIC_KEY: %w", err)
+	}
 	return Config{
+		TrainingXWingPublicKey:  xwing,
 		Port:                    intFromEnv("PORT", 8080),
 		AuthIssuer:              get("AUTH_ISSUER", "https://auth.ghenti.com/api/auth"),
 		AuthAudience:            get("AUTH_AUDIENCE", "https://glide.ghenti.com/v1"),

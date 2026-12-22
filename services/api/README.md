@@ -5,7 +5,7 @@ It stores sealed records and audio and never decrypts them; it checks only their
 
 ## Meeting sharing
 
-Apply migrations 0003 and 0004 before enabling the inbox. Opening Shared with me registers the recipient’s public code using their unlocked Ghenti vault. Senders paste this code and explicitly send a transcript snapshot. The API sees the account IDs, receiving code, delivery time and sealed bytes. It never receives meeting audio or voiceprints. The copy remains until the recipient removes it, independent of the sender’s local meeting or sync settings. Resetting the vault can make earlier shares unreadable.
+Apply migrations 0003 to 0005 before enabling the inbox. Opening Shared with me registers the recipient’s X-Wing (ML-KEM-768 + X25519) public key using their unlocked Ghenti vault. The receiving code carries that key’s hash, so the sender’s app refuses a key the server swapped. Senders paste this code and explicitly send a transcript snapshot. The API sees the account IDs, receiving code, delivery time and sealed bytes. It never receives meeting audio or voiceprints. The copy remains until the recipient removes it, independent of the sender’s local meeting or sync settings. Resetting the vault can make earlier shares unreadable.
 
 A team is a named list in the sender’s local Keychain. Team sends create an independently encrypted inbox item for each member in one database transaction. Members see the team name, not the other receiving codes. Removing a member affects future sends only.
 
@@ -35,6 +35,7 @@ On the ghenti-app chart: `command: [/glide-api]`, `migrate: [/glide-api, migrate
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | region `garage` | Garage bucket for `glide/<sub>/audio/<id>` and `training/<id>` |
 | `S3_CREDENTIALS_FILE` | | `{"access_key_id","secret_access_key"}`, re-read as it rotates (`/run/secrets/s3.json`) |
 | `TRAINING_KEY_URL` | `http://127.0.0.1:8100/v1/transit/keys/glide-training` | OpenBao transit read-key, through the agent proxy |
+| `TRAINING_XWING_PUBLIC_KEY` | required | X-Wing public key (base64) training items are also sealed to |
 
 ## Test
 

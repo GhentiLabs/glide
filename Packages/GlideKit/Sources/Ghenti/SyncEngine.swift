@@ -171,7 +171,8 @@ public struct TrainingShare: Sendable {
     public func share(_ record: DictationRecord, opus: Data?) async throws {
         let key = try await api.trainingKey()
         let id = TrainingItem.id(for: record.id, appKey: appKey)
-        let item = try TrainingCrypto.seal(try TrainingItem(anonymizing: record).framed(audio: opus), id: id, publicKeyPEM: key.publicKeyPem)
+        let item = try TrainingCrypto.seal(try TrainingItem(anonymizing: record).framed(audio: opus), id: id,
+                                           publicKeyPEM: key.publicKeyPem, xwingPublicKey: key.xwingPublicKey)
         try await api.putTrainingItem(id, keyVersion: key.version, item: item)
     }
 
