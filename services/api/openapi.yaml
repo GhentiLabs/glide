@@ -27,12 +27,16 @@ info:
     places, organizations, email addresses, phone numbers, street addresses, links and long numbers in the
     text become placeholders such as <NAME_1>; the app becomes a category; there is no time, no account and
     no record id. The recording is kept as is. Each item is sealed with a fresh 32-byte key, and that key is
-    encrypted with RSA-OAEP-SHA-256 to the public half of the OpenBao transit key `glide-training`. Only the
-    training job's identity may call transit decrypt. This API stores items without being able to read them.
+    encrypted with RSA-OAEP-SHA-256 to the public half of the OpenBao transit key `glide-training`, then sealed
+    to Ghenti's X-Wing key (ML-KEM-768 + X25519), so an item stays sealed against a future quantum computer and
+    opening it takes both private keys. Only the training job's identity may call transit decrypt. This API
+    stores items without being able to read them.
       id          = a training id: HMAC-SHA256(key: HKDF-SHA256(appKey, info "glide/v1/training-id"), "<record id>"),
                     first 16 bytes as a UUID, so a later edit replaces the item but it can't be matched to the record
-      body        = wrappedKey (512 bytes, RSA-OAEP-SHA-256 of the item key) | sealed
-      sealed      = 0x01 | nonce (12) | AES-256-GCM ciphertext | tag (16), AAD "glide/v1|training|<id>"
+      body        = wrappedKey (1648 bytes) | sealed
+      wrappedKey  = HPKE base mode, X-Wing/HKDF-SHA256/AES-256-GCM, info "glide/v2|training|<id>", no AAD:
+                    encapsulated key (1120 bytes) | RSA-OAEP-SHA-256 of the item key (512 bytes) | tag (16)
+      sealed      = 0x01 | nonce (12) | AES-256-GCM ciphertext | tag (16), AAD "glide/v2|training|<id>"
       plaintext   = JSON length (4 bytes, big-endian) | JSON TrainingItem | Opus/CAF recording (may be empty)
       TrainingItem = { "version": 1, "category": "email"|"chat"|"code"|"document"|"other", "rawTranscript",
                        "pastedText", "finalText"?, "edits": [{ "before", "after", "kind" }], "verdict" }
@@ -92,7 +96,7 @@ paths:
                 required: [id, address, sealed]
                 properties:
                   id: { type: string, format: uuid }
-                  address: { type: string, maxLength: 172 }
+                  address: { $ref: "#/components/schemas/ReceivingCode" }
                   sealed: { type: string, contentEncoding: base64 }
       responses:
         "204": { description: Delivered to all recipients }
@@ -100,18 +104,42 @@ paths:
   /inbox/address:
     put:
       operationId: registerInbox
-      description: Register the signed-in subject and their public receiving key, replacing any earlier code.
+      description: Register the signed-in subject's X-Wing public key, replacing any earlier one. The code must carry its hash.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [address]
+              required: [address, publicKey]
               properties:
-                address: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9_-]{43}$' }
+                address: { $ref: "#/components/schemas/ReceivingCode" }
+                publicKey: { type: string, contentEncoding: base64, description: "X-Wing (ML-KEM-768 + X25519), 1216 bytes" }
       responses:
         "204": { description: Registered }
+        default: { $ref: "#/components/responses/Error" }
+  /inbox/keys:
+    post:
+      operationId: getInboxKeys
+      description: The X-Wing public key behind each receiving code. The app must check each against the hash in its code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 20
+              items: { $ref: "#/components/schemas/ReceivingCode" }
+      responses:
+        "200":
+          description: Public keys by receiving code
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: { type: string, contentEncoding: base64, description: "1216 bytes" }
+        "404": { description: A receiving code is unknown }
         default: { $ref: "#/components/responses/Error" }
   /inbox:
     get:
@@ -139,11 +167,11 @@ paths:
       operationId: sendMeeting
       description: |
         One immutable transcript snapshot. The server takes the sender from the bearer token.
-        The receiving code is the subject, a dot and the unpadded base64url X25519 public key.
-        The recipient derives its private key with HKDF-SHA256 from the vault app key, empty salt,
-        info "glide/v1/inbox/<sub>", 32 bytes. HPKE base mode, X25519/HKDF-SHA256/ChaChaPoly,
-        info "glide/v1/inbox|<lowercase UUID>|<sender sub>|<receiving code>", no AAD.
-        Sealed bytes are the 32-byte encapsulated key followed by ciphertext and tag, at most
+        The receiving code is the subject, ".pq." and the unpadded base64url SHA-256 of the X-Wing public key.
+        The recipient derives the key's 32-byte seed with HKDF-SHA256 from the vault app key, empty salt,
+        info "glide/v2/inbox/<sub>". HPKE base mode, X-Wing/HKDF-SHA256/AES-256-GCM,
+        info "glide/v2/inbox|<lowercase UUID>|<sender sub>|<receiving code>", no AAD.
+        Sealed bytes are the 1120-byte encapsulated key followed by ciphertext and tag, at most
         512 KiB total. Plaintext is JSON with title, date and text strings, without audio or voiceprints.
       requestBody:
         required: true
@@ -153,7 +181,7 @@ paths:
               type: object
               required: [address, sealed]
               properties:
-                address: { type: string, maxLength: 172 }
+                address: { $ref: "#/components/schemas/ReceivingCode" }
                 sealed: { type: string, contentEncoding: base64 }
       responses:
         "204": { description: Delivered }
@@ -275,18 +303,19 @@ paths:
   /training/key:
     get:
       operationId: getTrainingKey
-      description: The current public key items are encrypted to, from OpenBao transit `glide-training`.
+      description: The current public keys items are encrypted to. The RSA one is from OpenBao transit `glide-training`.
       responses:
         "200":
-          description: RSA-4096 public key
+          description: RSA-4096 and X-Wing public keys
           content:
             application/json:
               schema:
                 type: object
-                required: [version, publicKeyPem]
+                required: [version, publicKeyPem, xwingPublicKey]
                 properties:
                   version: { type: integer, minimum: 1 }
                   publicKeyPem: { type: string }
+                  xwingPublicKey: { type: string, contentEncoding: base64, description: "1216 bytes" }
         default: { $ref: "#/components/responses/Error" }
 
   /training/consent:
@@ -324,7 +353,7 @@ paths:
         required: true
         content:
           application/octet-stream:
-            schema: { type: string, format: binary, description: "wrappedKey (512 bytes) | sealed (at most 8 MiB)" }
+            schema: { type: string, format: binary, description: "wrappedKey (1648 bytes) | sealed (at most 8 MiB)" }
       responses:
         "204": { description: Stored }
         default: { $ref: "#/components/responses/Error" }
@@ -341,6 +370,9 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    ReceivingCode:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{1,128}\.pq\.[A-Za-z0-9_-]{43}$'
     Record:
       type: object
       required: [id, kid, revision, seq, deleted, sealed, hasAudio]

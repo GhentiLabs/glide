@@ -13,10 +13,26 @@ type MeetingShare struct {
 	Sealed []byte `json:"sealed"`
 }
 
-func (r *Repository) RegisterInbox(ctx context.Context, sub, address string) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO meeting_addresses(sub,address) VALUES($1,$2)
-        ON CONFLICT(sub) DO UPDATE SET address=EXCLUDED.address`, sub, address)
+func (r *Repository) RegisterInbox(ctx context.Context, sub, address string, publicKey []byte) error {
+	_, err := r.pool.Exec(ctx, `INSERT INTO meeting_addresses(sub,address,public_key) VALUES($1,$2,$3)
+        ON CONFLICT(sub) DO UPDATE SET address=EXCLUDED.address, public_key=EXCLUDED.public_key`, sub, address, publicKey)
 	return err
+}
+
+// InboxKeys returns the public key behind each code it knows.
+func (r *Repository) InboxKeys(ctx context.Context, addresses []string) (map[string][]byte, error) {
+	rows, err := r.pool.Query(ctx, "SELECT address, public_key FROM meeting_addresses WHERE address=ANY($1) AND public_key IS NOT NULL", addresses)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string][]byte{}
+	var address string
+	var key []byte
+	_, err = pgx.ForEachRow(rows, []any{&address, &key}, func() error {
+		keys[address] = key
+		return nil
+	})
+	return keys, err
 }
 
 type Delivery struct {

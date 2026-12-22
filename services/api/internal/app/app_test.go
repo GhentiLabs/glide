@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hpke"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
@@ -138,7 +140,7 @@ func newEnv(t *testing.T) *testEnv {
 	cfg := config.Config{
 		AuthIssuer: issuer, AuthAudience: audience, AuthJWKSURL: jwks.URL,
 		S3Endpoint: s3Server.URL, S3Region: "garage", S3Bucket: bucket, S3CredentialsFile: credentials,
-		TrainingKeyURL: transit.URL,
+		TrainingKeyURL: transit.URL, TrainingXWingPublicKey: []byte("xwing"),
 	}
 	env.handler = New(cfg, testRepository(t))
 	return env
@@ -478,7 +480,7 @@ func TestDeleteAllSynced(t *testing.T) {
 func TestTrainingConsentGatesItems(t *testing.T) {
 	env := newEnv(t)
 	alice, bob := env.as(t, "alice"), env.as(t, "bob")
-	wrapped := sealed(512)
+	wrapped := sealed(wrappedKeyBytes)
 	item := func(sealedBytes []byte) []byte { return append(append([]byte{}, wrapped...), sealedBytes...) }
 	put := func(token, id string, body []byte) *httptest.ResponseRecorder {
 		return env.do(t, token, "PUT", "/v1/training/items/"+id+"?keyVersion=2", body)
@@ -507,7 +509,7 @@ func TestTrainingConsentGatesItems(t *testing.T) {
 	expect(t, put(alice, id3, item(sealed(8<<20+1))), http.StatusRequestEntityTooLarge)
 	// Stored as sent, with no account in the path.
 	key := "training/" + id1
-	if !bytes.Equal(env.s3.objects[key][:512], wrapped) || len(env.s3.objects[key]) != 512+70 || env.s3.meta[key].Get("X-Amz-Meta-Key-Version") != "2" {
+	if !bytes.Equal(env.s3.objects[key][:wrappedKeyBytes], wrapped) || len(env.s3.objects[key]) != wrappedKeyBytes+70 || env.s3.meta[key].Get("X-Amz-Meta-Key-Version") != "2" {
 		t.Fatalf("stored item: %d bytes, meta %v", len(env.s3.objects[key]), env.s3.meta[key])
 	}
 	if keys := env.s3.keys("training/alice"); len(keys) != 0 {
@@ -521,7 +523,7 @@ func TestTrainingConsentGatesItems(t *testing.T) {
 	expect(t, env.do(t, bob, "PUT", "/v1/training/consent", map[string]bool{"enabled": true}), http.StatusOK)
 	expect(t, put(bob, id1, item(sealed(80))), http.StatusForbidden)
 	expect(t, env.do(t, bob, "DELETE", "/v1/training/items/"+id1, nil), http.StatusNoContent)
-	if len(env.s3.objects[key]) != 512+70 {
+	if len(env.s3.objects[key]) != wrappedKeyBytes+70 {
 		t.Fatal("another account changed the item")
 	}
 
@@ -548,7 +550,7 @@ func TestTrainingKeyIsCached(t *testing.T) {
 	alice := env.as(t, "alice")
 	for range 2 {
 		key := decode[publicKey](t, env.do(t, alice, "GET", "/v1/training/key", nil))
-		if key.Version != 2 || !strings.Contains(key.PublicKeyPEM, "NEW") {
+		if key.Version != 2 || !strings.Contains(key.PublicKeyPEM, "NEW") || string(key.XWingPublicKey) != "xwing" {
 			t.Fatalf("key = %+v", key)
 		}
 	}
@@ -576,18 +578,41 @@ func TestPublicPages(t *testing.T) {
 	expect(t, env.do(t, "", "GET", "/health", nil), http.StatusOK)
 }
 
+// registration is what an app sends to receive transcripts: an X-Wing public key and the code that carries its hash.
+func registration(t *testing.T, name string) (string, map[string]any) {
+	t.Helper()
+	private, err := hpke.MLKEM768X25519().GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := private.PublicKey().Bytes()
+	hash := sha256.Sum256(key)
+	address := name + ".pq." + base64.RawURLEncoding.EncodeToString(hash[:])
+	return address, map[string]any{"address": address, "publicKey": key}
+}
+
 func TestMeetingInbox(t *testing.T) {
 	env := newEnv(t)
 	alice, bob, mallory := env.as(t, "alice"), env.as(t, "bob"), env.as(t, "mallory")
-	address := "bob." + base64.RawURLEncoding.EncodeToString(sealed(32))
-	registration := map[string]string{"address": address}
-	expect(t, env.do(t, mallory, "PUT", "/v1/inbox/address", registration), 400)
-	expect(t, env.do(t, bob, "PUT", "/v1/inbox/address", registration), 204)
+	address, registered := registration(t, "bob")
+	otherAddress, other := registration(t, "bob")
+	expect(t, env.do(t, alice, "POST", "/v1/inbox/keys", []string{address}), 404)
+	expect(t, env.do(t, mallory, "PUT", "/v1/inbox/address", registered), 400)
+	expect(t, env.do(t, bob, "PUT", "/v1/inbox/address", map[string]any{"address": address, "publicKey": other["publicKey"]}), 400)
+	expect(t, env.do(t, bob, "PUT", "/v1/inbox/address", map[string]any{"address": "bob." + strings.Repeat("A", 43)}), 400) // before X-Wing
+	expect(t, env.do(t, bob, "PUT", "/v1/inbox/address", other), 204)
+	expect(t, env.do(t, bob, "PUT", "/v1/inbox/address", registered), 204)
+	expect(t, env.do(t, alice, "POST", "/v1/inbox/keys", []string{address, otherAddress}), 404) // replaced
+	expect(t, env.do(t, "", "POST", "/v1/inbox/keys", []string{address}), 401)
+	expect(t, env.do(t, alice, "POST", "/v1/inbox/keys", []string{}), 400)
+	if got := decode[map[string][]byte](t, env.do(t, alice, "POST", "/v1/inbox/keys", []string{address})); !bytes.Equal(got[address], registered["publicKey"].([]byte)) {
+		t.Fatal("wrong key for the code")
+	}
 	path := "/v1/inbox/" + id1
-	envelope := sealed(96)
+	envelope := sealed(1200)
 	body := map[string]any{"address": address, "sealed": envelope}
 	expect(t, env.do(t, "", "GET", "/v1/inbox", nil), 401)
-	expect(t, env.do(t, alice, "POST", path, registration), 400)
+	expect(t, env.do(t, alice, "POST", path, map[string]any{"address": address, "sealed": sealed(96)}), 400) // too short for X-Wing
 	expect(t, env.do(t, bob, "POST", path, body), 404)
 	expect(t, env.do(t, alice, "POST", path, body), 204)
 	expect(t, env.do(t, mallory, "POST", path, body), 409)
@@ -627,11 +652,12 @@ func TestMeetingLinksAndTeamDelivery(t *testing.T) {
 	expect(t, env.do(t, "", "GET", "/s/"+id2+"/data", nil), 404)
 	expect(t, env.do(t, "", "GET", "/s/"+id1, nil), 200)
 	register := func(token, name string) string {
-		address := name + "." + base64.RawURLEncoding.EncodeToString(sealed(32))
-		expect(t, env.do(t, token, "PUT", "/v1/inbox/address", map[string]string{"address": address}), 204)
+		address, registered := registration(t, name)
+		expect(t, env.do(t, token, "PUT", "/v1/inbox/address", registered), 204)
 		return address
 	}
-	deliveries := []repository.Delivery{{ID: id1, Address: register(bob, "bob"), Sealed: sealed(64)}, {ID: id2, Address: "stale", Sealed: sealed(64)}}
+	stale, _ := registration(t, "eve")
+	deliveries := []repository.Delivery{{ID: id1, Address: register(bob, "bob"), Sealed: sealed(1200)}, {ID: id2, Address: stale, Sealed: sealed(1200)}}
 	expect(t, env.do(t, alice, "POST", "/v1/inbox/team", deliveries), 404)
 	if len(decode[[]repository.MeetingShare](t, env.do(t, bob, "GET", "/v1/inbox", nil))) != 0 {
 		t.Fatal("partial delivery")

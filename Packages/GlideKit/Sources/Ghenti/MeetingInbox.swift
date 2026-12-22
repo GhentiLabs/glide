@@ -23,44 +23,40 @@ public struct InboxItem: Decodable, Identifiable, Sendable {
     public let sealed: Data
 }
 
+/// Transcripts sealed to a person's X-Wing key. The key is too long to paste, so the receiving code carries its
+/// SHA-256 and the server hands out the key itself: a key that doesn't match the code is refused.
 public struct MeetingInbox: Sendable {
-    private static let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
-    private let key: Curve25519.KeyAgreement.PrivateKey
+    private let key: XWingMLKEM768X25519.PrivateKey
     public let address: String
+    public var publicKey: Data { key.publicKey.rawRepresentation }
 
     public init(appKey: Data, sub: String) throws {
         guard appKey.count == 32 else { throw GhentiError.badKey }
         let seed = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: appKey),
-                                          info: Data("glide/v1/inbox/\(sub)".utf8), outputByteCount: 32)
-        key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: seed.withUnsafeBytes { Data($0) })
-        address = sub + "." + key.publicKey.rawRepresentation.base64URL
+                                          info: Data("glide/v2/inbox/\(sub)".utf8), outputByteCount: 32)
+        key = try XWingMLKEM768X25519.PrivateKey(seedRepresentation: seed.withUnsafeBytes { Data($0) }, publicKey: nil)
+        address = "\(sub).pq.\(Self.fingerprint(key.publicKey.rawRepresentation))"
     }
+
+    private static func fingerprint(_ publicKey: Data) -> String { Data(SHA256.hash(data: publicKey)).base64URL }
 
     private static func context(_ id: UUID, _ sender: String, _ address: String) -> Data {
-        Data("glide/v1/inbox|\(id.uuidString.lowercased())|\(sender)|\(address)".utf8)
+        Data("glide/v2/inbox|\(id.uuidString.lowercased())|\(sender)|\(address)".utf8)
     }
 
-    public static func recipient(_ address: String, sender: String) throws -> Curve25519.KeyAgreement.PublicKey {
-        let parts = address.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 2, parts[0].wholeMatch(of: /[a-zA-Z0-9_-]{1,128}/) != nil, parts[0] != sender,
-              parts[1].count == 43, let bytes = Data(base64URL: String(parts[1])), bytes.base64URL == parts[1]
-        else { throw GhentiError.badKey }
-        return try Curve25519.KeyAgreement.PublicKey(rawRepresentation: bytes)
+    /// Whether `address` is another person's complete receiving code.
+    public static func isAddress(_ address: String, sender: String) -> Bool {
+        guard let match = address.wholeMatch(of: /([a-zA-Z0-9_-]{1,128})\.pq\.([a-zA-Z0-9_-]{43})/) else { return false }
+        return match.1 != sender
     }
 
-    public static func seal(_ transcript: SharedTranscript, to address: String, from sender: String, id: UUID) throws -> Data {
-        let recipient = try recipient(address, sender: sender)
-        var box = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: context(id, sender, address))
-        let message = try JSONEncoder().encode(transcript)
-        return try box.encapsulatedKey + box.seal(message)
+    public static func seal(_ transcript: SharedTranscript, to address: String, publicKey: Data, from sender: String, id: UUID) throws -> Data {
+        guard isAddress(address, sender: sender), address.hasSuffix(".pq." + fingerprint(publicKey)) else { throw GhentiError.badKey }
+        return try PostQuantum.seal(JSONEncoder().encode(transcript), to: publicKey, info: context(id, sender, address))
     }
 
     public func open(_ item: InboxItem) throws -> SharedTranscript {
-        guard item.sealed.count >= 49 else { throw GhentiError.badKey }
-        var box = try HPKE.Recipient(privateKey: key, ciphersuite: Self.suite,
-                                     info: Self.context(item.id, item.sender, address),
-                                     encapsulatedKey: item.sealed.prefix(32))
-        let plaintext = try box.open(Data(item.sealed.dropFirst(32)))
+        let plaintext = try PostQuantum.open(item.sealed, with: key, info: Self.context(item.id, item.sender, address))
         return try JSONDecoder().decode(SharedTranscript.self, from: plaintext)
     }
 }
@@ -78,13 +74,26 @@ extension GlideAPI {
         return url
     }
 
+    public func send(_ snapshot: SharedTranscript, to address: String, from sender: String) async throws {
+        let copy = try await seal(snapshot, to: [address], from: sender)[0]
+        try await sendMeeting(copy.id, address: address, sealed: copy.sealed)
+    }
+
     public func sendToTeam(_ snapshot: SharedTranscript, addresses: [String], from sender: String) async throws {
-        struct Delivery: Encodable { let id: UUID; let address: String; let sealed: Data }
-        guard (1...20).contains(addresses.count), Set(addresses).count == addresses.count else { throw GhentiError.badKey }
-        let deliveries = try addresses.map { address in
+        try await empty("POST", "inbox/team", json: seal(snapshot, to: addresses, from: sender))
+    }
+
+    private struct Delivery: Encodable { let id: UUID; let address: String; let sealed: Data }
+
+    /// A separate copy for each person, sealed to the key behind their code.
+    private func seal(_ snapshot: SharedTranscript, to addresses: [String], from sender: String) async throws -> [Delivery] {
+        guard (1...20).contains(addresses.count), Set(addresses).count == addresses.count,
+              addresses.allSatisfy({ MeetingInbox.isAddress($0, sender: sender) }) else { throw GhentiError.badKey }
+        let keys = try await inboxKeys(addresses)
+        return try addresses.map { address in
+            guard let key = keys[address] else { throw GhentiError.badKey }
             let id = UUID()
-            return try Delivery(id: id, address: address, sealed: MeetingInbox.seal(snapshot, to: address, from: sender, id: id))
+            return Delivery(id: id, address: address, sealed: try MeetingInbox.seal(snapshot, to: address, publicKey: key, from: sender, id: id))
         }
-        try await empty("POST", "inbox/team", json: deliveries)
     }
 }

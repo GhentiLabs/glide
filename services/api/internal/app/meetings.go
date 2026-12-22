@@ -1,29 +1,62 @@
 package app
 
 import (
+	"crypto/hpke"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"strings"
+	"regexp"
 
 	"github.com/GhentiLabs/glide/services/api/internal/repository"
 )
 
+var addressPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}\.pq\.[A-Za-z0-9_-]{43}$`)
+
+// registerInbox stores the caller's X-Wing public key. The receiving code carries the key's
+// SHA-256, so senders can tell if the key they are given isn't the one behind the code.
 func (a *App) registerInbox(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Address string }
-	err := decodeJSON(w, r, 512, &input)
-	owner, key, _ := strings.Cut(input.Address, ".")
-	raw, bad := base64.RawURLEncoding.Strict().DecodeString(key)
-	if err == nil && (owner != sub(r) || bad != nil || len(raw) != 32 || len(key) != 43) {
-		err = fail(400, "bad_request", "Invalid receiving code")
+	var input struct {
+		Address   string `json:"address"`
+		PublicKey []byte `json:"publicKey"`
+	}
+	err := decodeJSON(w, r, jsonSlack, &input)
+	if err == nil {
+		hash := sha256.Sum256(input.PublicKey)
+		_, bad := hpke.MLKEM768X25519().NewPublicKey(input.PublicKey)
+		if bad != nil || !addressPattern.MatchString(input.Address) || input.Address != sub(r)+".pq."+base64.RawURLEncoding.EncodeToString(hash[:]) {
+			err = fail(400, "bad_request", "Invalid receiving code")
+		}
 	}
 	if err == nil {
-		err = a.repo.RegisterInbox(r.Context(), owner, input.Address)
+		err = a.repo.RegisterInbox(r.Context(), sub(r), input.Address, input.PublicKey)
 	}
 	respond(w, r, 204, nil, err)
 }
 
-const maxTranscript = 512 << 10
+// inboxKeys takes the codes in the body, not the path, so who shares with whom stays out of access logs.
+func (a *App) inboxKeys(w http.ResponseWriter, r *http.Request) {
+	var addresses []string
+	err := decodeJSON(w, r, jsonSlack, &addresses)
+	if err == nil && (len(addresses) < 1 || len(addresses) > 20) {
+		err = fail(400, "bad_request", "Choose 1 to 20 recipients")
+	}
+	var keys map[string][]byte
+	if err == nil {
+		keys, err = a.repo.InboxKeys(r.Context(), addresses)
+	}
+	if err == nil && len(keys) < len(addresses) {
+		err = fail(404, "invalid_recipient", "Unknown receiving code")
+	}
+	respond(w, r, 200, keys, err)
+}
+
+const (
+	maxTranscript = 512 << 10
+	// HPKE with X-Wing: the encapsulated key comes first, a GCM tag last.
+	xwingEncapsulatedBytes = 1120
+	minHybridSealed        = xwingEncapsulatedBytes + 16
+)
 
 func (a *App) sendMeeting(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
@@ -55,7 +88,7 @@ func (a *App) deliver(w http.ResponseWriter, r *http.Request, deliveries []repos
 	}
 	seen := map[string]bool{}
 	for _, d := range deliveries {
-		if !uuidPattern.MatchString(d.ID) || seen[d.Address] || len(d.Address) > 172 || len(d.Sealed) < 49 || len(d.Sealed) > maxTranscript {
+		if !uuidPattern.MatchString(d.ID) || seen[d.Address] || !addressPattern.MatchString(d.Address) || len(d.Sealed) <= minHybridSealed || len(d.Sealed) > maxTranscript {
 			writeError(w, r, fail(400, "bad_request", "Invalid meeting envelope"))
 			return
 		}

@@ -51,8 +51,28 @@ public struct SyncCrypto: Sendable {
     }
 }
 
+/// HPKE with X-Wing (ML-KEM-768 + X25519): what it seals stays sealed while either half holds.
+/// Output: encapsulated key (1120 bytes) | ciphertext | tag (16).
+enum PostQuantum {
+    private static let suite = HPKE.Ciphersuite.XWingMLKEM768X25519_SHA256_AES_GCM_256
+    private static let encapsulatedBytes = 1120
+
+    static func seal(_ plaintext: Data, to publicKey: Data, info: Data) throws -> Data {
+        let recipient = try XWingMLKEM768X25519.PublicKey(rawRepresentation: publicKey)
+        var box = try HPKE.Sender(recipientKey: recipient, ciphersuite: suite, info: info)
+        return try box.encapsulatedKey + box.seal(plaintext)
+    }
+
+    static func open(_ sealed: Data, with key: XWingMLKEM768X25519.PrivateKey, info: Data) throws -> Data {
+        guard sealed.count >= encapsulatedBytes + 16 else { throw GhentiError.badKey }
+        var box = try HPKE.Recipient(privateKey: key, ciphersuite: suite, info: info, encapsulatedKey: Data(sealed.prefix(encapsulatedBytes)))
+        return try box.open(Data(sealed.dropFirst(encapsulatedBytes)))
+    }
+}
+
 /// Items shared for training: sealed with a fresh key, which is encrypted to Ghenti's training public key
-/// (OpenBao transit `glide-training`, RSA-OAEP with SHA-256). Glide can't read them back; Ghenti's training job can.
+/// (OpenBao transit `glide-training`, RSA-OAEP with SHA-256) and then to its X-Wing key, so opening it takes both.
+/// Glide can't read them back; Ghenti's training job can.
 public enum TrainingCrypto {
     public struct Item: Sendable {
         public let wrappedKey: Data
@@ -62,7 +82,7 @@ public enum TrainingCrypto {
     public enum TrainingError: Error { case badPublicKey, wrapFailed }
 
     /// `id` is the training id; no account goes into the item, its AAD or its storage path.
-    public static func seal(_ plaintext: Data, id: UUID, publicKeyPEM: String) throws -> Item {
+    public static func seal(_ plaintext: Data, id: UUID, publicKeyPEM: String, xwingPublicKey: Data) throws -> Item {
         let publicKey = try rsaPublicKey(pem: publicKeyPEM)
         let itemKey = SymmetricKey(size: .bits256)
         let raw = itemKey.withUnsafeBytes { Data($0) }
@@ -70,8 +90,8 @@ public enum TrainingCrypto {
         guard let wrapped = SecKeyCreateEncryptedData(publicKey, .rsaEncryptionOAEPSHA256, raw as CFData, &error) as Data? else {
             throw TrainingError.wrapFailed
         }
-        let aad = Data("glide/v1|training|\(id.uuidString.lowercased())".utf8)
-        return Item(wrappedKey: wrapped, sealed: try SyncCrypto.seal(plaintext, key: itemKey, aad: aad))
+        let aad = Data("glide/v2|training|\(id.uuidString.lowercased())".utf8)
+        return Item(wrappedKey: try PostQuantum.seal(wrapped, to: xwingPublicKey, info: aad), sealed: try SyncCrypto.seal(plaintext, key: itemKey, aad: aad))
     }
 
     /// Accepts PEM "PUBLIC KEY" (SubjectPublicKeyInfo, as OpenBao returns it) or "RSA PUBLIC KEY" (PKCS#1).
