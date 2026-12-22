@@ -220,6 +220,10 @@
 {"id": "good-53", "kind": "good", "input": "who won the world cup in nineteen ninety eight", "targets": ["Who won the World Cup in 1998?", "Who won the World Cup in nineteen ninety eight?"]}
 {"id": "good-54", "kind": "good", "input": "i can bring dessert if you bring the drinks", "targets": ["I can bring dessert if you bring the drinks."]}
 {"id": "good-55", "kind": "good", "input": "they fixed the elevator but not the lights", "targets": ["They fixed the elevator but not the lights."]}
+{"id": "good-56", "kind": "good", "input": "is the party on friday or is it on saturday", "targets": ["Is the party on Friday or is it on Saturday?", "Is the party on Friday, or is it on Saturday?"]}
+{"id": "good-57", "kind": "good", "input": "do we need a permit for this or do we just start digging", "targets": ["Do we need a permit for this or do we just start digging?", "Do we need a permit for this, or do we just start digging?"]}
+{"id": "good-58", "kind": "good", "input": "Is that the final price or is that before tax?", "targets": ["Is that the final price or is that before tax?", "Is that the final price, or is that before tax?"]}
+{"id": "good-59", "kind": "good", "input": "did she call the plumber or did she call the landlord", "targets": ["Did she call the plumber or did she call the landlord?", "Did she call the plumber, or did she call the landlord?"]}
 {"id": "casual-01", "kind": "casual", "input": "um i'll be there in ten minutes", "style": "casual", "targets": ["I'll be there in ten minutes", "I'll be there in 10 minutes"]}
 {"id": "casual-02", "kind": "casual", "input": "yeah that sounds good to me", "style": "casual", "targets": ["Yeah that sounds good to me", "Yeah, that sounds good to me"]}
 {"id": "casual-03", "kind": "casual", "input": "Can you grab milk on the way?", "style": "casual", "targets": ["Can you grab milk on the way?"]}

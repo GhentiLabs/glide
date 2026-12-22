@@ -175,14 +175,17 @@ def abandon(words: list[str], rng: random.Random, names: set[str], openings: dic
 
 
 def parallel(text: str, rng: random.Random, names: set[str]) -> str | None:
-    """Something meant that is shaped like a restart: two sentences that open alike as one ("He came, he ate"), or a list that
-    repeats its preposition ("to Tom, to Anna and to Sarah")."""
+    """Something meant that is shaped like a restart: two sentences that open alike as one ("He came, he ate"), a choice ("is it on
+    Monday or is it on Tuesday?"), or a list that repeats its preposition ("to Tom, to Anna and to Sarah")."""
     parts = re.split(r"(?<=[.!?]) ", text)
     for i, (a, b) in enumerate(zip(parts, parts[1:])):
-        if a[-1] == "." and a.split()[0].lower() == b.split()[0].lower() and len(a.split()) <= 10 and len(b.split()) <= 12:
+        if a[-1] in ".?" and (a[-1] == ".") == (b[-1] != "?") and a.split()[0].lower() == b.split()[0].lower() and len(a.split()) <= 10 and len(b.split()) <= 12:
             first, _, rest = b.partition(" ")
-            one = f"{a[:-1]}, {rng.choice(['', '', 'and ', 'but '])}{decapitalize(first, names)} {rest}"
-            return " ".join(parts[:i] + [one] + parts[i + 2:])
+            joint = f", {rng.choice(['', '', 'and ', 'but '])}" if a[-1] == "." else rng.choice([" or ", ", or "])
+            return " ".join(parts[:i] + [f"{a[:-1]}{joint}{decapitalize(first, names)} {rest}"] + parts[i + 2:])
+    if (m := re.fullmatch(r"((Is|Was) (?:it|(?:the|this|that|my|your|our) .+?) )(\w+) (\w+)\?", text)) and m[3] in PREPOSITIONS:
+        if other := alternative(m[4], rng, names):
+            return f"{m[1]}{m[3]} {m[4]}{rng.choice(['', ','])} or {m[2].lower()} it {m[3]} {other}?"
     words = text.split()
     spots = [i for i, w in enumerate(words) if i and w[-1].isalnum() and bare(words[i - 1]) in PREPOSITIONS and alternative(w, rng, names)]
     if not spots:
@@ -323,6 +326,8 @@ def selftest():
     made = {parallel("Send it to Tom today.", random.Random(s), {"tom"} | NAMES) for s in range(40)} - {None}
     assert len(made) > 10 and all(re.fullmatch(r"Send it to Tom((, | and | or |, and )to [A-Z][a-z]+)+ today\.", m) for m in made), made
     assert parallel("He ran home. He ate.", random.Random(0), set()) in {f"He ran home, {j}he ate." for j in ("", "and ", "but ")}
+    assert parallel("Is it open? Is it far?", random.Random(0), set()) in ("Is it open or is it far?", "Is it open, or is it far?")
+    assert re.fullmatch(r"Is the party on Friday,? or is it on \w+\?", parallel("Is the party on Friday?", random.Random(0), set()))
     words = "We can meet at the station.".split()
     pause(words, random.Random(1))
     assert re.sub(r"[.?]", "", " ".join(words)).lower() == "we can meet at the station" and " ".join(words[:-1]).count("."), words

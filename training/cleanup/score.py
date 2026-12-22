@@ -25,13 +25,15 @@ GOOD = ("good", "like_real", "repeat_real")
 
 def number(m: re.Match) -> str:
     n = int(m[0])
+    if 100 <= n < 1000 and n % 100 == 0:
+        return f" {ONES[n // 100]} hundred "
     if n < 20:
         return f" {ONES[n]} "
     return f" {TENS[n // 10]} {ONES[n % 10] if n % 10 else ''} " if n < 100 else f" {n} "
 
 
 def words(text: str) -> list[str]:
-    """Lowercase words with numbers below 100 spelled out, so "25%" is "twenty five percent"."""
+    """Lowercase words with numbers below 100 and whole hundreds spelled out, so "25%" is "twenty five percent"."""
     t = text.lower().replace("’", "'").replace("%", " percent ")
     t = re.sub(r"\$(\d+)", r"\1 dollars", t)
     t = re.sub(r"(\d+):00\b", r"\1", t)

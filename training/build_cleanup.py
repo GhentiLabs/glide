@@ -41,7 +41,7 @@ UNSAID = re.compile(r"[{}<>=;\\|`#@()\[\]\"*_~^/]|https?:|\w+\.\w+\(|\b[A-Z]{6,}
 RULE_PAIRS = 200_000
 NEARBY = 0.12
 KNOWN = 0.10
-ENOUGH = 16_000  # pairs of a teacher-made kind
+ENOUGH = 16_000  # pairs of a kind there is little of
 LONGEST = 150  # words; the app passes much longer dictations through
 LEADS = ["Never mind,", "Actually,", "Sorry,", "Wait,", "No,", "Oh,", "Okay,", "Okay, so", "Yeah,", "Also,", "No wait,", "Oh wait,"]
 HEADERS = ["Subject: {}\n\n{}", "{}\n{}", "To: {}\n{}", "New message from {}\n{}", "Re: {}\n\n{}", "{}", "# {}\n{}", "Reply to {}: {}"]
@@ -262,7 +262,7 @@ def misheard_pairs(texts: Texts, heard: Path, rng: random.Random):
         rng.shuffle(words)
         return words
 
-    for r, (wrong, term, right) in found:
+    for r, (wrong, term, right) in found * max(1, min(8, ENOUGH // (5 * len(found) or 1))):  # each time among other known words
         src = (r["source"], licenses.get(r["source"], "cc0-1.0"))
         said = lambda t: texts.say(t, rng) if rng.random() < 0.3 else t
         noisy = texts.say(r["text"], rng)
