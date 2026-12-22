@@ -562,11 +562,12 @@ final class AppModel {
         Task { await learn(fromEdit: id, announce: false) }
     }
 
-    /// "Looks Right" on a doubted fix. It teaches the words that waited for this.
+    /// "Looks Right": the user agrees with why each part changed, so its misheard words are taught, including ones found
+    /// only when older fixes were sorted again.
     func confirm(_ id: UUID) {
-        let waiting = store.records.first { $0.id == id }?.diff.filter { $0.unclear == true } ?? []
+        guard let record = store.records.first(where: { $0.id == id }), record.excluded != true else { return }
         store.confirm(id)
-        learn(from: id, spans: waiting.map(\.settled), announce: false)
+        learn(from: id, spans: record.diff.map(\.settled), announce: false)
         vouch(for: id)
     }
 

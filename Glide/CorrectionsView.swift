@@ -475,7 +475,13 @@ private struct ChangeRow: View {
 
     private var effect: String {
         switch span.cause {
-        case .misheard: app.word(taughtBy: span).map { "Adds “\($0)” to your dictionary" } ?? "Glide already knows this word"
+        case .misheard:
+            if let word = app.word(taughtBy: span) {
+                app.store.dictionary.contains { $0.word.caseInsensitiveCompare(word) == .orderedSame }
+                    ? "“\(word)” is in your dictionary" : "Adds “\(word)” to your dictionary"
+            } else {
+                "Glide already knows this word"
+            }
         case .cleanup: "Teaches Glide to write it this way"
         case .mine: "Teaches nothing"
         case nil: "Which was it?"
