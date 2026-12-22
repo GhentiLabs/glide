@@ -33,7 +33,7 @@ import Testing
         #expect((samples[34_000..<38_000].map(abs).max() ?? 0) > 0.4)
     }
 
-    /// With echo cancellation on, the microphone arrives as nine channels, which AVAudioConverter mixes down to silence.
+    /// AVAudioConverter mixes more than two channels down to silence.
     @Test(arguments: [1, 2, 9]) func everyChannelCountIsHeard(channels: Int) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: url) }

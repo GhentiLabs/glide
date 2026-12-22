@@ -1,13 +1,14 @@
 @preconcurrency import AVFoundation
 import CoreAudio
 
-/// Records a call as two 16 kHz mono files: the microphone, with echo cancellation so the call's sound from the speakers
-/// stays out of it, and what the Mac plays (all but Glide) through a Core Audio process tap. Everything rather than the call
+/// Records a call as two 16 kHz mono files: the microphone, and what the Mac plays (all but Glide) through a Core Audio process tap. Everything rather than the call
 /// app alone, since FaceTime and Safari play through system processes. Both are padded to wall-clock time, so a
 /// word at 12 s in one file is at 12 s in the other.
 ///
-/// A meeting in a room is one file from the plain microphone: echo cancellation is tuned for one close voice and thins
-/// out the people across the table.
+/// The microphone is only listened to. macOS's echo cancellation reconfigures it for every app, which left the call app with
+/// no microphone at all, so the call's sound from the speakers is taken out of the transcript instead (`Meeting.withoutEcho`).
+///
+/// A meeting in a room is one file from the microphone.
 public final class MeetingRecorder: @unchecked Sendable {
     public static let micFile = "mic.caf", callFile = "call.caf", roomFile = "audio.caf"
 
@@ -101,8 +102,8 @@ public final class MeetingRecorder: @unchecked Sendable {
             try startTap()
         } catch {
             stopTap()
-            // The next device may not be ready yet, and a stopped engine reports no further changes. A new engine only now:
-            // freeing one with voice processing is itself reported as a device change, so doing it every time never settles.
+            // The next device may not be ready yet, and a stopped engine reports no further changes. The kept engine may be
+            // holding on to the old device, so the next try gets a new one.
             stopMic()
             // Outlives any report of a device change still being delivered, which must not be what frees it.
             control.asyncAfter(deadline: .now() + 1) { [engine] in withExtendedLifetime(engine) {} }
@@ -113,11 +114,6 @@ public final class MeetingRecorder: @unchecked Sendable {
 
     private func startMic() throws {
         let input = engine.inputNode
-        if call != nil {
-            try input.setVoiceProcessingEnabled(true)
-            // Echo cancellation turns other apps down by default, the call among them.
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-        }
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self, control] _ in control.async { [weak self] in self?.restart() } }
@@ -211,7 +207,7 @@ final class Track: @unchecked Sendable {
         lock.withLock {
             if converter?.inputFormat != buffer.format {
                 converter = AVAudioConverter(from: buffer.format, to: Self.format)
-                // Echo cancellation delivers the voice in the first of nine channels, and mixing those down gives silence.
+                // AVAudioConverter mixes more than two channels down to silence, so a device with more is heard on its first.
                 if buffer.format.channelCount > 2 { converter?.channelMap = [0] } else { converter?.downmix = true }
             }
             guard let converter else { return }

@@ -64,6 +64,7 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
     /// voiceprints by turn label. `you` nil is a single track with no speaker known beforehand. A word goes to the turn
     /// it overlaps most, or the nearest one; voices are numbered in the order they first speak.
     public mutating func transcript(you: [Word]?, call: [Word], turns: [Turn], prints: [String: [Float]] = [:]) {
+        let you = you.map { Self.withoutEcho($0, of: call) }
         let first = you == nil ? 0 : 1
         var numbers: [String: Int] = [:]
         let called = call.map { word -> (Int, Word) in
@@ -91,6 +92,46 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
             end = word.end
         }
         flush()
+    }
+
+    /// The user's words without the call's, which the microphone also hears when they play from the speakers. A stretch goes
+    /// when it says what the call says at that moment. Echo is transcribed less well, so up to two other words within it, or at
+    /// either end, go too if the call was speaking then.
+    /// shortcut: works on words, so what the user says over the call can come out garbled; cancel the echo in the audio if that matters.
+    static func withoutEcho(_ you: [Word], of call: [Word]) -> [Word] {
+        let key = { (word: Word) in word.text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let said = Dictionary(grouping: call, by: key).mapValues { $0.map(\.start) }
+        var nearest = 0
+        let heard = you.map { word -> (echo: Bool, during: Bool) in
+            while nearest < call.count, call[nearest].end < word.start - 0.4 { nearest += 1 }
+            return (said[key(word)]?.contains { abs($0 - word.start) < 0.8 } == true, nearest < call.count && call[nearest].start < word.end + 0.4)
+        }
+        var kept: [Word] = [], i = 0
+        while i < you.count {
+            // An utterance: words with no pause between them.
+            var end = i + 1
+            while end < you.count, you[end].start - you[end - 1].end < 0.6 { end += 1 }
+            // Within it, echo with short gaps filled in.
+            var echo = (i..<end).map { heard[$0].echo }, at = 0
+            while at < echo.count {
+                let stop = echo[at...].firstIndex(of: true) ?? echo.count
+                if stop > at, stop - at <= 2, echo.contains(true), (at..<stop).allSatisfy({ heard[i + $0].during }) {
+                    for j in at..<stop { echo[j] = true }
+                }
+                at = stop
+                while at < echo.count, echo[at] { at += 1 }
+            }
+            // A word or two in common is chance, unless that's all that was said.
+            var from = 0
+            while from < echo.count {
+                let to = echo[from...].firstIndex { $0 != echo[from] } ?? echo.count
+                let matches = (from..<to).count { heard[i + $0].echo }
+                if !echo[from] || (matches < 3 && matches < echo.count) { kept += you[(i + from)..<(i + to)] }
+                from = to
+            }
+            i = end
+        }
+        return kept
     }
 
     /// Only assign repeated, unambiguous active-speaker observations during remote speech.
