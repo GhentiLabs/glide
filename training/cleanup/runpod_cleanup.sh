@@ -3,11 +3,14 @@
 # rewrites, the data, then a fine-tune of each model scored on the made-up test set. Nothing comes from the Mac: the code is the
 # public repo and the data is public. Each step skips itself if its output exists, so rerunning resumes; data and finished models
 # go to the network volume, everything else to the container disk.
+# LIGHT=1 is the small version, about 1.5 h: the 0.8B alone, a sample of the rewrites and a third of the pairs.
 #   HF_TOKEN=... nohup bash cleanup/runpod_cleanup.sh > /workspace/logs/cleanup.log 2>&1 &
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 W=/root/cleanup; OUT=/workspace/cleanup2; TEACHER=Qwen/Qwen4-35B-A3B-FP8
 export HF_HOME=/root/hf
+MODELS="qwen qwen2b"; DOCS=(); STEPS=(); PER_MODE=1000000
+[ -z "${LIGHT:-}" ] || { MODELS=qwen; DOCS=(--docs 1500); STEPS=(--max_steps 2500); PER_MODE=6000; }
 mkdir -p "$W" "$OUT" /workspace/logs
 step() { echo "=== $(date -u +%H:%M:%S) $*"; }
 make_env() {  # name, packages
@@ -39,10 +42,14 @@ step speech
 )
 
 step teacher
-build() { /root/teacher/bin/python "$here/../build_cleanup.py" --out "$OUT" "$@"; }
+build() { /root/teacher/bin/python "$here/../build_cleanup.py" "${DOCS[@]}" --out "$OUT" "$@"; }
+sample() {  # at most PER_MODE requests of each kind, picked by a fixed shuffle
+  shuf --random-source=<(yes) "$1" | awk -v n=$PER_MODE '{ match($0, /"mode": "[a-z]+"/); if (c[substr($0, RSTART, RLENGTH)]++ < n) print }' > "$1.tmp"
+  mv "$1.tmp" "$1"
+}
 [ -f "$OUT/teacher.done" ] || (
   source /root/teacher/bin/activate
-  [ -f "$OUT/requests-1.jsonl" ] || build requests --speech "$OUT/speech.jsonl"
+  [ -f "$OUT/requests-1.jsonl" ] || { build requests --speech "$OUT/speech.jsonl"; sample "$OUT/requests-1.jsonl"; }
   vllm serve "$TEACHER" --port 8000 --trust-remote-code --max-model-len 4096 --max-num-seqs 256 --gpu-memory-utilization 0.9 \
     --limit-mm-per-prompt '{"image": 0, "video": 0}' > /workspace/logs/vllm.log 2>&1 &
   pid=$!; trap 'kill $pid' EXIT
@@ -59,10 +66,10 @@ build() { /root/teacher/bin/python "$here/../build_cleanup.py" --out "$OUT" "$@"
 step data
 [ -f "$OUT/data/train.parquet" ] || build build --rewrites "$OUT/rewrites-1.jsonl" "$OUT/rewrites-2.jsonl" --heard "$OUT/speech.jsonl"
 
-for m in qwen qwen2b; do  # the small one first: its score says whether the data works before the bigger one costs anything
+for m in $MODELS; do  # the small one first: its score says whether the data works before the bigger one costs anything
   step "sft $m"
   [ -f "$OUT/$m-sft/config.json" ] || {
-    /root/train/bin/python "$here/sft.py" --model "$m" --data "$OUT/data" --out "$m-sft"
+    /root/train/bin/python "$here/sft.py" --model "$m" --data "$OUT/data" --out "$m-sft" "${STEPS[@]}"
     mkdir -p "$OUT/$m-sft"  # final weights only; checkpoint-* folders hold optimizer state
     find "$m-sft" -maxdepth 1 -type f -exec cp {} "$OUT/$m-sft/" \;
   }

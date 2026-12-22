@@ -52,6 +52,7 @@ where is the|this is|that's the|so the|so we|maybe we|you could|you should|he sa
 the last time|as far as I|in the|for the|with the|after the""".replace("\n", "|").split("|")
 # Where a new clause starts mid-sentence, so an abandoned one can sit in front of it.
 CLAUSE = {"but", "because", "so", "and"}
+PREPOSITIONS = {"at", "to", "for", "with", "from", "on", "in", "by", "about", "near", "before", "after"}
 DOUBLES = {"had", "that", "very", "really", "no", "bye", "so", "much", "many", "knock", "again", "ha"}
 
 
@@ -151,6 +152,29 @@ def abandon(words: list[str], rng: random.Random, names: set[str], openings: dic
     if fragment[-1][-1] != ".":
         words[at] = decapitalize(words[at], names)
     words[at:at] = fragment
+
+
+def parallel(text: str, rng: random.Random, names: set[str]) -> str | None:
+    """Something meant that is shaped like a restart: two sentences that open alike as one ("He came, he ate"), or a list that
+    repeats its preposition ("to Tom, to Anna and to Sarah")."""
+    parts = re.split(r"(?<=[.!?]) ", text)
+    for i, (a, b) in enumerate(zip(parts, parts[1:])):
+        if a[-1] == "." and a.split()[0].lower() == b.split()[0].lower() and len(a.split()) <= 10 and len(b.split()) <= 12:
+            first, _, rest = b.partition(" ")
+            one = f"{a[:-1]}, {rng.choice(['', '', 'and ', 'but '])}{decapitalize(first, names)} {rest}"
+            return " ".join(parts[:i] + [one] + parts[i + 2:])
+    words = text.split()
+    spots = [i for i, w in enumerate(words) if i and w[-1].isalnum() and bare(words[i - 1]) in PREPOSITIONS and alternative(w, rng, names)]
+    if not spots:
+        return None
+    i = rng.choice(spots)
+    items = list(dict.fromkeys([words[i]] + [alternative(words[i], rng, names) for _ in range(rng.choice([1, 2, 2, 3]))]))
+    if len(items) < 2:
+        return None
+    items = [f"{words[i - 1]} {x}" for x in items]
+    items[1:] = [x[:1].lower() + x[1:] for x in items[1:]]
+    joint = rng.choice([" and ", " or ", ", and ", ", "] if len(items) > 2 else [" and ", " or "])
+    return " ".join(words[:i - 1] + [", ".join(items[:-1]) + joint + items[-1]] + words[i + 1:])
 
 
 def stutter(words: list[str], rng: random.Random, names: set[str]):
@@ -267,6 +291,9 @@ def selftest():
         assert words[-1] == "table." and len(words) > 5, words
         cuts.add(" ".join(words))
     assert {"Put it on the t on the table.", "Put it on the ta- the table."} <= cuts, cuts
+    made = {parallel("Send it to Tom today.", random.Random(s), {"tom"} | NAMES) for s in range(40)} - {None}
+    assert len(made) > 10 and all(re.fullmatch(r"Send it to Tom((, | and | or |, and )to [A-Z][a-z]+)+ today\.", m) for m in made), made
+    assert parallel("He ran home. He ate.", random.Random(0), set()) in {f"He ran home, {j}he ate." for j in ("", "and ", "but ")}
     words = "We can meet at the station.".split()
     pause(words, random.Random(1))
     assert re.sub(r"[.?]", "", " ".join(words)).lower() == "we can meet at the station" and " ".join(words[:-1]).count("."), words

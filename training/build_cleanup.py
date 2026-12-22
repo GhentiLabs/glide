@@ -29,7 +29,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "cleanup"))
-from noise import decapitalize, NAMES, bare, opening, spoken, tricky, usable
+from noise import NAMES, bare, decapitalize, opening, parallel, spoken, tricky, usable
 
 SOURCES = [  # (name, glob under datasets/, license, max documents)
     ("stackexchange", "common-pile/stackexchange/*.stackexchange.com/documents/00000_se.jsonl.gz", "cc-by-sa-4.0", 40_000),
@@ -182,6 +182,8 @@ def rule_pairs(texts: Texts, rng: random.Random):
     for text, source, lic in asks + texts.chunks[:RULE_PAIRS]:
         if tricky(text) and rng.random() < 0.5:
             yield text, text, source, lic, "good", None
+        if rng.random() < 0.2 and (both := parallel(text, rng, texts.names)):
+            yield texts.say(both, rng) if rng.random() < 0.5 else both, both, source, lic, "good", None
         short = len(text.split()) <= 30
         if rng.random() < 0.05:  # an opening with nothing before it to take back is something the speaker meant to say
             first, _, rest = text.partition(" ")
@@ -189,7 +191,7 @@ def rule_pairs(texts: Texts, rng: random.Random):
             yield texts.say(lead, rng) if rng.random() < 0.5 else lead, lead, source, lic, "lead", None
         if short and text[-1] == "." and rng.random() < 0.08:
             yield texts.say(text, rng), text[:-1], source, lic, "casual", "casual"
-        elif rng.random() < 0.12:
+        elif rng.random() < 0.2:
             yield text, text, source, lic, "good", None
         else:
             yield texts.say(text, rng), text, source, lic, "rules", None
