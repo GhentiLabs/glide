@@ -728,6 +728,12 @@ final class AppModel {
 
     /// Lowercase words the spell checker knows are ordinary; names and jargon keep their capital.
     static func isCommonWord(_ word: String) -> Bool {
-        NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0).location == NSNotFound
+        if let known = commonWords[word] { return known }
+        let common = NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0).location == NSNotFound
+        commonWords[word] = common
+        return common
     }
+
+    /// Answers the spell checker gave. Asking takes long enough to notice when a page checks every correction.
+    private static var commonWords: [String: Bool] = [:]
 }
