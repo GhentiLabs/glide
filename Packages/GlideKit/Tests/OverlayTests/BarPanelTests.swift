@@ -4,7 +4,8 @@ import Testing
 
 @Suite(.serialized) struct BarPanelTests {
     /// macOS can drop the bar from a full-screen Space while leaving it "visible" on the desktop, so nothing looks wrong to the app.
-    @Test(arguments: ["changing Space", "starting a dictation"])
+    /// Needs a second Space, such as an app in full screen: macOS won't take a window out of its only one.
+    @Test(.enabled(if: Spaces.count > 1), arguments: ["changing Space", "starting a dictation"])
     @MainActor func returnsToASpaceItWasDroppedFrom(by event: String) async throws {
         _ = NSApplication.shared
         let model = BarModel()
@@ -14,7 +15,7 @@ import Testing
         defer { panels.forEach { $0.orderOut(nil) } }
         // macOS adds a panel to its Spaces a moment after it's shown, and only then can it be dropped.
         try await wait {
-            try Spaces.drop(panels)
+            Spaces.drop(panels)
             return !panels.contains(where: \.isOnActiveSpace)
         }
         #expect(panels.count == 3 && panels.allSatisfy(\.isVisible))
@@ -28,20 +29,27 @@ import Testing
     }
 
     /// The window server answers a moment later.
-    @MainActor private func wait(at location: SourceLocation = #_sourceLocation, for condition: () throws -> Bool) async throws {
-        for _ in 0..<60 where try !condition() { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(try condition(), sourceLocation: location)
+    @MainActor private func wait(at location: SourceLocation = #_sourceLocation, for condition: () -> Bool) async throws {
+        for _ in 0..<60 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(condition(), sourceLocation: location)
     }
 }
 
-/// No public call takes a window out of a Space, so this goes to the window server the way macOS does.
+/// No public call takes a window out of a Space or counts them, so this asks the window server the way macOS does.
 private enum Spaces {
-    @MainActor static func drop(_ windows: [NSWindow]) throws {
-        let server = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
-        let connection = unsafeBitCast(try #require(dlsym(server, "CGSMainConnectionID")), to: (@convention(c) () -> Int32).self)()
-        let active = unsafeBitCast(try #require(dlsym(server, "CGSGetActiveSpace")), to: (@convention(c) (Int32) -> Int).self)(connection)
-        let remove = unsafeBitCast(
-            try #require(dlsym(server, "CGSRemoveWindowsFromSpaces")), to: (@convention(c) (Int32, CFArray, CFArray) -> Void).self)
+    private static func call<T>(_ name: String, as type: T.Type) -> T {
+        unsafeBitCast(dlsym(dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW), name)!, to: type)
+    }
+    private static var connection: Int32 { call("CGSMainConnectionID", as: (@convention(c) () -> Int32).self)() }
+
+    static var count: Int {
+        let displays = call("CGSCopyManagedDisplaySpaces", as: (@convention(c) (Int32) -> Unmanaged<CFArray>).self)(connection).takeRetainedValue()
+        return (displays as? [[String: Any]] ?? []).reduce(0) { $0 + (($1["Spaces"] as? [Any])?.count ?? 0) }
+    }
+
+    @MainActor static func drop(_ windows: [NSWindow]) {
+        let active = call("CGSGetActiveSpace", as: (@convention(c) (Int32) -> Int).self)(connection)
+        let remove = call("CGSRemoveWindowsFromSpaces", as: (@convention(c) (Int32, CFArray, CFArray) -> Void).self)
         remove(connection, windows.map(\.windowNumber) as CFArray, [active] as CFArray)
     }
 }
