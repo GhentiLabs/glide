@@ -73,7 +73,7 @@ public final class Store {
     public func confirm(_ id: UUID) {
         update(id) {
             $0.confirmed = true
-            $0.diff = $0.diff.map(\.settled)
+            $0.diff = $0.diff.map(\.agreed)
         }
     }
 

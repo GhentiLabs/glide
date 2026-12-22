@@ -188,6 +188,7 @@ private struct CorrectionList: View {
     }
 
     private func choose(_ cause: EditSpan.Cause, for change: Int, in item: Correction) {
+        guard item.record.excluded != true else { return }
         app.decide(item.id, change: change, cause)
         if item.record.diff.indices.contains(change + 1) { self.change = change + 1 }
     }

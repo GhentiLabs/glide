@@ -198,6 +198,29 @@ import Testing
         #expect(Labeller.vocabulary(from: [fix("ask the pig", "ask the vicar").diff[0].decided(.misheard)], isCommonWord: known).isEmpty)
     }
 
+    @Test func agreeingWithAFixTeachesWhatPickingItsCauseWould() {
+        let known: (String) -> Bool = { ["moretti", "marta"].contains($0) }
+        var span = fix("Send it to Marta today.", "Send it to Moretti today.").diff[0]
+        #expect(Labeller.vocabulary(from: [span.agreed], isCommonWord: known).map(\.word) == ["Moretti"])
+        span.unclear = true
+        #expect(span.agreed.cause == .misheard && span.agreed.chosen == true)
+        #expect(fix("Send it Monday.", "Send it Tuesday.").diff[0].agreed.cause == .mine)
+    }
+
+    @Test func aWordOtherFixesTeachIsNotTakenBack() {
+        let first = fix("deploy it to cooper netties", "deploy it to Kubernetes")
+        var second = fix("restart cooper netties now", "restart Kubernetes now")
+        let taught = { (heard: String?) in
+            Labeller.isTaught("kubernetes", from: heard, besides: first.id, in: [first, second], isCommonWord: { _ in false })
+        }
+        #expect(taught(nil) && taught("Cooper Netties") && !taught("cuba nettie"))
+        second.diff = second.diff.map { $0.decided(.mine) }
+        #expect(!taught(nil))
+        second.diff = second.diff.map { $0.decided(.misheard) }
+        second.excluded = true
+        #expect(!taught(nil))
+    }
+
     @Test func whatWasSaidIsTheTranscriptWithMisheardWordsPutRight() {
         var record = fix(
             "Deploy it to cooper netties on the big cluster.", "Deploy it to Kubernetes on the large cluster.",

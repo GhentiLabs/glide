@@ -567,24 +567,34 @@ final class AppModel {
     func confirm(_ id: UUID) {
         guard let record = store.records.first(where: { $0.id == id }), record.excluded != true else { return }
         store.confirm(id)
-        learn(from: id, spans: record.diff.map(\.settled), announce: false)
+        learn(from: id, spans: record.diff.map(\.agreed), announce: false)
         vouch(for: id)
     }
 
-    /// The user picked why one part of a fix changed. It takes back the word that part taught before, or teaches it now.
+    /// The user picked why one part of a fix changed. It teaches that part's word, or takes it back unless another fix teaches it too.
     func decide(_ id: UUID, change: Int, _ cause: EditSpan.Cause) {
         guard let before = store.records.first(where: { $0.id == id })?.diff, before.indices.contains(change) else { return }
         store.decide(id, change: change, cause)
-        for (word, heard, _) in Labeller.vocabulary(from: [before[change].settled], isCommonWord: Self.isCommonWord) where cause != .misheard {
-            guard var entry = store.dictionary.first(where: { $0.word.caseInsensitiveCompare(word) == .orderedSame }) else { continue }
-            if entry.source == .learned, entry.record == id { store.remove(entries: [entry.id]); continue }
-            entry.heardAs.removeAll { $0.caseInsensitiveCompare(heard) == .orderedSame }
-            store.upsert(entry)
-        }
+        if cause != .misheard, before[change].cause == .misheard { takeBack(before[change], from: id) }
         guard let record = store.records.first(where: { $0.id == id }), record.excluded != true else { return }
         learn(from: id, spans: [record.diff[change]], announce: false)
         vouch(for: id)
         account.share(id)
+    }
+
+    private func takeBack(_ span: EditSpan, from id: UUID) {
+        guard let (word, heard, _) = Labeller.vocabulary(from: [span], isCommonWord: Self.isCommonWord).first,
+            var entry = store.dictionary.first(where: { $0.word.caseInsensitiveCompare(word) == .orderedSame })
+        else { return }
+        let isTaught = { (heard: String?) in
+            Labeller.isTaught(word, from: heard, besides: id, in: self.store.records, isCommonWord: Self.isCommonWord)
+        }
+        if entry.source == .learned, entry.record == id, !isTaught(nil) {
+            store.remove(entries: [entry.id])
+        } else if !isTaught(heard) {
+            entry.heardAs.removeAll { $0.caseInsensitiveCompare(heard) == .orderedSame }
+            store.upsert(entry)
+        }
     }
 
     /// The word one part of a fix teaches when it was misheard, or nil when Glide knows it already.

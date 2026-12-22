@@ -109,12 +109,15 @@ public struct EditSpan: Codable, Sendable, Equatable {
         return span
     }
 
-    /// The span once the user has said it's right.
+    /// The span as a mishearing, if the user were to say it's right.
     public var settled: EditSpan {
         var span = self
         span.unclear = nil
         return span
     }
+
+    /// The span once the user has said it's right, which is the same as picking the cause it shows.
+    public var agreed: EditSpan { settled.cause.map(settled.decided) ?? settled }
 }
 
 public enum Verdict: String, Codable, Sendable {
