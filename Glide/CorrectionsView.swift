@@ -215,8 +215,8 @@ private struct FilterChip: View {
             }
             .font(Ghenti.font(12, .medium)).foregroundStyle(selected ? Tokens.ink : Tokens.muted)
             .padding(.horizontal, 11).frame(height: 28)
-            .background(selected ? Tokens.well : .clear, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Tokens.ink.opacity(0.3) : Tokens.rule))
+            .background(selected ? Tokens.well : .clear, in: Capsule(style: .circular))
+            .overlay(Capsule(style: .circular).strokeBorder(selected ? Tokens.ink.opacity(0.3) : Tokens.rule))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).fixedSize().accessibilityAddTraits(selected ? .isSelected : [])
@@ -514,7 +514,8 @@ private struct ChangeRow: View {
                 Button { choose(cause) } label: {
                     HStack(spacing: 5) {
                         Text(cause.title)
-                        if active { Keycap("\(number + 1)", size: 9).foregroundStyle(Tokens.muted) }
+                        // Always takes its room, so every row's answers line up.
+                        Keycap("\(number + 1)", size: 9).foregroundStyle(Tokens.muted).opacity(active ? 1 : 0).accessibilityHidden(true)
                     }
                     .font(Ghenti.font(12, .medium)).foregroundStyle(selected ? Tokens.ink : Tokens.muted)
                     .padding(.horizontal, 10).frame(height: 27)

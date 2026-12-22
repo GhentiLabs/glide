@@ -445,11 +445,9 @@ final class AppModel {
             guard let spans = try await sorting.value,
                 store.records.first(where: { $0.id == id })?.finalText == final  // not edited again meanwhile
             else { return }
-            // The user has already vouched for these, so nothing in them waits.
-            let settled = record.confirmed == true || source == .history
             store.setFinal(
-                id, text: final, source: source, diff: settled ? spans.map(\.settled) : spans, labellerVersion: Labeller.version,
-                skipReason: record.skipReason)
+                id, text: final, source: source, diff: record.confirmed == true ? spans.map(\.settled) : spans,
+                labellerVersion: Labeller.version, skipReason: record.skipReason)
         } catch {
             log.error("couldn't check an edit against its recording: \(error.localizedDescription, privacy: .public)")
         }
