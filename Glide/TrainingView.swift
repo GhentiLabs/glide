@@ -161,24 +161,24 @@ struct WordReviewRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: 10) {
+            Circle().fill(Tokens.tint).frame(width: 7, height: 7).frame(width: 16).accessibilityLabel("To check")
             if let record, app.audio.has(record.id) {
                 Button("Play", systemImage: app.player.playing == record.id ? "stop.fill" : "play.fill") { app.player.toggle(record) }
                     .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.tint)
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text(entry.word).font(.body.weight(.semibold)).foregroundStyle(Tokens.tint)
+                    Text(entry.word).font(Ghenti.font(14, .medium)).foregroundStyle(Tokens.tint)
                     if let heard = entry.heardAs.first { Text("heard as “\(heard)”").foregroundStyle(.secondary) }
                 }
-                Label { Text(reason) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tokens.tint) }
-                    .font(.callout).foregroundStyle(.secondary)
+                Text(reason).font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Forget") { app.store.remove(entries: [entry.id]) }.buttonStyle(.borderless)
             Button("Keep Word") { app.keepWord(entry) }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 10).padding(.vertical, 10)
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Play Recording") {
             if let record { app.player.toggle(record) }

@@ -89,17 +89,16 @@ private struct CorrectionList: View {
         // The open one stays put when an answer means it no longer matches, until the user moves on.
         let shown = all.filter { $0.matches(filter) || $0.id == open }
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                ForEach(Correction.Filter.allCases, id: \.self) { option in
-                    FilterChip(title: option.title, count: count(option), selected: option == filter) {
-                        (picked, open, draft) = (option, nil, nil)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    chips(filter)
+                    Spacer(minLength: 12)
+                    playToggle
                 }
-                Spacer(minLength: 8)
-                Toggle("Play as you go", systemImage: playsAsYouGo ? "speaker.wave.2.fill" : "speaker.slash", isOn: $playsAsYouGo)
-                    .toggleStyle(.button).buttonStyle(.borderless).labelStyle(.iconOnly)
-                    .foregroundStyle(playsAsYouGo ? Tokens.tint : Tokens.muted)
-                    .help(playsAsYouGo ? "Plays each correction as you open it" : "Play each correction as you open it")
+                VStack(alignment: .leading, spacing: 12) {
+                    chips(filter)
+                    playToggle
+                }
             }
             if shown.isEmpty, filter != .toCheck || words.isEmpty {
                 EmptyNote(all.isEmpty ? "Fix a dictation in any app and it shows up here." : filter == .toCheck ? "Nothing to check." : "No corrections here.")
@@ -138,7 +137,27 @@ private struct CorrectionList: View {
             }
             return .handled
         }
+        .onAppear {
+            focused = true
+            // Starting on the first question shows what this page is for.
+            if filter == .toCheck, let first = shown.first { show(first.id) }
+        }
         .onDisappear { app.player.stop() }
+    }
+
+    private func chips(_ filter: Correction.Filter) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Correction.Filter.allCases, id: \.self) { option in
+                FilterChip(title: option.title, count: count(option), selected: option == filter) {
+                    (picked, open, draft, focused) = (option, nil, nil, true)
+                }
+            }
+        }
+    }
+
+    private var playToggle: some View {
+        Toggle("Play when opened", isOn: $playsAsYouGo).toggleStyle(.switch).controlSize(.mini)
+            .font(Ghenti.font(12)).foregroundStyle(Tokens.muted).fixedSize()
     }
 
     @ViewBuilder private func row(_ item: Correction, in shown: [Correction]) -> some View {
@@ -195,9 +214,9 @@ private struct FilterChip: View {
             }
             .font(Ghenti.font(12, .medium)).foregroundStyle(selected ? Tokens.ink : Tokens.muted)
             .padding(.horizontal, 11).frame(height: 28)
-            .background(selected ? Tokens.well : .clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Tokens.ink.opacity(0.3) : Tokens.rule))
-            .contentShape(Capsule())
+            .background(selected ? Tokens.well : .clear, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Tokens.ink.opacity(0.3) : Tokens.rule))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).fixedSize().accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -214,7 +233,8 @@ private struct CorrectionLine: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Group {
+            ZStack {
+                Color.clear
                 if hovering, app.audio.has(record.id) {
                     Button("Play", systemImage: app.player.playing == record.id ? "stop.fill" : "play.fill") { app.player.toggle(record) }
                         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.tint)
@@ -224,7 +244,7 @@ private struct CorrectionLine: View {
                     Image(systemName: "checkmark").foregroundStyle(Tokens.muted).accessibilityLabel("Checked")
                 }
             }
-            .font(.system(size: 11, weight: .semibold)).frame(width: 16)
+            .font(.system(size: 11, weight: .semibold)).frame(width: 16, height: 16)
             Text(EditMarks.line(for: record)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             Text(EditMarks.summary(for: record)).font(Ghenti.font(12)).foregroundStyle(item.doubt == nil ? Tokens.muted : Tokens.tint)
             if let app = InstalledApp.find(record.app) {
@@ -407,7 +427,7 @@ private struct Waveform: View {
     var body: some View {
         let player = app.player, track = player.tracks[record.id]
         let at = player.playing == record.id ? player.position : nil
-        let marks = record.diff.compactMap { span in track?.span(of: span.pastedWords) }
+        let marks = record.diff.compactMap { span in track?.time(of: span.pastedWords) }
         GeometryReader { space in
             Canvas { ctx, size in
                 guard let track else { return }
@@ -457,38 +477,51 @@ private struct ChangeRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    if !span.before.isEmpty { Text(span.before).strikethrough().foregroundStyle(Tokens.muted) }
-                    if !span.before.isEmpty, !span.after.isEmpty { Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tokens.muted) }
-                    Text(span.after.isEmpty ? "removed" : span.after)
-                        .foregroundStyle(span.after.isEmpty ? Tokens.muted : Tokens.ink)
-                }
-                .font(Ghenti.font(14, .medium)).lineLimit(2)
-                Text(effect).font(Ghenti.font(12)).foregroundStyle(span.cause == nil ? Tokens.tint : Tokens.muted)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                what.frame(maxWidth: .infinity, alignment: .leading)
+                why
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 2) {
-                ForEach(Array(EditSpan.Cause.allCases.enumerated()), id: \.element) { number, cause in
-                    let selected = span.cause == cause
-                    Button { choose(cause) } label: {
-                        HStack(spacing: 5) {
-                            Text(cause.title)
-                            if active { Keycap("\(number + 1)", size: 9).foregroundStyle(Tokens.muted) }
-                        }
-                        .font(Ghenti.font(12, .medium)).foregroundStyle(selected ? Tokens.ink : Tokens.muted)
-                        .padding(.horizontal, 10).frame(height: 27)
-                        .background {
-                            if selected { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x46464E)).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
-                        }
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                what
+                why
             }
-            .padding(3).background(Tokens.ink.opacity(0.06), in: Capsule()).fixedSize()
         }
         .accessibilityElement(children: .contain).accessibilityLabel("\(span.before) to \(span.after)")
+    }
+
+    private var what: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                if !span.before.isEmpty { Text(span.before).strikethrough().foregroundStyle(Tokens.muted) }
+                if !span.before.isEmpty, !span.after.isEmpty { Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tokens.muted) }
+                Text(span.after.isEmpty ? "removed" : span.after)
+                    .foregroundStyle(span.after.isEmpty ? Tokens.muted : Tokens.ink)
+            }
+            .font(Ghenti.font(14, .medium)).lineLimit(2)
+            Text(effect).font(Ghenti.font(12)).foregroundStyle(span.cause == nil ? Tokens.tint : Tokens.muted)
+        }
+    }
+
+    private var why: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(EditSpan.Cause.allCases.enumerated()), id: \.element) { number, cause in
+                let selected = span.cause == cause
+                Button { choose(cause) } label: {
+                    HStack(spacing: 5) {
+                        Text(cause.title)
+                        if active { Keycap("\(number + 1)", size: 9).foregroundStyle(Tokens.muted) }
+                    }
+                    .font(Ghenti.font(12, .medium)).foregroundStyle(selected ? Tokens.ink : Tokens.muted)
+                    .padding(.horizontal, 10).frame(height: 27)
+                    .background {
+                        if selected { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x46464E)).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3).background(Tokens.ink.opacity(0.06), in: Capsule()).fixedSize()
     }
 }

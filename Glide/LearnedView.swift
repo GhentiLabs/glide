@@ -14,27 +14,27 @@ struct LearnedView: View {
     var body: some View {
         @Bindable var app = app
         ScrollViewReader { scroll in
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HStack {
-                    PageHeading(title: "Dictionary", subtitle: "Names, terms and corrections Glide learns from you.")
-                    Button("Add word", systemImage: "plus") { adding = true }.buttonStyle(GlideButton())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack {
+                        PageHeading(title: "Dictionary", subtitle: "Names, terms and corrections Glide learns from you.")
+                        Button("Add word", systemImage: "plus") { adding = true }.buttonStyle(GlideButton())
+                    }
+                    HStack {
+                        PageTabs(first: "Words", second: "Corrections", showSecond: $app.showsCorrections)
+                        Spacer()
+                        SearchPill(query: $query, prompt: app.showsCorrections ? "Search corrections" : "Search dictionary")
+                    }
+                    if app.showsCorrections {
+                        EditRate(records: app.store.records)
+                        CorrectionsView(query: query, scroll: scroll)
+                        AppsSection(records: app.store.records)
+                    } else {
+                        dictionary
+                    }
                 }
-                HStack {
-                    PageTabs(first: "Words", second: "Corrections", showSecond: $app.showsCorrections)
-                    Spacer()
-                    SearchPill(query: $query, prompt: app.showsCorrections ? "Search corrections" : "Search dictionary")
-                }
-                if app.showsCorrections {
-                    EditRate(records: app.store.records)
-                    CorrectionsView(query: query, scroll: scroll)
-                    AppsSection(records: app.store.records)
-                } else {
-                    dictionary
-                }
+                .pageInsets().frame(maxWidth: Tokens.contentWidth).frame(maxWidth: .infinity)
             }
-            .pageInsets().frame(maxWidth: Tokens.contentWidth).frame(maxWidth: .infinity)
-        }
         }
         .alert("Add a word", isPresented: $adding) {
             TextField("Name or term", text: $draft)

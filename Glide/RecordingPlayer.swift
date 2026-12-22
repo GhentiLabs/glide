@@ -16,12 +16,17 @@ final class RecordingPlayer {
         /// When each word Glide wrote was said. Empty until the recognizer has listened, or if it can't.
         var times: [Range<TimeInterval>?] = []
 
-        /// The time `words` take, with a little on either side. An empty range is a gap between two words.
+        /// When `words` were said, or nil for an empty range or words the recording doesn't have.
+        func time(of words: Range<Int>) -> Range<TimeInterval>? {
+            let said = times[words.clamped(to: times.indices)].compactMap { $0 }
+            guard let first = said.first, let last = said.last else { return nil }
+            return first.lowerBound..<last.upperBound
+        }
+
+        /// What to play to hear `words`: a little on either side, and the words around an empty range.
         func span(of words: Range<Int>) -> Range<TimeInterval>? {
             let around = words.isEmpty ? max(0, words.lowerBound - 1)..<words.upperBound + 1 : words
-            let said = times[around.clamped(to: times.indices)].compactMap { $0 }
-            guard let first = said.first, let last = said.last else { return nil }
-            return max(0, first.lowerBound - 0.5)..<min(duration, last.upperBound + 0.35)
+            return time(of: around).map { max(0, $0.lowerBound - 0.5)..<min(duration, $0.upperBound + 0.35) }
         }
     }
 
