@@ -138,7 +138,8 @@ private struct CorrectionList: View {
             }
             return .handled
         }
-        .onChange(of: draft == nil) { _, done in if done { focused = true } }  // the keys come back after an edit
+        // The keys come back after an edit, on the first change, since there may be fewer now.
+        .onChange(of: draft == nil) { _, done in if done { (focused, change) = (true, 0) } }
         .onAppear {
             focused = true
             picked = filter  // so answering the last question doesn't switch the list
