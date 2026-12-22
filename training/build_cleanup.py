@@ -196,7 +196,7 @@ def rule_pairs(texts: Texts, rng: random.Random):
             yield text, text, source, lic, "good", None
         if rng.random() < 0.2 and (both := parallel(text, rng, texts.names)):
             yield texts.say(both, rng) if rng.random() < 0.5 else both, both, source, lic, "good", None
-        if rng.random() < 0.35 and (pair := lookalike(text, rng, texts.names, texts.nouns)):
+        if rng.random() < (0.9 if LISTED.search(text) else 0.3) and (pair := lookalike(text, rng, texts.names, texts.nouns)):
             heard, meant = pair
             yield texts.say(heard, rng) if rng.random() < 0.5 else heard, meant, source, lic, "lookalike", None
         short = len(text.split()) <= 30

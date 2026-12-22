@@ -59,11 +59,12 @@ ASKS = set("what what's how why where who which can could do does did is are was
 TAKES_CLAUSE = {"is", "if", "think", "thinking", "said", "say", "when", "because", "so", "that", "know", "time", "and", "but", "as", "what", "how", "why", "where", "maybe"}
 TAKES_NOUN = {"was", "were", "are", "be", "to", "in", "for", "with", "of", "after", "at", "on", "by", "from", "about", "it's", "that's", "there's", "have", "need", "want", "all"}
 PREPOSITIONS = {"at", "to", "for", "with", "from", "on", "in", "by", "about", "near", "before", "after"}
+LINKS = PREPOSITIONS | set("of up down into onto over under out off between behind around through across along".split())  # "the piano up the stairs" is one phrase
 # After these an article can't come next, so "we should the" is plainly given up; after any other function word it can.
 DANGLING = set("his their i we they he she can could should would will must can't don't didn't i'll we'll i'm we're they're i'd we'd let's".split())
 # Small words said one for another, where the two never stand side by side: "it was is ready", "put a the lid on".
 SLIPS = [{"the", "a", "my", "your", "our"}, {"is", "was", "are", "were"}, {"can", "could", "will", "would", "should"}, {"we", "they", "he", "she"}]
-JOINS = {"and", "or", "but", "not", "no"}  # said again they add: "and wash and dry" takes nothing back
+JOINS = {"and", "or", "but", "not", "no", "as", "than"}  # said again they add: "and wash and dry" takes nothing back
 VERBS = """add bring build check clean close copy cut explain find fold list lock make move open pack paint print read remove rinse save scan
 send sign sort stack test turn update use wash write""".split()
 NEGATIVE = {"never", "nothing", "nobody", "none"}
@@ -134,7 +135,7 @@ def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool, 
     back = rng.randint(1, k) if k else 0
     lead = words[i - back:i]
     late = words[i + 1:i + 1 + rng.choice([0, 0, 1, 1, 2])]  # often noticed a word or two later: "the bus leaves the train leaves at ten"
-    if cue or i + 1 + len(late) >= len(words) or not all(w[-1].isalnum() and bare(w) not in JOINS | PREPOSITIONS for w in words[i:i + 1] + late):
+    if cue or i + 1 + len(late) >= len(words) or not all(w[-1].isalnum() and bare(w) not in JOINS | LINKS for w in words[i:i + 1] + late):
         late = []
     if k == 0 and not cue and not late:  # "the kitchen bedroom" alone reads as one phrase; "the kitchen is bedroom is cold" doesn't
         return False
@@ -239,8 +240,8 @@ def either(a: str, b: str, rng: random.Random, names: set[str]) -> str:
 
 def lookalike(text: str, rng: random.Random, names: set[str], nouns: list[str]) -> tuple[str, str] | None:
     """(heard, meant) for something meant that sounds taken back: a list said without its commas ("bring the tent the stove two lamps"),
-    two alike things with a small word between ("the trail by the train"), "And wash and dry the towels", "What it is is a clock", or two
-    sentences in one breath."""
+    two alike things with a small word between ("the trail by the train"), "And wash and dry the towels", "What it is is a clock", "on
+    Tuesday, not Thursday", or two sentences in one breath."""
     *before, last = re.split(r"(?<=[.!?]) ", text)
     words = last.split()
     ways = []  # of the last sentence
@@ -249,14 +250,16 @@ def lookalike(text: str, rng: random.Random, names: set[str], nouns: list[str]) 
         if len(items) > 2:
             joint = rng.choice([", ", ", and ", " and "])
             lead = last[:m.start(1)]
-            ways.append((lead + " ".join(items[:-1]) + joint.replace(",", "") + items[-1] + ".", lead + ", ".join(items[:-1]) + joint + items[-1] + "."))
+            ways += [(lead + " ".join(items[:-1]) + joint.replace(",", "") + items[-1] + ".", lead + ", ".join(items[:-1]) + joint + items[-1] + ".")] * 4
     things = {n.split()[-1] for n in nouns}
     spots = [(i, row) for i, w in enumerate(words) if i and bare(words[i - 1]) in ARTICLES - {"a", "an"} and w in things
              and (row := sorted(t for t in things if t[:3] == w[:3] and t != w))]
     if spots:
         i, row = rng.choice(spots)
-        between = rng.choice(["and", "or", *sorted(PREPOSITIONS - {bare(words[i - 2]) if i > 1 else ""})])
+        between = rng.choice(["and", "or", *sorted(LINKS - {bare(words[i - 2]) if i > 1 else ""})])
         ways.append((" ".join(words[:i] + [rng.choice(row), between, words[i - 1].lower()] + words[i:]),) * 2)
+    if last[-1] == "." and (other := alternative(words[-1], rng, names)):
+        ways += [(f"{last[:-1]}, not {other}.",) * 2] * 2
     if words[0].lower() in VERBS:
         other = rng.choice([v for v in VERBS if v != words[0].lower()])
         first = f"And {other}" if rng.random() < 0.6 else other.capitalize()
@@ -440,14 +443,19 @@ def selftest():
         words = "Buy eggs and milk today.".split()
         take_back(words, random.Random(seed), set(), cue=False)
         assert not re.search(r"\band \w+ and milk", " ".join(words)), words
+    for seed in range(200):
+        words = "We got the garage up the stairs today.".split()
+        take_back(words, random.Random(seed), set(), cue=False)
+        assert " ".join(words).count(" up") == 1, words
     nouns = ["the stove", "two lamps", "the blue map", "the trail", "the train"]
     seen_ways = [{lookalike(t, random.Random(seed), set(), nouns) for seed in range(200)} - {None} for t in
                  ("Please bring the tent.", "The train leaves at ten.", "Fold the towels.", "It is a very old clock.", "The shop is shut. We left early.")]
     assert any(h.startswith("Please bring the tent ") and "," not in h and m.replace(",", "") == h and "," in m for h, m in seen_ways[0]), seen_ways[0]
     assert ("The trail by the train leaves at ten.",) * 2 in seen_ways[1], seen_ways[1]
-    assert ("And wash and fold the towels.",) * 2 in seen_ways[2], seen_ways[2]
+    assert any(h == m and re.fullmatch(r"And \w+ and fold the towels\.", h) for h, m in seen_ways[2])
     assert ("What it is is a very old clock.",) * 2 in seen_ways[3], seen_ways[3]
-    assert seen_ways[4] == {("The shop is shut and we left early.",) * 2}, seen_ways[4]
+    assert ("The shop is shut and we left early.",) * 2 in seen_ways[4]
+    assert ("We meet on Monday, not Tuesday.",) * 2 in {lookalike("We meet on Monday.", random.Random(seed), set(), nouns) for seed in range(60)}
     assert lookalike("The shop is shut. Yes.", random.Random(0), set(), nouns) is None
     # The last take is always the right one, whatever was taken back.
     for seed in range(200):

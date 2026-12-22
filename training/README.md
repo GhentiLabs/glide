@@ -42,7 +42,7 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
 
 ## Cleanup recipe
 
-**Test set.** `cleanup/testset.jsonl` has 413 made-up dictations with the text they should become: fillers, repeats, restarts without
+**Test set.** `cleanup/testset.jsonl` has 425 made-up dictations with the text they should become: fillers, repeats, restarts without
 a cue ("we should, the meeting is on Friday"), a wrong word right before the right one ("a carpet a carpenter"), words broken off and
 said again ("on the t on the table"), sentences cut in two by a pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
 "like", deliberate repeats, questions and requests, either/or questions, "never mind" and "the problem is" that are meant), the casual, formal and prompt styles, and dictations
@@ -52,37 +52,41 @@ one number hides a model that fixes more by breaking more. A defect counts as fi
 `coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
 80% of restarts and 90% of fillers fixed, 98% of good text intact, and a typical dictation under 0.35 s.
 
-The model Glide ships and the runs of this recipe (21 and 22 Dec 2026), all 0.8B, scored on these made-up cases. The shipped model was
-never taught styles, nearby text or known words:
+The model Glide ships and the runs of this recipe (21 and 22 Dec 2026), all 0.8B in 8-bit. Each pass is a short fine-tune of the run before
+it on fresh pairs. The blend is the average of the full run (0.4) and the third pass (0.6). The shipped model was never taught styles,
+nearby text or known words:
 
-| | Shipped | Small run | Full run | Full run, then a short second pass | Bar |
-| --- | --- | --- | --- | --- | --- |
-| Restarts without a cue, fixed | 0% | 80% | 69% | 80% | 80% |
-| Fillers | 31% | 82% | 95% | 98% | 90% |
-| Good text left intact | 98% | 98% | 98% | **97%** | 98% |
-| Repeats | 36% | 96% | 92% | 88% | |
-| Spoken corrections | 33% | 85% | 93% | 89% | |
-| Broken-off words | 0% | 92% | 100% | 100% | |
-| Sentences cut by a pause | 0% | 80% | 90% | 90% | |
-| Misheard names, given the right one | 0% | 50% | 50% | 40% | |
-| Casual / formal / prompt style | 13 / 5 / 10% | 100 / 95 / 35% | 100 / 95 / 70% | 100 / 95 / 55% | |
-| Meant openings kept ("the problem is") | 100% | 86% | 100% | 100% | |
-| Nearby text kept out | 0% | 100% | 100% | 100% | |
+| | Shipped | Full run | Third pass | Blend | Blend on the Neural Engine | Bar |
+| --- | --- | --- | --- | --- | --- | --- |
+| Restarts without a cue, fixed | 0% | 69% | 82% | 80% | **73%** | 80% |
+| Fillers | 31% | 95% | 95% | 95% | 95% | 90% |
+| Good text left intact | 97.3% | 95.5% | 95.5% | 98.2% | **96.4%** | 98% |
+| Repeats | 36% | 92% | 88% | 92% | 92% | |
+| Spoken corrections | 33% | 93% | 93% | 93% | 93% | |
+| Broken-off words | 0% | 100% | 100% | 100% | 100% | |
+| Sentences cut by a pause | 0% | 90% | 90% | 90% | 90% | |
+| Misheard names, given the right one | 0% | 50% | 40% | 40% | 35% | |
+| Casual / formal / prompt style | 13 / 5 / 10% | 100 / 95 / 70% | 100 / 90 / 65% | 100 / 95 / 65% | 100 / 95 / 65% | |
+| Meant openings kept ("the problem is") | 100% | 100% | 100% | 100% | 100% | |
+| Nearby text kept out | 0% | 100% | 100% | 100% | 100% | |
 
-**None of them ships yet.** The full run misses on restarts and the second pass on good text, by one case of 100. A kind has 10 to 52
-cases, so a few points between two runs are noise. What each run got wrong traced back to the data:
+**None of them ships yet.** The blend passes in MLX, by one restart, and was the best of four blends tried on this same test. On the Neural
+Engine, where the app runs it, it does not. The conversion is exact: the same packages on the GPU give the MLX answers for all 164 restarts
+and good sentences. The Neural Engine's own fp16 arithmetic changes 7 of them, 8-bit or not, where the model was nearly undecided. So a
+model is judged on the Neural Engine, and needs margin over the bar in MLX. A dictation in the plain style takes 0.15 s at the median and
+0.20 s at p95 on an M1 Pro. A kind has 10 to 52 cases, so a few points between two runs are noise.
 
-- *Small run.* An abandoned opening that still reads as part of the sentence ("we should start with...") taught it to drop openings that
-  were meant; rule-made ones are now only used where the join is audibly broken. The teacher filter took a bullet's capital for an added
-  name and dropped two thirds of the prompt lists. Misheard names were under 1% of the pairs. "Is it raining there or is this just fog?"
-  lost its first half.
+What each run got wrong traced back to the data:
+
+- *Small run* (120k pairs; 80% of restarts, 82% of fillers). An abandoned opening that still reads as part of the sentence ("we should
+  start with...") taught it to drop openings that were meant; rule-made ones are now only used where the join is audibly broken. The teacher
+  filter took a bullet's capital for an added name and dropped two thirds of the prompt lists.
 - *Full run.* A wrong word was always given up on at once. People often notice a word or two later ("the bus leaves the train leaves at
-  ten"), stop inside the wrong word ("to Sa to Tom") or say "no" before "never". The second pass had these, and restarts went from 69% to 80%.
-- *Second pass.* It now sometimes drops a phrase that only looks said twice: "The concert in the concrete hall" lost its concert. The next
-  data needs such sentences as good text.
-
-Averaging the weights of the last two moves between them and passes no better: half and half gives 75% of restarts and 98% of good text,
-a quarter and three quarters 78% and 97%.
+  ten"), stop inside the wrong word ("to Sa to Tom") or say "no" before "never".
+- *Second pass* (80% of restarts, 93.8% of good text). "And" counted as a word people back up to, so "and wash and dry the towels" was taught
+  as "and dry the towels". `lookalike` in `noise.py` now also makes good text that sounds taken back.
+- *Third pass.* "The piano up the stairs" still lost its piano, since "up", "of" and "into" didn't count as words that join. Lists said without
+  commas ("the tent the stove and two lamps") were 0.6% of the pairs and "Tuesday, not Thursday" 0.1%. All three are fixed and not trained yet.
 
 **Tried and dropped: corrections by a second model.** The full run's model drafted texts it had never seen, Muse Glimmer 1.5 (30B, Apache
 2.0) put right what was wrong with them, and the model trained briefly on that. Restarts stayed at 69% and the prompt style fell from 70% to
@@ -101,8 +105,8 @@ nearby text the target ignores.
 
 **Training.** `cleanup/sft.py`, one epoch, with an extra penalty on the words of the message that the answer leaves out
 ([Mind the Pause](https://arxiv.org/abs/2605.12242)). There is no RL step: it added nothing (below), and its script is in the history before
-this change. Qwen3.5 0.8B and 2B train on the same pairs, and the 0.8B ships unless the 2B is clearly better at the styles. The second pass is
-66k pairs, 45k of them fresh, at a lower learning rate. The 2B has not been trained yet.
+this change. Qwen3.5 0.8B and 2B train on the same pairs, and the 0.8B ships unless the 2B is clearly better at the styles. A later pass is
+66k pairs, 45k of them fresh, at a lower learning rate (about $1.60 on one RTX PRO 6000). The 2B has not been trained yet.
 
 ## First RunPod run (25 Nov 2026)
 
