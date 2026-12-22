@@ -35,6 +35,44 @@ import Testing
         #expect(meeting.lines.map(\.text).joined(separator: " ") == words.map(\.text).joined(separator: " "))
     }
 
+    /// `text` said at three words a second from `start`.
+    private func say(_ text: String, at start: TimeInterval) -> [W] {
+        text.split(separator: " ").enumerated().map { W(String($1), start + Double($0) / 3, start + Double($0) / 3 + 0.3) }
+    }
+
+    /// Without headphones the microphone hears the call too, a moment late and a little garbled.
+    @Test func theCallPlayingFromTheSpeakersIsntYou() {
+        var meeting = Meeting(app: "Zoom")
+        let call = say("Good morning, thanks for joining. Shall we go through the checklist first?", at: 0) + say("Great.", at: 9)
+        let mic = say("Good morning, thanks for jogging. Shall we go threw a checklist first?", at: 0.15)
+            + say("Sure, the landing page is finished.", at: 5.5) + say("great", at: 9.2) + say("Ready when you are.", at: 12)
+        meeting.transcript(you: mic, call: call, turns: [])
+        #expect(meeting.lines.filter { $0.speaker == 0 }.map(\.text) == ["Sure, the landing page is finished.", "Ready when you are."])
+        #expect(meeting.lines.filter { $0.speaker == 1 }.map(\.text) == ["Good morning, thanks for joining. Shall we go through the checklist first?", "Great."])
+    }
+
+    /// On a busy Mac one track can end up over a second behind the other.
+    @Test func echoIsFoundWhenTheTracksDriftApart() {
+        let call = say("the landing page is finished and the screenshots went to design yesterday", at: 0)
+        for drift in [-1.5, 1.5] {
+            #expect(Meeting.withoutEcho(say("the landing page is finished and the screens went to design yesterday", at: 10 + drift), of: call.map { W($0.text, $0.start + 10, $0.end + 10) }).isEmpty)
+        }
+        let answer = say("to design yesterday", at: 5.5)  // three words back is an answer
+        #expect(Meeting.withoutEcho(answer, of: call) == answer)
+    }
+
+    /// What the user says stays, whether they share a few words with the call, repeat it later, or carry straight on from it.
+    @Test func whatYouSayOverTheCallStays() {
+        let call = say("we can publish it on Thursday as planned", at: 0)
+        let over = say("yes but we should ask the design team", at: 0.4), later = say("we can publish it on Thursday", at: 6)
+        #expect(Meeting.withoutEcho(over, of: call) == over)
+        #expect(Meeting.withoutEcho(later, of: call) == later)
+        #expect(Meeting.withoutEcho(say("yes totally", at: 0.1), of: say("yes it is", at: 0)) == say("yes totally", at: 0.1))
+        let answer = say("we can publish it on Thursday as planned perfect thank you so much", at: 0.1)
+        #expect(Meeting.withoutEcho(answer, of: call).map(\.text) == ["perfect", "thank", "you", "so", "much"])
+        #expect(Meeting.withoutEcho(over, of: []) == over)
+    }
+
     @Test func zoomNeedsRepeatedRemoteEvidence() {
         var meeting = Meeting(app: "Zoom")
         meeting.transcript(you: [W("Hello", 0, 3)], call: [W("Yes", 4, 9), W("Later", 10, 15)],

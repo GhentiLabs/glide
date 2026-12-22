@@ -53,8 +53,11 @@ struct MeetingsView: View {
                         VStack(spacing: 14) {
                             Text(current.meeting.name).font(.title3.weight(.semibold)).lineLimit(1)
                             MeetingControls()
-                            Text(app.meetingPaused ? "Audio capture is off until you resume." : "Finish to transcribe on this Mac.")
-                                .font(.callout).foregroundStyle(.secondary)
+                            if app.meetingPaused {
+                                Text("Audio capture is off until you resume.").font(.callout).foregroundStyle(.secondary)
+                            }
+                            Divider()
+                            LiveTranscript().frame(height: 340)
                         }
                         .frame(maxWidth: .infinity).card()
                     } else if !guideDone && !shared {
@@ -368,7 +371,7 @@ private struct MeetingDetail: View {
         }
     }
 
-    private static let colors = [
+    static let colors = [
         Color(light: 0x4147AE, dark: 0xACB5FF), Color(light: 0x126F66, dark: 0x70DDC7),
         Color(light: 0x74429C, dark: 0xD0A5FF), Color(light: 0x9D4917, dark: 0xFFB176),
         Color(light: 0x166398, dark: 0x80CAFF), Color(light: 0xA32D61, dark: 0xFF93BE),
@@ -437,7 +440,7 @@ private struct SpeakerName: View {
 
 extension AppModel {
     func showMeetingPanel() {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 292, height: 48),
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: MeetingPanel.size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -446,17 +449,101 @@ extension AppModel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.contentView = NSHostingView(rootView: MeetingControls().environment(self).frame(width: 292, height: 48))
+        let host = NSHostingView(rootView: MeetingPanel().environment(self))
+        host.sizingOptions = []  // the panel's size is set here
+        panel.contentView = host
         if let frame = NSScreen.main?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: frame.maxX - panel.frame.width - 20, y: frame.minY + 24))
         }
         meetingPanel = panel
         panel.orderFrontRegardless()
     }
+
+    /// Opens or closes the transcript above the controls, which stay where they are.
+    fileprivate func toggleLiveTranscript() {
+        MeetingPanel.showsTranscript.toggle()
+        guard let panel = meetingPanel else { return }
+        let size = MeetingPanel.size
+        var frame = NSRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height)
+        if let screen = panel.screen?.visibleFrame {
+            frame.origin.x = min(max(frame.minX, screen.minX), screen.maxX - size.width)
+            frame.origin.y = min(max(frame.minY, screen.minY), screen.maxY - size.height)
+        }
+        panel.setFrame(frame, display: true)
+    }
+}
+
+/// The controls that float over a call, with the transcript above them when it's open.
+private struct MeetingPanel: View {
+    @AppStorage(Self.key) private var shows = false
+
+    private static let key = "showsLiveTranscript"
+    @MainActor static var showsTranscript: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+    @MainActor static var size: NSSize { showsTranscript ? NSSize(width: 380, height: 440) : NSSize(width: 330, height: 48) }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if shows {
+                LiveTranscript().padding(.vertical, 6)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.12)))
+            }
+            MeetingControls(floats: true)
+        }
+        .padding(5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .font(Ghenti.font(14)).foregroundStyle(Tokens.ink).tint(Tokens.tint)
+    }
+}
+
+/// What has been said so far, newest at the bottom.
+private struct LiveTranscript: View {
+    @Environment(AppModel.self) private var app
+    @State private var position = ScrollPosition(edge: .bottom)
+    /// Follows new lines until the user scrolls up to read, and again once they're back at the bottom.
+    @State private var follows = true
+
+    var body: some View {
+        let lines = app.liveLines, isCall = app.meeting?.meeting.title == nil
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if lines.isEmpty { Text("Listening…").foregroundStyle(Tokens.muted) }
+                ForEach(lines.indices, id: \.self) { i in
+                    let line = lines[i]
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 7) {
+                            if isCall {
+                                Text(line.speaker == 0 ? "You" : "Others").font(Ghenti.font(12, .medium))
+                                    .foregroundStyle(MeetingDetail.colors[line.speaker % MeetingDetail.colors.count])
+                            }
+                            Text(Duration.seconds(line.start).formatted(.time(pattern: .minuteSecond)))
+                                .font(Ghenti.font(11)).monospacedDigit().foregroundStyle(Tokens.muted)
+                        }
+                        Text(line.text).font(Ghenti.font(13)).lineSpacing(3).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: [CGFloat].self) { [$0.contentSize.height, $0.visibleRect.maxY] } action: { old, new in
+            // A new line also leaves the bottom out of view, but that isn't the user scrolling.
+            if old[0] == new[0] { follows = new[1] > new[0] - 30 }
+        }
+        .onChange(of: lines) { if follows { position.scrollTo(edge: .bottom) } }
+        .accessibilityLabel("Live transcript")
+    }
 }
 
 private struct MeetingControls: View {
+    /// In the panel over a call, where the transcript opens and closes.
+    var floats = false
     @Environment(AppModel.self) private var app
+    @AppStorage("showsLiveTranscript") private var showsTranscript = false
 
     var body: some View {
         if let session = app.meeting {
@@ -478,6 +565,12 @@ private struct MeetingControls: View {
                         }
                     }
                     Divider().frame(height: 16)
+                    if floats {
+                        Button(showsTranscript ? "Hide Transcript" : "Show Transcript", systemImage: "captions.bubble\(showsTranscript ? ".fill" : "")") {
+                            app.toggleLiveTranscript()
+                        }
+                        .help(showsTranscript ? "Hide the transcript" : "Show the transcript as it's made")
+                    }
                     Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
                         app.toggleMeetingPause()
                     }

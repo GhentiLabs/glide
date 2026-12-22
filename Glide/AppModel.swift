@@ -28,6 +28,8 @@ final class AppModel {
     @ObservationIgnored var meetingPanel: NSPanel?
     @ObservationIgnored var zoomObservations: [UUID: [(time: TimeInterval, name: String)]] = [:]
     var meeting: (meeting: Meeting, recorder: MeetingRecorder, app: String?)?
+    /// What has been said so far in the meeting being recorded. The finished transcript is made again from the whole recording.
+    var liveLines: [Meeting.Line] = []
     /// The meeting whose transcript is being made.
     var transcribing: Set<UUID> = []
     let voices = VoiceStore(url: VoiceStore.defaultURL)

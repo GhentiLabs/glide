@@ -22,10 +22,14 @@ import Testing
         defer { try? FileManager.default.removeItem(at: url) }
         let track = try Track(url: url, origin: Date(timeIntervalSinceNow: -2))
         track.append(tone(sampleRate: 48_000))
+        var taken = track.take()
         track.append(tone(sampleRate: 24_000))
+        taken += track.take()
         track.close()
 
         let samples = try samples(url)
+        // The live transcript reads the same sound on the same clock.
+        #expect(taken.count == samples.count && track.take().isEmpty)
         // The first half second ends at 2 s; the second follows it.
         #expect(abs(samples.count - 40_000) < 1_600, "got \(samples.count)")
         #expect((samples[..<22_000].map(abs).max() ?? 1) == 0)
@@ -33,7 +37,7 @@ import Testing
         #expect((samples[34_000..<38_000].map(abs).max() ?? 0) > 0.4)
     }
 
-    /// With echo cancellation on, the microphone arrives as nine channels, which AVAudioConverter mixes down to silence.
+    /// AVAudioConverter mixes more than two channels down to silence.
     @Test(arguments: [1, 2, 9]) func everyChannelCountIsHeard(channels: Int) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: url) }
