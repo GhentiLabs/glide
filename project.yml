@@ -30,6 +30,21 @@ settings:
 targets:
   Glide:
     type: application
+    # The package's tests build with the app, so what they share compiles once. CI fails if one is missing here.
+    scheme:
+      testTargets:
+        - package: GlideKit/AudioCaptureTests
+        - package: GlideKit/CleanerTests
+        - package: GlideKit/EditTrackerTests
+        - package: GlideKit/GhentiTests
+        - package: GlideKit/GlideCoreTests
+        - package: GlideKit/HotkeyEngineTests
+        - package: GlideKit/InserterTests
+        - package: GlideKit/LearningTests
+        - package: GlideKit/OverlayTests
+        - package: GlideKit/RecognizerTests
+        - package: GlideKit/RefinerTests
+        - package: GlideKit/StoreTests
     platform: macOS
     sources: [Glide]
     dependencies:
