@@ -7,7 +7,7 @@
 #   HF_TOKEN=... nohup bash cleanup/runpod_cleanup.sh > /workspace/logs/cleanup.log 2>&1 &
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-W=/root/cleanup; OUT=/workspace/cleanup2; TEACHER=Qwen/Qwen4-35B-A3B-FP8
+W=/root/cleanup; OUT=/workspace/cleanup2; TEACHER=Qwen/Qwen3.5-35B-A3B-FP8
 export HF_HOME=/root/hf
 MODELS="qwen qwen2b"; DOCS=(); STEPS=(); PER_MODE=1000000
 [ -z "${LIGHT:-}" ] || { MODELS=qwen; DOCS=(--docs 1500); STEPS=(--max_steps 2500); PER_MODE=6000; }

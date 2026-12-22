@@ -1,7 +1,7 @@
 """Rewrites by a large open model, for what rules can't make: real spontaneous speech cleaned up, and the formal and prompt styles.
 
-    vllm serve Qwen/Qwen4-35B-A3B-FP8 ...                                  # on the rented GPU; mlx_lm.server for a try on the Mac
-    python training/cleanup/teacher.py requests.jsonl rewrites.jsonl --model Qwen/Qwen4-35B-A3B-FP8
+    vllm serve Qwen/Qwen3.5-35B-A3B-FP8 ...                                  # on the rented GPU; mlx_lm.server for a try on the Mac
+    python training/cleanup/teacher.py requests.jsonl rewrites.jsonl --model Qwen/Qwen3.5-35B-A3B-FP8
     python training/cleanup/teacher.py --selftest
 
 A request is {"id", "mode", "text"}. Modes: `clean` (a recognizer's transcript of public speech), `formal` and `prompt` (written

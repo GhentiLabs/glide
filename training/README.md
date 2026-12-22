@@ -67,7 +67,7 @@ The model in Glide 2.1.2, Dec 2026 (it was never taught styles or nearby text):
 that run lacked: restarts without a cue, broken-off words, false sentence breaks, fillers without commas, and "like" and repeats that are
 meant. Where our recognizer got one name wrong on labelled public speech (about one clip in four with a rare name in it), the pair puts it
 right if the name is among the known words or on screen, and keeps what was heard if it is not. `cleanup/teacher.py` has a large open
-model (Qwen4-35B-A3B, Apache 2.0) clean up public speech transcribed by our own recognizer (YODAS), and write the formal and prompt
+model (Qwen3.5-35B-A3B, Apache 2.0) clean up public speech transcribed by our own recognizer (YODAS), and write the formal and prompt
 versions. A rewrite is dropped if a name, number or negation went missing or anything was added. Some pairs of every kind carry
 nearby text the target ignores.
 
