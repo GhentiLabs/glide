@@ -95,29 +95,29 @@ import Testing
     }
 
     @Test func whatTheUserSaysTheySaidIsTheTranscript() {
-        func checked(_ final: String, said: String) -> DictationRecord {
-            let raw = "um ask the pig about uh twenty two chairs"
-            var r = record(raw, pasted: "Ask the pig about uh 22 chairs.", final: final, at: 100)
+        let said = "um ask the vicar about uh twenty two chairs"
+        func checked(_ final: String) -> DictationRecord {
+            var r = record("um ask the pig about uh twenty two chairs", pasted: "Ask the pig about uh 22 chairs.", final: final, at: 100)
+            r.diff = r.diff.map { $0.after == "vicar" ? $0.decided(.misheard) : $0 }
             r.saidText = said
-            r.diff = Labeller.label(raw: raw, pasted: r.refinedText, final: final, said: said)
             return r
         }
-        let said = "um ask the vicar about uh twenty two chairs"
-        let pairs = Labeller.cleanupPairs(from: corrections() + [checked("Ask the vicar about 22 chairs.", said: said)], isMisspelled: { _ in false })
+        let pairs = Labeller.cleanupPairs(from: corrections() + [checked("Ask the vicar about 22 chairs.")], isMisspelled: { _ in false })
+        #expect(Labeller.said(in: checked("Ask the vicar about 22 chairs.")) == said)
         #expect(pairs.count == 33)
         #expect(pairs.last?.input == said)
         #expect(pairs.last?.target == "Ask the vicar about 22 chairs.")
         // The wrong word is still in the text, or comes back when a rewrite is undone: either would teach "vicar" → "pig".
         for final in ["Ask the pig about 22 chairs.", "Ask our priest about 22 chairs."] {
-            #expect(Labeller.cleanupPairs(from: corrections() + [checked(final, said: said)], isMisspelled: { _ in false }).count == 32)
+            #expect(Labeller.cleanupPairs(from: corrections() + [checked(final)], isMisspelled: { _ in false }).count == 32)
         }
         // Unless the user says cleanup should have written it that way.
-        var chosen = checked("Ask the vicar about 22 seats.", said: said)
+        var chosen = checked("Ask the vicar about 22 seats.")
         #expect(Labeller.cleanupPairs(from: corrections() + [chosen], isMisspelled: { _ in false }).last?.target == "Ask the vicar about 22 chairs.")
-        for i in chosen.diff.indices where chosen.diff[i].after == "seats." { chosen.diff[i].kind = .cleanup }
+        for i in chosen.diff.indices where chosen.diff[i].after == "seats." { chosen.diff[i] = chosen.diff[i].decided(.cleanup) }
         #expect(Labeller.cleanupPairs(from: corrections() + [chosen], isMisspelled: { _ in false }).last?.target == "Ask the vicar about 22 seats.")
         // Only what the model is given has to fit.
-        #expect(Labeller.cleanupPairs(from: corrections() + [checked("Ask the vicar about 22 chairs.", said: said)], isMisspelled: { _ in false },
+        #expect(Labeller.cleanupPairs(from: corrections() + [checked("Ask the vicar about 22 chairs.")], isMisspelled: { _ in false },
                                       fits: { !$0.contains("vicar") }).count == 32)
     }
 
