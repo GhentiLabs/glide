@@ -52,35 +52,41 @@ one number hides a model that fixes more by breaking more. A defect counts as fi
 `coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
 80% of restarts and 90% of fillers fixed, 98% of good text intact, and a typical dictation under 0.35 s.
 
-The model Glide ships and the first small run of this recipe (21 Dec 2026), both 0.8B in 8-bit MLX on an M1 Pro. The shipped model was
+The model Glide ships and the runs of this recipe (21 and 22 Dec 2026), all 0.8B, scored on these made-up cases. The shipped model was
 never taught styles, nearby text or known words:
 
-| | Shipped | Small run | Bar |
-| --- | --- | --- | --- |
-| Restarts without a cue, fixed | 0% | 80% | 80% |
-| Fillers | 31% | 82% | 90% |
-| Repeats | 36% | 96% | |
-| Spoken corrections | 33% | 85% | |
-| Broken-off words | 0% | 92% | |
-| Sentences cut by a pause | 0% | 80% | |
-| Misheard names, given the right one | 0% | 50% | |
-| Casual / formal / prompt style | 13 / 5 / 10% | 100 / 95 / 35% | |
-| Good text left intact | 98% | 98% | 98% |
-| Meant openings kept ("the problem is") | 100% | 86% | |
-| Nearby text kept out | 0% | 100% | |
+| | Shipped | Small run | Full run | Full run, then a short second pass | Bar |
+| --- | --- | --- | --- | --- | --- |
+| Restarts without a cue, fixed | 0% | 80% | 69% | 80% | 80% |
+| Fillers | 31% | 82% | 95% | 98% | 90% |
+| Good text left intact | 98% | 98% | 98% | **97%** | 98% |
+| Repeats | 36% | 96% | 92% | 88% | |
+| Spoken corrections | 33% | 85% | 93% | 89% | |
+| Broken-off words | 0% | 92% | 100% | 100% | |
+| Sentences cut by a pause | 0% | 80% | 90% | 90% | |
+| Misheard names, given the right one | 0% | 50% | 50% | 40% | |
+| Casual / formal / prompt style | 13 / 5 / 10% | 100 / 95 / 35% | 100 / 95 / 70% | 100 / 95 / 55% | |
+| Meant openings kept ("the problem is") | 100% | 86% | 100% | 100% | |
+| Nearby text kept out | 0% | 100% | 100% | 100% | |
 
-The small run (120k pairs, 0.4 of an epoch, $2.64 on one RTX PRO 6000) misses the bar on fillers, so it does not ship. What it
-got wrong traced back to the data, fixed since and not trained yet:
+**None of them ships yet.** The full run misses on restarts and the second pass on good text, by one case of 100. A kind has 10 to 52
+cases, so a few points between two runs are noise. What each run got wrong traced back to the data:
 
-- An abandoned opening that still reads as part of the sentence ("we should start with...") taught it to drop openings that were meant.
-  Rule-made ones are now only used where the join is audibly broken.
-- The teacher filter took the capital at the start of a bullet for an added name and dropped two thirds of the prompt lists, so
-  prompts came out as one long line.
-- Misheard names were under 1% of the pairs, and "is it this or is it that?" was missing.
-- Two different questions joined by "or" ("Is it raining there or is this just fog?") lost their first half, and "the problem is" was
-  dropped as if it were a restart. Both are now taught as good text.
-- Words broken off late ("the rehear the rehearsal"), a wrong word that starts like the right one, a wrong small word ("the kettle was is
-  still warm") and restarts in the middle of a sentence were never in the data, so they stayed in.
+- *Small run.* An abandoned opening that still reads as part of the sentence ("we should start with...") taught it to drop openings that
+  were meant; rule-made ones are now only used where the join is audibly broken. The teacher filter took a bullet's capital for an added
+  name and dropped two thirds of the prompt lists. Misheard names were under 1% of the pairs. "Is it raining there or is this just fog?"
+  lost its first half.
+- *Full run.* A wrong word was always given up on at once. People often notice a word or two later ("the bus leaves the train leaves at
+  ten"), stop inside the wrong word ("to Sa to Tom") or say "no" before "never". The second pass had these, and restarts went from 69% to 80%.
+- *Second pass.* It now sometimes drops a phrase that only looks said twice: "The concert in the concrete hall" lost its concert. The next
+  data needs such sentences as good text.
+
+Averaging the weights of the last two moves between them and passes no better: half and half gives 75% of restarts and 98% of good text,
+a quarter and three quarters 78% and 97%.
+
+**Tried and dropped: corrections by a second model.** The full run's model drafted texts it had never seen, Muse Glimmer 1.5 (30B, Apache
+2.0) put right what was wrong with them, and the model trained briefly on that. Restarts stayed at 69% and the prompt style fell from 70% to
+55%, though Glimmer itself fixes 86% of restarts. The code is in the history before this change.
 
 **Data.** `build_cleanup.py` keeps the exact targets of the first run, written text made spoken by rules (`cleanup/noise.py`), and adds what
 that run lacked: restarts without a cue, broken-off words, false sentence breaks, fillers without commas, and "like" and repeats that are
@@ -90,18 +96,13 @@ model (Qwen3.5-35B-A3B, Apache 2.0) clean up public speech transcribed by our ow
 versions. A rewrite is dropped if a name, number or negation went missing or anything was added. Some pairs of every kind carry
 nearby text the target ignores.
 
-**Corrections by a second model.** Rules know the right answer; for real speech and the styles nobody does. After the main fine-tune the
-0.8B drafts up to 1,500 texts of each kind it has never seen, Muse Glimmer 1.5 (30B, Apache 2.0) puts right what is wrong with them, and the
-0.8B trains briefly on the corrections that pass the same filter, mixed with fresh pairs of the other kinds. Glimmer splits words into
-different tokens than Qwen, so it corrects text instead of scoring tokens. It also takes the made-up test itself (`grader-eval.txt`), and
-the scores before and after (`qwen-eval.txt`, `more-eval.txt`) show whether its corrections helped.
-
 **Prompt.** The system prompt is unchanged. A style, known words that sound like something in the transcript, and nearby text go at the front of the user's message (`user_turn` in
 `cleanup/common.py`), after the part the app caches, so a plain cleanup costs what it did.
 
 **Training.** `cleanup/sft.py`, one epoch, with an extra penalty on the words of the message that the answer leaves out
 ([Mind the Pause](https://arxiv.org/abs/2605.12242)). There is no RL step: it added nothing (below), and its script is in the history before
-this change. Qwen3.5 0.8B and 2B train on the same pairs, and the 0.8B ships unless the 2B is clearly better at the styles.
+this change. Qwen3.5 0.8B and 2B train on the same pairs, and the 0.8B ships unless the 2B is clearly better at the styles. The second pass is
+66k pairs, 45k of them fresh, at a lower learning rate. The 2B has not been trained yet.
 
 ## First RunPod run (25 Nov 2026)
 

@@ -14,7 +14,6 @@ Only public or made-up data goes in. The user's own dictations never do.
 
     uv run training/build_cleanup.py requests --speech transcripts.jsonl     # what the teacher should rewrite
     uv run training/build_cleanup.py restyle rewrites-1.jsonl                # its made-up messages, to restyle in a second pass
-    uv run training/build_cleanup.py unseen --speech transcripts.jsonl --but rewrites-1.jsonl rewrites-2.jsonl    # to draft and correct
     uv run training/build_cleanup.py build --rewrites rewrites-1.jsonl rewrites-2.jsonl --heard transcripts.jsonl
     uv run training/build_cleanup.py --selftest
 """
@@ -43,7 +42,6 @@ RULE_PAIRS = 200_000
 NEARBY = 0.12
 KNOWN = 0.10
 ENOUGH = 16_000  # pairs of a kind there is little of
-UNSEEN = 1500  # texts of a kind for our model to draft and a second one to correct
 LONGEST = 150  # words; the app passes much longer dictations through
 LEADS = ["Never mind,", "Actually,", "Sorry,", "Wait,", "No,", "Oh,", "Okay,", "Okay, so", "Yeah,", "Also,", "No wait,", "Oh wait,"]
 FRAMES = ["The problem is", "The thing is", "My worry is", "The main thing is", "I think", "I guess", "What I mean is"]  # said and meant, before a statement
@@ -177,17 +175,6 @@ def write_requests(texts: Texts, speech: Path | None, out: Path, rng: random.Ran
         rows += [{"id": f"clean-{r['id']}", "mode": "clean", "text": r["text"]} for r in said]
     out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     print(f"{out}: {dict(Counter(r['mode'] for r in rows))}")
-
-
-def write_unseen(texts: Texts, speech: Path, seen: list[Path], out: Path, rng: random.Random):
-    """Requests the teacher never answered, so our model never trained on them: what it writes for these shows what it can't do yet."""
-    write_requests(texts, speech, out, rng)
-    old = {json.loads(line)["id"] for path in seen for line in path.open()}
-    rows = [r for r in map(json.loads, out.open()) if r["id"] not in old]
-    by = {m: [r for r in rows if r["mode"] == m] for m in ("clean", "formal", "prompt")}
-    rows = [r for part in by.values() for r in rng.sample(part, min(len(part), UNSEEN))]
-    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
-    print(f"{out}: {dict(Counter(r['mode'] for r in rows))} unseen")
 
 
 def write_restyle(rewrites: Path, out: Path):
@@ -376,9 +363,6 @@ if __name__ == "__main__":
     p.add_argument("--docs", type=int, help="read only this many documents of each source, for a try")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("requests").add_argument("--speech", type=Path)
-    u = sub.add_parser("unseen")
-    u.add_argument("--speech", type=Path, required=True)
-    u.add_argument("--but", type=Path, nargs="+", required=True, help="the teacher's rewrites so far")
     sub.add_parser("restyle").add_argument("rewrites", type=Path)
     b = sub.add_parser("build")
     b.add_argument("--rewrites", type=Path, nargs="*", default=[])
@@ -392,8 +376,6 @@ if __name__ == "__main__":
         rng = random.Random(a.seed)
         if a.cmd == "restyle":
             write_restyle(a.rewrites, a.out / "requests-2.jsonl")
-        elif a.cmd == "unseen":
-            write_unseen(Texts(rng, a.docs), a.speech, a.but, a.out / "unseen.jsonl", rng)
         elif a.cmd == "requests":
             write_requests(Texts(rng, a.docs), a.speech, a.out / "requests-1.jsonl", rng)
         else:

@@ -63,6 +63,7 @@ PREPOSITIONS = {"at", "to", "for", "with", "from", "on", "in", "by", "about", "n
 DANGLING = set("his their i we they he she can could should would will must can't don't didn't i'll we'll i'm we're they're i'd we'd let's".split())
 # Small words said one for another, where the two never stand side by side: "it was is ready", "put a the lid on".
 SLIPS = [{"the", "a", "my", "your", "our"}, {"is", "was", "are", "were"}, {"can", "could", "will", "would", "should"}, {"we", "they", "he", "she"}]
+NEGATIVE = {"never", "nothing", "nobody", "none"}
 DOUBLES = {"had", "that", "very", "really", "no", "bye", "so", "much", "many", "knock", "again", "ha"}
 
 
@@ -126,11 +127,16 @@ def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool, 
     k = 0
     while k < 3 and i - k > 0 and bare(words[i - k - 1]) in FUNCTION and words[i - k - 1][-1].isalpha():
         k += 1
-    if k == 0 and not cue:  # "the kitchen bedroom" alone reads as one phrase
-        return False
     back = rng.randint(1, k) if k else 0
     lead = words[i - back:i]
-    said = lead + [wrong]
+    late = words[i + 1:i + 1 + rng.choice([0, 0, 1, 1, 2])]  # often noticed a word or two later: "the bus leaves the train leaves at ten"
+    if cue or i + 1 + len(late) >= len(words) or not all(w[-1].isalnum() for w in words[i:i + 1] + late):
+        late = []
+    if k == 0 and not cue and not late:  # "the kitchen bedroom" alone reads as one phrase; "the kitchen is bedroom is cold" doesn't
+        return False
+    if k and not cue and not late and len(wrong) >= 4 and rng.random() < 0.25:
+        wrong = wrong[:rng.randint(1, 2)]  # stopped inside the wrong word: "to Sa to Tom"
+    said = lead + [wrong] + late
     if cue:
         said[-1] += rng.choice(["", ","])
         said += (rng.choice(CUES) + rng.choice(["", ","])).split()
@@ -147,11 +153,13 @@ def take_back(words: list[str], rng: random.Random, names: set[str], cue: bool, 
 
 
 def slip(words: list[str], rng: random.Random):
-    """A wrong small word right before the right one."""
-    spots = [(i, row) for i, w in enumerate(words) if i and w.isalpha() and words[i - 1][-1].isalnum() for row in SLIPS if w in row]
+    """A wrong small word right before the right one, or a "no" before the word that says it better: "the gate is no never locked"."""
+    spots = [(i, row - {w}) for i, w in enumerate(words) if i and w.isalpha() and words[i - 1][-1].isalnum() for row in SLIPS if w in row]
+    # Rarer in text than the small words, so they get more of the turns.
+    spots += [(i, {"no"}) for i, w in enumerate(words) if i and bare(w) in NEGATIVE and words[i - 1][-1].isalnum() and bare(words[i - 1]) != "no"] * 4
     if spots:
-        i, row = rng.choice(spots)
-        words.insert(i, rng.choice(sorted(row - {words[i]})) + rng.choice(["", "", ","]))
+        i, wrong = rng.choice(spots)
+        words.insert(i, rng.choice(sorted(wrong)) + rng.choice(["", "", ","]))
 
 
 def carries_on(fragment: list[str], first: str) -> bool:
@@ -376,8 +384,21 @@ def selftest():
     words = "The soup is ready.".split()
     slip(words, random.Random(0))
     assert re.fullmatch(r"The soup (was|are|were),? is ready\.", " ".join(words)), words
+    slips = set()
+    for seed in range(40):
+        words = "The gate is never locked.".split()
+        slip(words, random.Random(seed))
+        slips.add(" ".join(words))
+    assert "The gate is no never locked." in slips, slips
     assert alternative("concrete", random.Random(0), alike={"con": ["concrete", "concretes", "concert"]}) == "concert"
     assert either("Is it far?", "Do we need a map?", random.Random(0), set()) in ("Is it far or do we need a map?", "Is it far, or do we need a map?")
+    late = set()
+    for seed in range(200):
+        words = "The train leaves at ten.".split()
+        take_back(words, random.Random(seed), set(), cue=False)
+        late.add(" ".join(words))
+    assert any(re.match(r"The \w{1,2},? the train", w) for w in late), late
+    assert "The bus leaves the train leaves at ten." in late and all(w.endswith("the train leaves at ten.") or w.startswith("The train leaves at") for w in late), late
     # The last take is always the right one, whatever was taken back.
     for seed in range(200):
         words = "The meeting is on Monday.".split()
