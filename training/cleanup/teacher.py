@@ -99,7 +99,7 @@ def reject(mode: str, text: str, out: str) -> str | None:
     if len(wrote) > 1.4 * len(said) + 6:
         return "too long"
     content = {w for w in said if w not in FUNCTION and len(w) > 3}
-    if content and len(content & set(wrote)) < (0.5 if mode == "prompt" else 0.3) * len(content):
+    if content and len(content & set(wrote)) < 0.6 * len(content):
         return "strayed from what was said"
     if mode == "formal" and (CONTRACTION.search(out) or "\n" in out.strip()):
         return "not formal"

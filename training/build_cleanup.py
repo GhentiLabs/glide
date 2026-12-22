@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "cleanup"))
 from noise import NAMES, bare, decapitalize, opening, parallel, spoken, tricky, usable
+from teacher import reject
 
 SOURCES = [  # (name, glob under datasets/, license, max documents)
     ("stackexchange", "common-pile/stackexchange/*.stackexchange.com/documents/00000_se.jsonl.gz", "cc-by-sa-4.0", 40_000),
@@ -276,7 +277,7 @@ def misheard_pairs(texts: Texts, heard: Path, rng: random.Random):
 
 def teacher_pairs(texts: Texts, rewrites: list[Path], rng: random.Random):
     for r in (json.loads(line) for path in rewrites for line in path.open()):
-        if r["why"] or r["mode"] in ("ramble", "message"):
+        if r["mode"] in ("ramble", "message") or r["why"] or reject(r["mode"], r["text"], r["out"]):  # rules may be stricter since
             continue
         if r["mode"] == "clean":
             yield r["text"], r["out"], "yodas_granary", "cc-by-3.0", "speech", None
