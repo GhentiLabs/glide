@@ -30,7 +30,7 @@ Dictation that learns you, on your Mac. Corrections update a personal dictionary
 ## Operating Context
 
 - A small bar floats at a screen edge at all times and becomes a live waveform while recording. It must never take keyboard focus from the app being typed in.
-- A main window holds history, the dictionary and what Glide has learned. Settings is a separate standard window. An account control sits bottom left of the sidebar; it has nothing behind it in v2.0.
+- A main window holds history, the dictionary and what Glide has learned. Settings is a page in it, with every setting on one scroll. The account sits bottom left of the sidebar.
 - First run needs Microphone and Accessibility permission and a roughly 650 MB model download.
 
 ## Capabilities and Constraints

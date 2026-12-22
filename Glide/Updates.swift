@@ -20,6 +20,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     var canCheck: Bool { !Self.isDebug }
     func check() { controller?.checkForUpdates(nil) }
     func installNow() { install?() }
+    var lastCheck: Date? { controller?.updater.lastUpdateCheckDate }
 
     nonisolated func updater(
         _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void
