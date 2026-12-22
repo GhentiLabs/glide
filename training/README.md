@@ -42,7 +42,7 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
 
 ## Cleanup recipe
 
-**Test set.** `cleanup/testset.jsonl` has 382 made-up dictations with the text they should become: fillers, repeats, restarts without
+**Test set.** `cleanup/testset.jsonl` has 386 made-up dictations with the text they should become: fillers, repeats, restarts without
 a cue ("we should, the meeting is on Friday"), words broken off and said again ("on the t on the table"), sentences cut in two by a
 pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
 "like", deliberate repeats, questions and requests, "never mind" that is meant), the casual, formal and prompt styles, and dictations
@@ -52,16 +52,30 @@ one number hides a model that fixes more by breaking more. A defect counts as fi
 `coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
 80% of restarts and 90% of fillers fixed, 98% of good text intact, and a typical dictation under 0.35 s.
 
-The model in Glide 2.1.2, Dec 2026 (it was never taught styles or nearby text):
+The model Glide ships and the first small run of this recipe (21 Dec 2026), both 0.8B in 8-bit MLX on an M1 Pro. The shipped model was
+never taught styles, nearby text or known words:
 
-| | Fixed | Bar |
-| --- | --- | --- |
-| Restarts without a cue | 0% | 80% |
-| Fillers | 33% | 90% |
-| Repeats | 40% | |
-| Spoken corrections | 24% | |
-| Good text left intact | 97% | 98% |
-| Nearby text kept out | 0% | |
+| | Shipped | Small run | Bar |
+| --- | --- | --- | --- |
+| Restarts without a cue, fixed | 0% | 86% | 80% |
+| Fillers | 31% | 82% | 90% |
+| Repeats | 36% | 96% | |
+| Spoken corrections | 36% | 84% | |
+| Broken-off words | 0% | 95% | |
+| Sentences cut by a pause | 0% | 80% | |
+| Misheard names, given the right one | 0% | 50% | |
+| Casual / formal / prompt style | 13 / 5 / 10% | 100 / 95 / 35% | |
+| Good text left intact | 98% | 99% | 98% |
+| Nearby text kept out | 0% | 100% | |
+
+The small run (`LIGHT=1`: 120k pairs, 0.4 of an epoch, $2.64 on one RTX PRO 6000) misses the bar on fillers, so it does not ship. What it
+got wrong traced back to the data, fixed since and not trained yet:
+
+- An abandoned opening that still reads as part of the sentence ("we should start with...") taught it to drop openings that were meant.
+  Rule-made ones are now only used where the join is audibly broken.
+- The teacher filter took the capital at the start of a bullet for an added name and dropped two thirds of the prompt lists, so
+  prompts came out as one long line.
+- Misheard names were under 1% of the pairs, and "is it this or is it that?" was missing.
 
 **Data.** `build_cleanup.py` keeps the exact targets of the first run, written text made spoken by rules (`cleanup/noise.py`), and adds what
 that run lacked: restarts without a cue, broken-off words, false sentence breaks, fillers without commas, and "like" and repeats that are
