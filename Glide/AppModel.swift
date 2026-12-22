@@ -129,13 +129,18 @@ final class AppModel {
         openWindow(window)
     }
 
+    func openSettings() {
+        UserDefaults.standard.set("settings", forKey: "mainSection")
+        open("main")
+    }
+
     private func launch() async {
         Ducker.restore()  // undo a duck left by a crash
         barPanel.show()
         recorder.onLevel = { [bar] level in Task { @MainActor in bar.push(level: level) } }
         bar.onStop = { [weak self] in self?.endHandsFree(.submit) }
         bar.onCancel = { [weak self] in self?.endHandsFree(.cancel) }
-        bar.onOpenSettings = { [weak self] in self?.open("settings") }
+        bar.onOpenSettings = { [weak self] in self?.openSettings() }
         store.onVocabularyChange = { [weak self] in self?.boost($0) }
         store.onRecordsChange = { [weak self] in self?.account.recordsChanged($0, deleted: $1) }
         audio.prune(store.records)

@@ -4,82 +4,123 @@ import ServiceManagement
 import GlideCore
 import SwiftUI
 
+/// Every setting on one page, in groups.
 struct SettingsView: View {
     var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            HotkeySettings().tabItem { Label("Hotkeys", systemImage: "keyboard") }
-            AudioSettings().tabItem { Label("Audio", systemImage: "mic") }
-            LearningSettings().tabItem { Label("Learning", systemImage: "sparkles") }
-            ModelSettings().tabItem { Label("Model", systemImage: "cpu") }
-            GhentiSettings().tabItem { Label("Ghenti", systemImage: "person.crop.circle") }
-            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                PageHeading(title: "Settings")
+                DictationSettings()
+                ShortcutSettings()
+                LearningSettings()
+                GhentiSettings()
+                PrivacySettings()
+                AppSettings()
+            }
+            .pageInsets().frame(maxWidth: Tokens.contentWidth).frame(maxWidth: .infinity)
         }
-        .frame(width: 720)  // seven tabs fit without the toolbar overflowing
-        .formStyle(.grouped)
-        .font(Ghenti.font(13)).tint(Tokens.tint).buttonBorderShape(.capsule)
-        .onAppear { NSApp.activate() }
     }
 }
 
-private struct GeneralSettings: View {
-    @Environment(AppModel.self) private var app
-    @AppStorage("offerCallRecording") private var prompts = true
-    @AppStorage("soundsEnabled") private var sounds = true
-    @AppStorage("smartSpacing") private var smartSpacing = true
-    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+/// A group's name beside its card, or above it where there's no room.
+private struct SettingsGroup<Rows: View>: View {
+    let title: String
+    @ViewBuilder let rows: Rows
 
     var body: some View {
-        Form {
-            Toggle("Open at login", isOn: $openAtLogin)
-                .onChange(of: openAtLogin) { _, on in
-                    try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-                    openAtLogin = SMAppService.mainApp.status == .enabled
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 20) {
+                heading.padding(.top, 16).frame(width: 110, alignment: .leading)
+                card.frame(idealWidth: 480, maxWidth: .infinity)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                heading
+                card
+            }
+        }
+    }
+
+    private var heading: some View { Text(title).font(Ghenti.font(15, .medium)).accessibilityAddTraits(.isHeader) }
+
+    private var card: some View {
+        VStack(spacing: 0) {
+            Group(subviews: rows) { rows in
+                ForEach(rows) { row in
+                    row.padding(.horizontal, 18).padding(.vertical, 13)
+                    if row.id != rows.last?.id { Divider().padding(.horizontal, 18) }
                 }
-            Toggle("Offer to record when a call starts", isOn: $prompts)
-            HStack {
-                Button("Review setup…") { app.open("setup") }
-                Spacer()
-                Button("Export Crash Reports…") { CrashReports.export() }
-            }
-            Toggle("Play sounds", isOn: $sounds)
-            Toggle(isOn: $smartSpacing) {
-                Text("Fit text to the cursor")
-                Text("Adds a space and matches capitals to the text already there.")
             }
         }
+        .card(padding: 0)
     }
 }
 
-private struct HotkeySettings: View {
+/// What a setting is on the left, its control on the right edge.
+private struct SettingRow<Control: View>: View {
+    let title: String
+    var detail: String?
+    @ViewBuilder let control: Control
+
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Dictate") { Keycap("fn") }
-                LabeledContent("Paste last dictation") { Keycap("⌃ ⌘ V") }
-                LabeledContent("Cancel") { Keycap("esc") }
-            } footer: {
-                Text("Double-tap fn to keep recording until you press it again.")
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let detail { Text(detail).font(Ghenti.font(12)).foregroundStyle(Tokens.muted).fixedSize(horizontal: false, vertical: true) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control.fixedSize()
         }
+        .frame(minHeight: 24)
     }
 }
 
-private struct AudioSettings: View {
+private struct SwitchRow: View {
+    let title: String
+    var detail: String?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        SettingRow(title: title, detail: detail) { Toggle(title, isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small) }
+    }
+}
+
+private struct DictationSettings: View {
     @Environment(AppModel.self) private var app
     @AppStorage("duckAudio") private var duck = true
+    @AppStorage("smartSpacing") private var smartSpacing = true
+    @AppStorage("soundsEnabled") private var sounds = true
 
     var body: some View {
         @Bindable var app = app
-        Form {
-            Picker("Microphone", selection: $app.microphoneID) {
-                Text("System Default").tag("")
-                ForEach(app.microphones) { Text($0.name).tag($0.id) }
+        SettingsGroup(title: "Dictation") {
+            SettingRow(title: "Microphone") {
+                Picker("Microphone", selection: $app.microphoneID) {
+                    Text("System Default").tag("")
+                    ForEach(app.microphones) { Text($0.name).tag($0.id) }
+                }
+                .labelsHidden()
             }
-            Toggle("Lower other audio while dictating", isOn: $duck)
+            SwitchRow(title: "Lower other audio while dictating", isOn: $duck)
+            SwitchRow(title: "Fit text to the cursor", detail: "Adds a space and matches capitals to the text already there.", isOn: $smartSpacing)
+            SwitchRow(title: "Play sounds", isOn: $sounds)
         }
         .onAppear { app.refreshMicrophones() }
+    }
+}
+
+private struct ShortcutSettings: View {
+    var body: some View {
+        SettingsGroup(title: "Shortcuts") {
+            SettingRow(title: "Dictate", detail: "Hold it while you speak.") { Keycap("fn") }
+            SettingRow(title: "Dictate hands-free", detail: "Double-tap it, then press it again to stop.") {
+                HStack(spacing: 5) {
+                    Keycap("fn")
+                    Keycap("fn")
+                }
+            }
+            SettingRow(title: "Paste last dictation") { Keycap("⌃ ⌘ V") }
+            SettingRow(title: "Cancel") { Keycap("esc") }
+        }
     }
 }
 
@@ -90,51 +131,22 @@ private struct LearningSettings: View {
     @State private var confirming = false
 
     var body: some View {
-        Form {
-            Section {
-                Toggle(isOn: $learn) {
-                    Text("Learn from my edits")
-                    Text("After Glide types, it reads the field until you move on, to see what you fix.")
-                }
-                Toggle(isOn: $keepRecordings) {
-                    Text("Keep recordings")
-                    Text("Recordings you didn't correct are deleted after 30 days.")
-                }
-            } footer: {
-                Text("Only the text Glide typed is kept. Password fields are never read.").foregroundStyle(.secondary)
+        SettingsGroup(title: "Learning") {
+            SwitchRow(
+                title: "Learn from my edits",
+                detail: "After Glide types, it reads the field until you move on, to see what you fix. Only the text Glide typed is kept. Password fields are never read.",
+                isOn: $learn)
+            SwitchRow(title: "Keep recordings", detail: "Recordings you didn't correct are deleted after 30 days.", isOn: $keepRecordings)
+            SettingRow(title: "Learning data", detail: "Learned words, correction labels and recordings.") {
+                Button("Delete…", role: .destructive) { confirming = true }.buttonStyle(GlideButton(secondary: true))
             }
-            Button("Delete Learning Data…", role: .destructive) { confirming = true }
-                .confirmationDialog("Delete what Glide has learned?", isPresented: $confirming) {
-                    Button("Delete Learning Data", role: .destructive) {
-                        app.store.clearLearningData()
-                        app.audio.removeAll()
-                    }
-                } message: {
-                    Text("Every word, correction label and recording goes. Your history text stays.")
+            .confirmationDialog("Delete what Glide has learned?", isPresented: $confirming) {
+                Button("Delete Learning Data", role: .destructive) {
+                    app.store.clearLearningData()
+                    app.audio.removeAll()
                 }
-        }
-    }
-}
-
-private struct ModelSettings: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent("Speech model", value: SpeechRecognizer.modelName)
-                LabeledContent("Status") {
-                    if app.modelFailed {
-                        Text("Failed to load")
-                    } else if let progress = app.modelProgress {
-                        ProgressView(value: progress).frame(width: 160)
-                    } else {
-                        Text("Ready")
-                    }
-                }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([SpeechRecognizer.modelDirectory]) }
-            } footer: {
-                Text(SpeechRecognizer.attribution + " CC BY 4.0.").foregroundStyle(.secondary)
+            } message: {
+                Text("Every word, correction label and recording goes. Your history text stays.")
             }
         }
     }
@@ -144,82 +156,64 @@ private struct GhentiSettings: View {
     @Environment(AppModel.self) private var app
     @State private var confirmingSyncOff = false
     @State private var confirmingShareOff = false
-    @State private var crashReports = Telemetry.crashReports
-    @State private var usageStatistics = Telemetry.usageStatistics
 
     private var account: Account { app.account }
 
     var body: some View {
-        Form {
-            Section {
+        SettingsGroup(title: "Ghenti") {
+            VStack(alignment: .leading, spacing: 8) {
                 if let user = account.user {
-                    LabeledContent(user.name ?? "Ghenti account") { Text(user.email ?? "").foregroundStyle(.secondary) }
-                    Button("Sign Out") { Task { await account.signOut() } }
+                    SettingRow(title: user.name ?? "Ghenti account", detail: user.email) {
+                        Button("Sign Out") { Task { await account.signOut() } }.buttonStyle(GlideButton(secondary: true))
+                    }
                 } else {
-                    LabeledContent("Ghenti account") {
-                        Button("Sign In…") { app.open("ghenti") }
+                    SettingRow(title: "Ghenti account", detail: "Not signed in") {
+                        Button("Sign In…") { app.open("ghenti") }.buttonStyle(GlideButton())
                     }
                 }
-            } footer: {
-                if let problem = account.problem { Text(problem).foregroundStyle(.red) }
+                if let problem = account.problem { Text(problem).font(Ghenti.font(12)).foregroundStyle(Ghenti.error) }
             }
 
-            Section {
-                Toggle(isOn: Binding(get: { account.syncEnabled }, set: { on in
+            SwitchRow(
+                title: "Sync across my devices",
+                detail: "Text, edits and recordings, encrypted with your Ghenti vault key. With your vault set to Only me, nobody but you can read them.",
+                isOn: Binding(get: { account.syncEnabled }, set: { on in
                     if on { Task { await account.setSync(true) } } else { confirmingSyncOff = true }
-                })) {
-                    Text("Sync across my devices")
-                    Text("Text, edits and recordings, encrypted with your Ghenti vault key. With your vault set to Only me, nobody but you can read them.")
-                }
+                }))
                 .disabled(account.user == nil || account.activity != nil)
-                if account.syncEnabled {
-                    if !account.hasKey {
-                        LabeledContent("Vault locked") { Button("Unlock…") { Task { await account.unlock() } } }
-                    } else {
-                        LabeledContent("Last synced") {
-                            Text(account.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet")
-                            Button("Sync Now") { Task { await account.syncNow() } }
-                        }
+                .confirmationDialog("Turn off sync?", isPresented: $confirmingSyncOff) {
+                    Button("Turn Off and Delete from Ghenti", role: .destructive) { Task { await account.setSync(false, deleteFromGhenti: true) } }
+                    Button("Turn Off") { Task { await account.setSync(false) } }
+                } message: {
+                    Text("Your dictations stay on this Mac either way. Deleting also removes them from your other devices' sync.")
+                }
+            if account.syncEnabled {
+                if account.hasKey {
+                    SettingRow(title: "Last synced", detail: account.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet") {
+                        Button("Sync Now") { Task { await account.syncNow() } }.buttonStyle(GlideButton(secondary: true))
+                    }
+                } else {
+                    SettingRow(title: "Vault locked") {
+                        Button("Unlock…") { Task { await account.unlock() } }.buttonStyle(GlideButton(secondary: true))
                     }
                 }
             }
-            .confirmationDialog("Turn off sync?", isPresented: $confirmingSyncOff) {
-                Button("Turn Off and Delete from Ghenti", role: .destructive) { Task { await account.setSync(false, deleteFromGhenti: true) } }
-                Button("Turn Off") { Task { await account.setSync(false) } }
-            } message: {
-                Text("Your dictations stay on this Mac either way. Deleting also removes them from your other devices' sync.")
-            }
 
-            Section {
-                Toggle(isOn: Binding(get: { account.sharesForTraining }, set: { on in
-                    if on { Task { await account.setSharing(true) } } else { confirmingShareOff = true }
-                })) {
-                    Text("Share my dictations to improve Glide")
-                    Text("A copy of each dictation, its edits and its recording, encrypted so only Ghenti's training system can read it. Names and contact details are removed from the text and your account is left out, but the recording keeps your voice. Ghenti uses these copies to train Glide's models.")
-                }
-                .disabled(account.user == nil || account.activity != nil)
+            VStack(alignment: .leading, spacing: 8) {
+                SwitchRow(
+                    title: "Share my dictations to improve Glide",
+                    detail: "A copy of each dictation, its edits and its recording, encrypted so only Ghenti's training system can read it. Names and contact details are removed from the text and your account is left out, but the recording keeps your voice. Ghenti uses these copies to train Glide's models.",
+                    isOn: Binding(get: { account.sharesForTraining }, set: { on in
+                        if on { Task { await account.setSharing(true) } } else { confirmingShareOff = true }
+                    }))
+                    .disabled(account.user == nil || account.activity != nil)
                 Link("What's shared and how it's protected", destination: URL(string: "https://ghenti.com/apps/glide/privacy")!)
+                    .font(Ghenti.font(12)).foregroundStyle(Tokens.tint)
             }
             .confirmationDialog("Stop sharing?", isPresented: $confirmingShareOff) {
                 Button("Stop Sharing and Delete", role: .destructive) { Task { await account.setSharing(false) } }
             } message: {
                 Text("Everything you shared is deleted from Ghenti.")
-            }
-
-            Section {
-                Toggle(isOn: $crashReports) {
-                    Text("Send crash reports")
-                    Text("What Glide was doing when it crashed or hung.")
-                }
-                .onChange(of: crashReports) { _, on in Telemetry.crashReports = on }
-                Toggle(isOn: $usageStatistics) {
-                    Text("Send usage statistics")
-                    Text("Which features get used, with no account or device ID.")
-                }
-                .onChange(of: usageStatistics) { _, on in Telemetry.usageStatistics = on }
-            } footer: {
-                Text("Neither includes what you dictate.")
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -228,17 +222,68 @@ private struct GhentiSettings: View {
 private struct PrivacySettings: View {
     @Environment(AppModel.self) private var app
     @State private var confirming = false
+    @State private var crashReports = Telemetry.crashReports
+    @State private var usageStatistics = Telemetry.usageStatistics
 
     var body: some View {
-        Form {
-            LabeledContent("History", value: "\(app.store.records.count) dictations")
-            Button("Clear History…", role: .destructive) { confirming = true }
-                .disabled(app.store.records.isEmpty)
-                .confirmationDialog("Clear all of your dictation history?", isPresented: $confirming) {
-                    Button("Clear History", role: .destructive) { app.store.clearHistory() }
-                } message: {
-                    Text("This can't be undone. Learned words are kept.")
+        let count = app.store.records.count
+        SettingsGroup(title: "Privacy") {
+            SettingRow(title: "History", detail: "\(count.formatted()) \(count == 1 ? "dictation" : "dictations") on this Mac") {
+                Button("Clear…", role: .destructive) { confirming = true }.buttonStyle(GlideButton(secondary: true)).disabled(count == 0)
+            }
+            .confirmationDialog("Clear all of your dictation history?", isPresented: $confirming) {
+                Button("Clear History", role: .destructive) { app.store.clearHistory() }
+            } message: {
+                Text("This can't be undone. Learned words are kept.")
+            }
+            SwitchRow(title: "Send crash reports", detail: "What Glide was doing when it crashed or hung, never what you dictate.", isOn: $crashReports)
+                .onChange(of: crashReports) { _, on in Telemetry.crashReports = on }
+            SwitchRow(title: "Send usage statistics", detail: "Which features get used, with no account or device ID, never what you dictate.", isOn: $usageStatistics)
+                .onChange(of: usageStatistics) { _, on in Telemetry.usageStatistics = on }
+            SettingRow(title: "Crash reports on this Mac") {
+                Button("Export…") { CrashReports.export() }.buttonStyle(GlideButton(secondary: true))
+            }
+        }
+    }
+}
+
+private struct AppSettings: View {
+    @Environment(AppModel.self) private var app
+    @Environment(Updates.self) private var updates
+    @AppStorage("offerCallRecording") private var prompts = true
+    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+
+    var body: some View {
+        SettingsGroup(title: "App") {
+            SettingRow(title: "Glide \(version)", detail: updates.lastCheck.map { "Checked for updates \($0.formatted(.relative(presentation: .named)))" }) {
+                if let ready = updates.ready {
+                    Button("Restart to Update to \(ready)") { updates.installNow() }.buttonStyle(GlideButton())
+                } else {
+                    Button("Check for Updates…") { updates.check() }.buttonStyle(GlideButton(secondary: true)).disabled(!updates.canCheck)
                 }
+            }
+            SwitchRow(title: "Open at login", isOn: $openAtLogin)
+                .onChange(of: openAtLogin) { _, on in
+                    try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+                    openAtLogin = SMAppService.mainApp.status == .enabled
+                }
+            SwitchRow(title: "Offer to record when a call starts", isOn: $prompts)
+            SettingRow(title: "Setup") { Button("Review…") { app.open("setup") }.buttonStyle(GlideButton(secondary: true)) }
+            SettingRow(
+                title: app.modelFailed ? "Speech model failed to load" : "Speech model",
+                detail: SpeechRecognizer.attribution + " CC BY 4.0."
+            ) {
+                if app.modelFailed {
+                    Button("Try Again", action: app.retryModel).buttonStyle(GlideButton(secondary: true))
+                } else if let progress = app.modelProgress {
+                    ProgressView(value: progress).frame(width: 120).accessibilityLabel("Loading")
+                } else {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([SpeechRecognizer.modelDirectory]) }
+                        .buttonStyle(GlideButton(secondary: true))
+                }
+            }
         }
     }
 }

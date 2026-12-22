@@ -28,7 +28,6 @@ struct LearnedView: View {
                     if app.showsCorrections {
                         EditRate(records: app.store.records)
                         CorrectionsView(query: query, scroll: scroll)
-                        AppsSection(records: app.store.records)
                     } else {
                         dictionary
                     }
@@ -173,47 +172,6 @@ private struct WordChip: View {
     private func forget() { app.store.remove(entries: [entry.id]) }
 }
 
-/// How often Glide could follow your edits in each app. Terminals and some web apps may not allow it.
-private struct AppsSection: View {
-    let records: [DictationRecord]
-    @State private var expanded = false
-
-    private var apps: [(id: String, name: String, followed: Int, total: Int)] {
-        Dictionary(grouping: records.filter { $0.verdict != .pending && $0.skipReason != .learningOff }) { $0.app ?? "" }
-            .map { id, group in
-                (id, group[0].appName ?? "Unknown app", group.filter { $0.verdict == .edited || $0.verdict == .untouched }.count, group.count)
-            }
-            .sorted { $0.total > $1.total }
-    }
-
-    var body: some View {
-        let apps = apps
-        if !apps.isEmpty {
-            DisclosureGroup(isExpanded: $expanded) {
-                VStack(spacing: 0) {
-                    ForEach(apps, id: \.id) { app in
-                        HStack {
-                            Text(app.name)
-                            Spacer()
-                            Text("followed \(app.followed) of \(app.total)").monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                .card(padding: 6)
-                .padding(.top, 10)
-            } label: {
-                SectionTitle("Apps")
-            }
-        }
-    }
-}
-
-extension DictationRecord {
-    @MainActor var appName: String? { InstalledApp.find(app)?.name }
-}
-
 /// An app's name and icon, kept after the first lookup because each one reads the disk.
 @MainActor enum InstalledApp {
     private static var found: [String: (name: String, icon: NSImage)] = [:]
@@ -230,7 +188,7 @@ extension DictationRecord {
 }
 
 /// Draws an edit on the text: removed words struck through, replacements dotted underneath, added words underlined.
-enum EditMarks {
+@MainActor enum EditMarks {
     private enum Mark { case kept, removed, replaced, added }
     /// A word, how the edit left it, its place in the text Glide wrote if it has one, and the change it's part of.
     private typealias Piece = (text: String, mark: Mark, index: Int?, change: Int?)
@@ -295,18 +253,82 @@ enum EditMarks {
         return out
     }
 
-    /// The whole dictation, with one change and the word being said marked. Each word Glide wrote is a link that `word(in:)` reads.
-    static func transcript(of record: DictationRecord, marking change: Int?, saying: Int?, playable: Bool) -> AttributedString {
-        draw(pieces(of: record)) { word, piece in
-            if let change, piece.change == change { word.swiftUI.backgroundColor = Tokens.tint.opacity(0.12) }
-            guard let index = piece.index else { return }
-            if playable { word.link = URL(string: "glide-word:\(index)") }
-            if index == saying { word.swiftUI.backgroundColor = Tokens.tint.opacity(0.3) }
+    /// Which word Glide wrote a character belongs to, for playing from it.
+    static let word = NSAttributedString.Key("glide.word")
+
+    static let font = Ghenti.nsFont(15)
+    private static let plain: [NSAttributedString.Key: Any] = {
+        let lines = NSMutableParagraphStyle()
+        lines.lineSpacing = 5
+        return [.font: font, .foregroundColor: NSColor(Tokens.ink), .paragraphStyle: lines]
+    }()
+    /// How new words look as they're typed.
+    static let typed = plain.merging(attributes((text: "", mark: .added, index: nil, change: nil), marking: nil)) { $1 }
+
+    /// The dictation as the user left it, its changes marked. Words they took out stand in their old places as pictures, which
+    /// can't be typed into. Without the pictures it is exactly the text that gets saved.
+    static func transcript(of record: DictationRecord, marking change: Int?) -> NSAttributedString {
+        let final = record.finalText ?? record.refinedText
+        let words = final.split(whereSeparator: \.isWhitespace).map { NSRange($0.startIndex..<$0.endIndex, in: final) }
+        let out = NSMutableAttributedString(string: final, attributes: plain)
+        var removed: [Piece] = [], places: [Int] = [], next = 0, last: Piece?
+        for piece in pieces(of: record) {
+            if piece.mark == .removed {
+                removed.append(piece)
+                places.append(next)
+            } else if words.indices.contains(next) {
+                // The mark runs on between words of one change.
+                let runsOn = piece.change != nil && last?.change == piece.change && last?.mark == piece.mark
+                let start = runsOn ? NSMaxRange(words[next - 1]) : words[next].location
+                out.addAttributes(attributes(piece, marking: change), range: NSRange(location: start, length: NSMaxRange(words[next]) - start))
+                next += 1
+            }
+            last = piece
         }
+        for i in removed.indices.reversed() {
+            let atEnd = places[i] >= words.count, first = i == 0 || places[i - 1] != places[i], last = i + 1 == removed.count || places[i + 1] != places[i]
+            let picture = NSMutableAttributedString(attachment: picture(
+                of: removed[i].text, spaceBefore: atEnd && first, spaceAfter: !(atEnd && last), runsOn: !last && removed[i + 1].change == removed[i].change))
+            picture.addAttributes(plain.merging(attributes(removed[i], marking: change)) { $1 }, range: NSRange(location: 0, length: 1))
+            out.insert(picture, at: atEnd ? words.last.map(NSMaxRange) ?? 0 : words[places[i]].location)
+        }
+        assert(withoutPictures(out.string) == final)
+        return out
     }
 
-    static func word(in url: URL) -> Int? {
-        url.scheme == "glide-word" ? Int(url.absoluteString.dropFirst("glide-word:".count)) : nil
+    static func withoutPictures(_ text: String) -> String { text.replacing("\u{FFFC}", with: "") }
+
+    private static func attributes(_ piece: Piece, marking change: Int?) -> [NSAttributedString.Key: Any] {
+        var out: [NSAttributedString.Key: Any] = [:]
+        switch piece.mark {
+        case .kept, .removed: break  // a removed word's picture has its line
+        case .replaced, .added:
+            out[.underlineStyle] = (piece.mark == .added ? .single : [.single, .patternDot] as NSUnderlineStyle).rawValue
+            out[.foregroundColor] = NSColor(Tokens.tint)
+        }
+        if let change, piece.change == change { out[.backgroundColor] = NSColor(Tokens.tint.opacity(0.12)) }
+        if let index = piece.index { out[word] = index }
+        return out
+    }
+
+    /// A struck-out word with the spaces around it. The line runs on through the space after it to the next one.
+    private static func picture(of word: String, spaceBefore: Bool, spaceAfter: Bool, runsOn: Bool) -> NSTextAttachment {
+        let text = NSAttributedString(string: word, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+        let font = font, space = NSAttributedString(string: " ", attributes: [.font: font]).size().width, width = text.size().width
+        let start = spaceBefore ? space : 0
+        let size = CGSize(width: start + width + (spaceAfter ? space : 0), height: font.ascender - font.descender)
+        let image = NSImage(size: size, flipped: false) { _ in
+            text.draw(with: CGRect(x: start, y: -font.descender, width: width, height: 0), options: [])  // from the baseline
+            NSColor.secondaryLabelColor.setFill()
+            CGRect(x: start, y: -font.descender + font.xHeight / 2, width: width + (runsOn ? space : 0), height: 1).fill(using: .sourceOver)
+            return true
+        }
+        image.cacheMode = .never  // so it follows light and dark
+        image.accessibilityDescription = word
+        let picture = NSTextAttachment()
+        picture.image = image
+        picture.bounds = CGRect(x: 0, y: font.descender, width: size.width, height: size.height)
+        return picture
     }
 
     /// "Misheard, My change", or "Not used" when the user ruled the edit out.

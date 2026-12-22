@@ -26,6 +26,9 @@ struct GlideApp: App {
                 UpdateMenuItem().environment(updates)
                 Button("Export Crash Reports…") { CrashReports.export() }
             }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { app.openSettings() }.keyboardShortcut(",")
+            }
         }
 
         Window("Welcome to Glide", id: "setup") {
@@ -39,12 +42,6 @@ struct GlideApp: App {
             GhentiWindow().environment(app)
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
-        .defaultLaunchBehavior(.suppressed)
-
-        Window("Settings", id: "settings") {
-            SettingsView().environment(app)
-        }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
     }
@@ -73,7 +70,7 @@ private struct MenuBarLabel: View {
             if !app.isSetupDone {
                 app.open("setup")
             } else if let window = UserDefaults.standard.string(forKey: "show") {
-                app.open(window)
+                window == "settings" ? app.openSettings() : app.open(window)
             } else if !delegate.launchedAtLogin {
                 app.open("main")
             }
@@ -135,7 +132,7 @@ private struct MenuBarMenu: View {
         Divider()
         if !app.isSetupDone { Button("Set Up Glide…") { app.open("setup") } }
         Button("Open Glide") { app.open("main") }
-        Button("Settings…") { app.open("settings") }.keyboardShortcut(",")
+        Button("Settings…") { app.openSettings() }.keyboardShortcut(",")
         UpdateMenuItem()
         Divider()
         Button("Quit Glide") { NSApp.terminate(nil) }.keyboardShortcut("q")

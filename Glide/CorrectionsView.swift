@@ -278,8 +278,6 @@ private struct OpenCorrection: View {
     let ignore: () -> Void
     let close: () -> Void
     @Environment(AppModel.self) private var app
-    @FocusState private var editing: Bool
-    @State private var selection: TextSelection?
 
     private var record: DictationRecord { item.record }
 
@@ -304,17 +302,20 @@ private struct OpenCorrection: View {
             } else {
                 Text("No recording was kept for this one.").font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
             }
-            if draft == nil {
-                HStack(alignment: .firstTextBaseline, spacing: 18) {
-                    Transcript(record: record, marked: marked, playable: app.audio.has(record.id)).frame(maxWidth: .infinity, alignment: .leading)
-                    editButton
-                }
-                Divider()
-                changes
-                Divider()
-            } else {
-                editor
+            HStack(alignment: .firstTextBaseline, spacing: 18) {
+                Transcript(record: record, marked: marked, draft: $draft, save: save).frame(maxWidth: .infinity, alignment: .leading)
+                    .alignmentGuide(.firstTextBaseline) { _ in EditMarks.font.ascender }
+                    .background {
+                        if draft != nil {
+                            RoundedRectangle(cornerRadius: 8).strokeBorder(Tokens.tint, lineWidth: 1.5).padding(.horizontal, -9).padding(.vertical, -7)
+                        }
+                    }
+                // Its room stays while editing, so the text doesn't move.
+                editButton.opacity(draft == nil ? 1 : 0).disabled(draft != nil).accessibilityHidden(draft != nil)
             }
+            Divider()
+            changes
+            Divider()
             footer
         }
         .padding(16)
@@ -337,10 +338,7 @@ private struct OpenCorrection: View {
     }
 
     private var editButton: some View {
-        Button {
-            draft = record.finalText ?? record.refinedText
-            editing = true
-        } label: {
+        Button { draft = record.finalText ?? record.refinedText } label: {
             Label("Edit Text", systemImage: "pencil").font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.ink)
                 .padding(.horizontal, 11).frame(height: 28)
                 .overlay(Capsule(style: .circular).strokeBorder(Tokens.ink.opacity(0.25)))
@@ -367,30 +365,8 @@ private struct OpenCorrection: View {
             }
             // Takes back the rows' own padding, so their text lines up with everything else.
             .padding(.horizontal, -ChangeRow.inset.width).padding(.bottom, -ChangeRow.inset.height)
-            .opacity(record.excluded == true ? 0.45 : 1).disabled(record.excluded == true)
+            .opacity(record.excluded == true || draft != nil ? 0.45 : 1).disabled(record.excluded == true || draft != nil)
         }
-    }
-
-    /// What Glide wrote stays in view, since the field only has what it was changed to.
-    private var editor: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Glide wrote").font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
-            Text(record.refinedText).font(Ghenti.font(15)).lineSpacing(5).foregroundStyle(Tokens.muted).padding(.bottom, 8)
-            Text("It should say").font(Ghenti.font(12, .medium)).foregroundStyle(Tokens.muted)
-            field
-        }
-    }
-
-    /// Return saves, Escape cancels.
-    private var field: some View {
-        TextField("It should say", text: Binding(get: { draft ?? "" }, set: { draft = $0 }), selection: $selection, axis: .vertical)
-            .textFieldStyle(.plain).labelsHidden().font(Ghenti.font(15)).focused($editing)
-            .onSubmit(save).onExitCommand { draft = nil }
-            // A field selects everything when it gets focus, and then one key would replace the whole text.
-            .onChange(of: editing) { _, now in if now, let draft { selection = TextSelection(insertionPoint: draft.endIndex) } }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Tokens.tint, lineWidth: 1.5))
     }
 
     private var footer: some View {
@@ -421,23 +397,22 @@ private struct OpenCorrection: View {
     }
 }
 
-/// The whole dictation with its changes marked, following along as the recording plays. Clicking a word plays from there.
-/// Its own view, so a word going by redraws only this text. Not selectable, because a selection takes the keys from the page.
+/// Its own view, so a word going by redraws only this text.
 private struct Transcript: View {
     let record: DictationRecord
     let marked: Int?
-    let playable: Bool
+    @Binding var draft: String?
+    let save: () -> Void
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Text(EditMarks.transcript(of: record, marking: marked, saying: app.player.playing == record.id ? app.player.word : nil, playable: playable))
-            .font(Ghenti.font(15)).lineSpacing(5).tint(Tokens.ink)
-            .environment(\.openURL, OpenURLAction { url in
-                guard let word = EditMarks.word(in: url) else { return .systemAction }
-                let start = app.player.tracks[record.id]?.times.indices.contains(word) == true ? app.player.tracks[record.id]?.times[word]?.lowerBound : nil
-                app.player.play(record, from: start ?? 0)
-                return .handled
-            })
+        let player = app.player
+        TranscriptText(
+            record: record, marked: marked, saying: player.playing == record.id ? player.word : nil, draft: $draft, save: save,
+            play: app.audio.has(record.id) ? { word in
+                // A word the recording couldn't be matched to plays from the last one it was.
+                player.play(record, from: player.tracks[record.id]?.times.prefix(word + 1).compactMap { $0 }.last?.lowerBound ?? 0)
+            } : nil)
     }
 }
 
@@ -458,7 +433,7 @@ private struct PlayerBar: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain).accessibilityLabel(playing ? "Stop" : "Play what changed").help("Play what changed")
-            if showsKey { Keycap("space", size: 10).foregroundStyle(Tokens.muted) }
+            Keycap("space", size: 10).foregroundStyle(Tokens.muted).opacity(showsKey ? 1 : 0).accessibilityHidden(!showsKey)
             Waveform(record: record, marked: marked)
             Button(player.slower ? "0.7×" : "1×") { player.slower.toggle() }
                 .buttonStyle(.borderless).font(Ghenti.font(12, .medium)).monospacedDigit().frame(width: 32, alignment: .trailing)

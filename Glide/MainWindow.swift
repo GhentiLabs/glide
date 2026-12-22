@@ -3,7 +3,7 @@ import GlideCore
 import SwiftUI
 
 struct MainWindow: View {
-    enum Section: String { case home, meetings, learned, training }
+    enum Section: String { case home, meetings, learned, training, settings }
 
     /// Stored so a toast's Open can land on a page.
     @AppStorage("mainSection") private var section: Section = .home
@@ -17,6 +17,7 @@ struct MainWindow: View {
                 case .meetings: MeetingsView()
                 case .learned: LearnedView()
                 case .training: TrainingView()
+                case .settings: SettingsView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -70,6 +71,7 @@ private struct Sidebar: View {
             NavItem(title: "Training", icon: .training, selected: section == .training) { section = .training }
             Spacer(minLength: 12)
             UpdateCard()
+            NavItem(title: "Settings", icon: .settings, selected: section == .settings) { section = .settings }
             PrivacyCard()
         }
         .padding(.horizontal, 10)
@@ -79,7 +81,7 @@ private struct Sidebar: View {
 }
 
 private extension MainWindow.Section {
-    /// All four marks share an 18-point grid and the same rounded stroke.
+    /// All five marks share an 18-point grid and the same rounded stroke.
     var sidebarMark: Path {
         Path { path in
             switch self {
@@ -110,6 +112,14 @@ private extension MainWindow.Section {
             case .training:
                 for (x, y) in [(2.0, 10.0), (7.5, 6), (13, 2)] {
                     path.addRoundedRect(in: CGRect(x: x, y: y, width: 3, height: 16 - y), cornerSize: CGSize(width: 1.5, height: 1.5))
+                }
+            case .settings:
+                for (y, knob) in [(5.5, 11.5), (12.5, 6.5)] {
+                    path.move(to: CGPoint(x: 2, y: y))
+                    path.addLine(to: CGPoint(x: knob - 2.2, y: y))
+                    path.addEllipse(in: CGRect(x: knob - 2.2, y: y - 2.2, width: 4.4, height: 4.4))
+                    path.move(to: CGPoint(x: knob + 2.2, y: y))
+                    path.addLine(to: CGPoint(x: 16, y: y))
                 }
             }
         }
@@ -201,32 +211,28 @@ private struct PrivacyCard: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                app.open(account.user == nil ? "ghenti" : "settings")
-            } label: {
-                HStack(spacing: 10) {
-                    if let user = account.user {
-                        Text(String((user.name ?? user.email ?? "G").prefix(1)).uppercased())
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.background)
-                            .frame(width: 32, height: 32).background(Circle().fill(Tokens.ink))
-                    } else {
-                        Image(systemName: "person.crop.circle").font(.system(size: 20)).foregroundStyle(.secondary)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(account.user.map { $0.name ?? $0.email ?? "Ghenti" } ?? "Ghenti").font(.callout.weight(.medium))
-                            .lineLimit(1)
-                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
+        Button {
+            if account.user == nil { app.open("ghenti") } else { app.openSettings() }
+        } label: {
+            HStack(spacing: 10) {
+                if let user = account.user {
+                    Text(String((user.name ?? user.email ?? "G").prefix(1)).uppercased())
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.background)
+                        .frame(width: 32, height: 32).background(Circle().fill(Tokens.ink))
+                } else {
+                    Image(systemName: "person.crop.circle").font(.system(size: 20)).foregroundStyle(.secondary)
                 }
-                .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(account.user.map { $0.name ?? $0.email ?? "Ghenti" } ?? "Ghenti").font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .help(account.user == nil ? "Sign in with Ghenti" : "Ghenti settings")
-            Spacer(minLength: 0)
-            Button("Settings", systemImage: "gearshape") { app.open("settings") }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help(account.user == nil ? "Sign in with Ghenti" : "Ghenti settings")
         .padding(.horizontal, 6).padding(.vertical, 14)
     }
 }
@@ -563,12 +569,12 @@ extension View {
 
 struct PageHeading: View {
     let title: String
-    let subtitle: String
+    var subtitle: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(Ghenti.font(20, .semibold)).tracking(-0.5).accessibilityAddTraits(.isHeader)
-            Text(subtitle).font(Ghenti.font(13)).foregroundStyle(Tokens.muted)
+            if let subtitle { Text(subtitle).font(Ghenti.font(13)).foregroundStyle(Tokens.muted) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -580,7 +586,7 @@ struct GlideButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(Ghenti.font(13, .medium))
-            .foregroundStyle(secondary ? Tokens.ink : Tokens.canvas)
+            .foregroundStyle(configuration.role == .destructive ? Ghenti.error : secondary ? Tokens.ink : Tokens.canvas)
             .padding(.horizontal, 15).frame(minHeight: 33)
             .background(secondary ? Tokens.well : Tokens.ink, in: Capsule())
             .contentShape(Capsule())
