@@ -38,7 +38,7 @@ Dictation that learns you, on your Mac. Corrections update a personal dictionary
 - Push-to-talk on a global hotkey; double-tap latches hands-free; Escape cancels.
 - Reads the focused text field through Accessibility for context; never reads or dictates into password fields.
 - Inserts by simulated paste and restores the clipboard.
-- Watches the field after insertion and stores the whole word-level diff of every edit, however large (confirmed). Each changed span is labelled on its own; only misheard spans train the recognizer.
+- Watches the field after insertion and stores the whole word-level diff of every edit, however large (confirmed). Each changed span is labelled on its own, by listening to the recording again when one is kept; only misheard spans train the recognizer.
 - Recognizer: Fluid Speech Pro (a Parakeet TDT 0.6B v3 post-train by FluidVoice) on Core ML (confirmed 2026-11-25; replaced stock Parakeet v3). Learning: dictionary and decode-time biasing first, nightly LoRA adapter with a regression gate later, a small edit model after that.
 - Cached audio is sensitive: encrypted at rest, retention-capped, with a clear-all control.
 - Source specs: "Voice Dictation Overlay: Clean-Room Functional Spec" and "Self-improving local dictation: STT models and on-device personalization".
