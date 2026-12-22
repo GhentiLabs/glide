@@ -47,9 +47,14 @@ import Testing
         let spki = Data([0x30]) + derLength(header.count + bitString.count) + Data(header) + bitString
         let pem = "-----BEGIN PUBLIC KEY-----\n" + spki.base64EncodedString(options: .lineLength64Characters) + "\n-----END PUBLIC KEY-----\n"
 
-        let item = try TrainingCrypto.seal(Data("shared".utf8), id: id, publicKeyPEM: pem)
-        let raw = try #require(SecKeyCreateDecryptedData(privateKey, .rsaEncryptionOAEPSHA256, item.wrappedKey as CFData, nil) as Data?)
-        let aad = Data("glide/v1|training|\(id.uuidString.lowercased())".utf8)
+        let xwing = try XWingMLKEM768X25519.PrivateKey.generate()
+        let item = try TrainingCrypto.seal(Data("shared".utf8), id: id, publicKeyPEM: pem, xwingPublicKey: xwing.publicKey.rawRepresentation)
+        let aad = Data("glide/v2|training|\(id.uuidString.lowercased())".utf8)
+        // Neither key is enough on its own.
+        #expect(SecKeyCreateDecryptedData(privateKey, .rsaEncryptionOAEPSHA256, item.wrappedKey as CFData, nil) == nil)
+        #expect(throws: (any Error).self) { try PostQuantum.open(item.wrappedKey, with: .generate(), info: aad) }
+        let wrapped = try PostQuantum.open(item.wrappedKey, with: xwing, info: aad)
+        let raw = try #require(SecKeyCreateDecryptedData(privateKey, .rsaEncryptionOAEPSHA256, wrapped as CFData, nil) as Data?)
         #expect(try SyncCrypto.open(item.sealed, key: SymmetricKey(data: raw), aad: aad) == Data("shared".utf8))
     }
 
@@ -69,14 +74,44 @@ import Testing
         let fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: String])
         #expect(Set(fields.keys) == ["title", "date", "text"])
         let id = UUID()
-        let sealed = try MeetingInbox.seal(snapshot, to: inbox.address, from: "alice", id: id)
+        let sealed = try MeetingInbox.seal(snapshot, to: inbox.address, publicKey: inbox.publicKey, from: "alice", id: id)
         let item = InboxItem(id: id, sender: "alice", sealed: sealed)
         #expect(try inbox.open(item).text == "You: Hello")
         let other = try MeetingInbox(appKey: key, sub: "eve")
         #expect(throws: (any Error).self) { try other.open(item) }
         #expect(throws: (any Error).self) { try inbox.open(.init(id: id, sender: "eve", sealed: sealed)) }
         #expect(throws: (any Error).self) { try inbox.open(.init(id: UUID(), sender: "alice", sealed: sealed)) }
-        #expect(throws: (any Error).self) { try MeetingInbox.seal(snapshot, to: "invalid", from: "alice", id: id) }
+        // A server that swaps in its own key is caught, and codes from before X-Wing are refused.
+        #expect(throws: (any Error).self) { try MeetingInbox.seal(snapshot, to: inbox.address, publicKey: other.publicKey, from: "alice", id: id) }
+        #expect(!MeetingInbox.isAddress("bob." + String(repeating: "A", count: 43), sender: "alice"))
+        #expect(!MeetingInbox.isAddress(inbox.address, sender: "bob"))
+        #expect(MeetingInbox.isAddress(inbox.address, sender: "alice"))
+    }
+}
+
+@Suite struct TeamSendTests {
+    @Test func eachMemberGetsACopyOnlyTheyCanRead() async throws {
+        let http = FakeGhenti()
+        let api = GlideAPI(base: URL(string: "https://glide.test/v1")!, http: http) { "test" }
+        let bob = try MeetingInbox(appKey: Data(repeating: 1, count: 32), sub: "bob")
+        let eve = try MeetingInbox(appKey: Data(repeating: 2, count: 32), sub: "eve")
+        var meeting = Meeting(app: "Zoom")
+        meeting.transcript(you: [.init("Hello team", 0, 1)], call: [], turns: [])
+        http.inboxKeys = [bob.address: bob.publicKey, eve.address: eve.publicKey]
+        try await api.sendToTeam(SharedTranscript(meeting), addresses: [bob.address, eve.address], from: "alice")
+
+        struct Sent: Decodable { let id: UUID; let address: String; let sealed: Data }
+        let sent = try JSONDecoder().decode([Sent].self, from: try #require(http.requests.last?.httpBody))
+        #expect(sent.map(\.address) == [bob.address, eve.address])
+        let copy = InboxItem(id: sent[0].id, sender: "alice", sealed: sent[0].sealed)
+        #expect(try bob.open(copy).text == "You: Hello team")
+        #expect(throws: (any Error).self) { try eve.open(copy) }
+
+        // The server hands out Eve's key for Bob's code: nothing is sent.
+        http.inboxKeys = [bob.address: eve.publicKey]
+        let before = http.requests.count
+        await #expect(throws: GhentiError.badKey) { try await api.sendToTeam(SharedTranscript(meeting), addresses: [bob.address], from: "alice") }
+        #expect(http.requests.count == before + 1)
     }
 }
 

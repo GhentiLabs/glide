@@ -32,6 +32,7 @@ public struct GlideAPI: Sendable {
     public struct TrainingKey: Codable, Sendable {
         public var version: Int
         public var publicKeyPem: String
+        public var xwingPublicKey: Data
     }
 
     public enum APIError: Error, Equatable {
@@ -88,13 +89,15 @@ public struct GlideAPI: Sendable {
         try await empty("DELETE", "training/items/\(id.uuidString.lowercased())")
     }
 
-    public func registerInbox(_ address: String) async throws {
-        try await empty("PUT", "inbox/address", json: ["address": address])
+    public func registerInbox(_ inbox: MeetingInbox) async throws {
+        try await empty("PUT", "inbox/address", json: ["address": inbox.address, "publicKey": inbox.publicKey.base64EncodedString()])
     }
+
+    func inboxKeys(_ addresses: [String]) async throws -> [String: Data] { try await json("POST", "inbox/keys", body: addresses) }
 
     public func inbox() async throws -> [InboxItem] { try await json("GET", "inbox") }
 
-    public func sendMeeting(_ id: UUID, address: String, sealed: Data) async throws {
+    func sendMeeting(_ id: UUID, address: String, sealed: Data) async throws {
         try await empty("POST", "inbox/\(id.uuidString.lowercased())", json: ["address": address, "sealed": sealed.base64EncodedString()])
     }
 

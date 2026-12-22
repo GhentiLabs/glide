@@ -15,12 +15,15 @@ const trainingKeyTTL = 5 * time.Minute
 type publicKey struct {
 	Version      int    `json:"version"`
 	PublicKeyPEM string `json:"publicKeyPem"`
+	// Items' wrapped keys are sealed again to this one, so opening them takes both private keys.
+	XWingPublicKey []byte `json:"xwingPublicKey"`
 }
 
 // trainingKeys reads the public half of transit key glide-training through the
 // OpenBao agent's local proxy, which adds the pod's token.
 type trainingKeys struct {
 	url     string
+	xwing   []byte
 	client  *http.Client
 	mu      sync.Mutex
 	cached  publicKey
@@ -60,6 +63,6 @@ func (k *trainingKeys) get(ctx context.Context) (publicKey, error) {
 	if body.Data.LatestVersion < 1 || pem == "" {
 		return publicKey{}, fmt.Errorf("read training key: no public key for version %d", body.Data.LatestVersion)
 	}
-	k.cached, k.fetched = publicKey{Version: body.Data.LatestVersion, PublicKeyPEM: pem}, time.Now()
+	k.cached, k.fetched = publicKey{Version: body.Data.LatestVersion, PublicKeyPEM: pem, XWingPublicKey: k.xwing}, time.Now()
 	return k.cached, nil
 }
