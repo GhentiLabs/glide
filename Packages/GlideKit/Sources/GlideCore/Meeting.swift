@@ -95,16 +95,24 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
     }
 
     /// The user's words without the call's, which the microphone also hears when they play from the speakers. A stretch goes
-    /// when it says what the call says at that moment. Echo is transcribed less well, so up to two other words within it, or at
-    /// either end, go too if the call was speaking then.
+    /// when it says what the call says at that moment, or the same four words in a row within three seconds, as the two tracks
+    /// can drift apart on a busy Mac. Echo is transcribed less well, so up to two other words within it, or at either end, go
+    /// too if the call was speaking then.
     /// shortcut: works on words, so what the user says over the call can come out garbled; cancel the echo in the audio if that matters.
     static func withoutEcho(_ you: [Word], of call: [Word]) -> [Word] {
         let key = { (word: Word) in word.text.lowercased().filter { $0.isLetter || $0.isNumber } }
         let said = Dictionary(grouping: call, by: key).mapValues { $0.map(\.start) }
+        let phrases = { (words: [Word]) in
+            words.indices.dropLast(3).map { (text: words[$0..<$0 + 4].map(key).joined(separator: " "), start: words[$0].start) }
+        }
+        let saidPhrases = Dictionary(grouping: phrases(call), by: \.text).mapValues { $0.map(\.start) }
         var nearest = 0
-        let heard = you.map { word -> (echo: Bool, during: Bool) in
+        var heard = you.map { word -> (echo: Bool, during: Bool) in
             while nearest < call.count, call[nearest].end < word.start - 0.4 { nearest += 1 }
             return (said[key(word)]?.contains { abs($0 - word.start) < 0.8 } == true, nearest < call.count && call[nearest].start < word.end + 0.4)
+        }
+        for (i, phrase) in phrases(you).enumerated() where saidPhrases[phrase.text]?.contains(where: { abs($0 - phrase.start) < 3 }) == true {
+            for j in i..<i + 4 { heard[j].echo = true }
         }
         var kept: [Word] = [], i = 0
         while i < you.count {

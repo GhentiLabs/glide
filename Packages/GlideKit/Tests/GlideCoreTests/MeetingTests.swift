@@ -51,6 +51,16 @@ import Testing
         #expect(meeting.lines.filter { $0.speaker == 1 }.map(\.text) == ["Good morning, thanks for joining. Shall we go through the checklist first?", "Great."])
     }
 
+    /// On a busy Mac one track can end up over a second behind the other.
+    @Test func echoIsFoundWhenTheTracksDriftApart() {
+        let call = say("the landing page is finished and the screenshots went to design yesterday", at: 0)
+        for drift in [-1.5, 1.5] {
+            #expect(Meeting.withoutEcho(say("the landing page is finished and the screens went to design yesterday", at: 10 + drift), of: call.map { W($0.text, $0.start + 10, $0.end + 10) }).isEmpty)
+        }
+        let answer = say("to design yesterday", at: 5.5)  // three words back is an answer
+        #expect(Meeting.withoutEcho(answer, of: call) == answer)
+    }
+
     /// What the user says stays, whether they share a few words with the call, repeat it later, or carry straight on from it.
     @Test func whatYouSayOverTheCallStays() {
         let call = say("we can publish it on Thursday as planned", at: 0)
