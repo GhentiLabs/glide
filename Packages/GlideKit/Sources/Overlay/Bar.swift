@@ -479,16 +479,16 @@ struct BarView: View {
         switch model.state {
         case .idle:
             if model.dragging || (hovering && vertical) {
-                CaretMark(caret: Tokens.tintGraphic).frame(height: 13).transition(.opacity)
+                CaretMark(colored: true).frame(height: 13).transition(.opacity)
             } else if hovering {
                 HStack(spacing: 7) {
-                    CaretMark(caret: Tokens.tintGraphic).frame(height: 13)
+                    CaretMark(colored: true).frame(height: 13)
                     Keycap(model.hotkeyName, size: 10)
                     Text(hint).font(.system(size: 11, weight: .medium)).opacity(0.75).fixedSize()
                 }
                 .transition(.opacity)
             } else if isBox {
-                CaretMark(caret: Tokens.tintGraphic).frame(height: 11).transition(.opacity)
+                CaretMark(colored: true).frame(height: 11).transition(.opacity)
             }
         case .initializing, .transcribing, .recording:
             // Cancel and Stop sit in the bar's rounded ends, with the waveform centred between them.

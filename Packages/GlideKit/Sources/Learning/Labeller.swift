@@ -4,13 +4,14 @@ import GlideCore
 /// Each label decides which model a span may teach, so `misheard` is tuned for precision: a wrong one teaches a wrong word.
 public enum Labeller {
     /// Stored on each record so labels can be rebuilt when the rules change.
-    public static let version = 3
+    public static let version = 4
     /// Phonetic similarity a replacement needs to count as misheard.
     static let soundsAlike = 0.8
     /// Longer replacements are treated as rewrites.
     static let maxMisheardWords = 5
 
-    public static func label(raw: String, pasted: String, final: String) -> [EditSpan] {
+    /// With a `hearing`, the recording decides which replaced and added words were misheard; without one, how alike they sound does.
+    public static func label(raw: String, pasted: String, final: String, hearing: Hearing? = nil) -> [EditSpan] {
         let a = words(pasted), b = words(final)
         let refinerChanged = folded(raw) != folded(pasted)
         let rawWords = words(raw).map(plain)
@@ -53,13 +54,76 @@ public enum Labeller {
             return spans
         }
 
-        return changedRuns(a, b).flatMap { trimmed($0.pasted, $0.final) }
+        let spans = changedRuns(a, b).flatMap { trimmed($0.pasted, $0.final) }
+        guard let hearing else { return spans }
+        let places = places(of: a, in: hearing.words.map(\.text))
+        return spans.map { span in
+            guard !span.after.isEmpty, [.misheard, .rewrite, .addition].contains(span.kind) else { return span }
+            var span = span
+            switch hearing.said(words(span.after), places(span.pastedWords)) {
+            case .yes: span.kind = .misheard
+            // Words that sound alike and that the recording rejects are left to the user: a name may be spelled unlike it sounds.
+            case .no, .unsure: if span.kind == .misheard { span.unclear = true }
+            }
+            return span
+        }
+    }
+
+    /// Labels an edit whose real words the user typed in: a change was misheard when it brings in words they said and Glide didn't hear.
+    public static func label(raw: String, pasted: String, final: String, said: String) -> [EditSpan] {
+        let said = words(said).map(plain), heard = words(raw).map(plain)
+        return label(raw: raw, pasted: pasted, final: final).map { span in
+            guard !span.after.isEmpty, [.misheard, .rewrite, .addition].contains(span.kind) else { return span }
+            var span = span
+            let after = words(span.after).map(plain)
+            span.kind = contains(said, after) && !contains(heard, after) ? .misheard : span.before.isEmpty ? .addition : .rewrite
+            return span
+        }
+    }
+
+    /// The transcript with the words Glide misheard put right, as a start for the user to correct.
+    public static func likelySaid(_ record: DictationRecord) -> String {
+        if let said = record.saidText { return said }
+        var raw = words(record.rawTranscript)
+        let place = places(of: words(record.refinedText), in: raw)
+        for span in record.diff.filter({ $0.kind == .misheard }).sorted(by: { $0.pastedWords.lowerBound > $1.pastedWords.lowerBound }) {
+            raw.replaceSubrange(place(span.pastedWords), with: words(span.after))
+        }
+        return raw.joined(separator: " ")
+    }
+
+    /// When each word of `pasted` was said, or nil for a word the recording doesn't have.
+    public static func times(of pasted: String, in heard: [Meeting.Word]) -> [Range<Double>?] {
+        let pasted = words(pasted), place = places(of: pasted, in: heard.map(\.text))
+        let ranges = pasted.indices.map { place($0..<$0 + 1) }
+        return ranges.enumerated().map { i, range in
+            guard let first = heard[range].first, let last = heard[range].last, first.start <= last.end else { return nil }
+            // Words written for the same stretch of speech take turns over it.
+            let from = ranges.firstIndex(of: range)!, turns = ranges.lastIndex(of: range)! + 1 - from, turn = (last.end - first.start) / Double(turns)
+            return first.start + turn * Double(i - from)..<first.start + turn * Double(i - from + 1)
+        }
+    }
+
+    /// Where a range of pasted words was heard. Cleanup and boosting change words, so unmatched ones fall between their neighbours.
+    static func places(of pasted: [String], in heard: [String]) -> (Range<Int>) -> Range<Int> {
+        var at = [Int?](repeating: nil, count: pasted.count)
+        var p = 0, h = 0
+        for run in changedRuns(pasted.map(plain), heard.map(plain)) + [(pasted.count..<pasted.count, heard.count..<heard.count)] {
+            while p < run.pasted.lowerBound { (at[p], p, h) = (h, p + 1, h + 1) }
+            (p, h) = (run.pasted.upperBound, run.final.upperBound)
+        }
+        return { range in
+            let before = at[..<range.lowerBound].last { $0 != nil }.flatMap { $0 }.map { $0 + 1 } ?? 0
+            guard !range.isEmpty else { return before..<before }
+            let after = at[range.upperBound...].first { $0 != nil }.flatMap { $0 } ?? heard.count
+            return (at[range.lowerBound] ?? before)..<(at[range.upperBound - 1].map { $0 + 1 } ?? after)
+        }
     }
 
     /// Words worth adding to the vocabulary: the corrected side of misheard spans that holds a name or a word the model is unlikely to know.
-    /// `isCommonWord` gets a lowercased word. Short terms are left out because boosting ignores them.
+    /// `isCommonWord` gets a lowercased word. Short terms are left out because boosting ignores them, and unclear ones until the user confirms.
     public static func vocabulary(from spans: [EditSpan], isCommonWord: (String) -> Bool) -> [(word: String, heardAs: String)] {
-        spans.filter { $0.kind == .misheard }.compactMap { span in
+        spans.filter { $0.kind == .misheard && $0.unclear != true }.compactMap { span in
             let word = span.after.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
             let heard = span.before.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
             // Capitalised where Glide wrote it lowercase is a name, even if the spell checker knows the word.

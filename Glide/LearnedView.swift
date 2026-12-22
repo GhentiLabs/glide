@@ -148,29 +148,31 @@ private struct EditRate: View {
 
 private struct FixesSection: View {
     @Environment(AppModel.self) private var app
+    @State private var draft: FixDraft?
 
     var body: some View {
-        let fixes = Array(app.store.records.filter { !$0.diff.isEmpty }.prefix(100))
+        let fixes = app.store.records.filter { !$0.diff.isEmpty }.prefix(100)
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle("Recent corrections")
             if fixes.isEmpty {
                 EmptyNote("Fix a dictation in any app and it shows up here.")
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(fixes) { record in
-                        FixRow(record: record)
+                        FixRow(record: record, draft: $draft)
                         if record.id != fixes.last?.id { Divider().padding(.leading, 12) }
                     }
                 }
                 .card(padding: 6)
             }
         }
+        .onDisappear { app.player.stop() }
     }
 
 }
 
 /// A word Glide listens for. Hovering offers to forget it.
-private struct WordChip: View {
+struct WordChip: View {
     let entry: DictionaryEntry
     /// Sized for a row's detail line.
     var small = false
@@ -200,36 +202,6 @@ private struct WordChip: View {
     }
 
     private func forget() { app.store.remove(entries: [entry.id]) }
-}
-
-private struct FixRow: View {
-    let record: DictationRecord
-    @Environment(AppModel.self) private var app
-    @State private var hovering = false
-
-    var body: some View {
-        let taught = app.store.dictionary.filter { $0.record == record.id }
-        let action = record.excluded == true ? "Learn From It" : "Not a Fix"
-        VStack(alignment: .leading, spacing: 6) {
-            Text(EditMarks.text(for: record)).textSelection(.enabled)
-            HStack(spacing: 8) {
-                Text(EditMarks.summary(for: record)).font(Ghenti.font(12))
-                if let name = record.appName { Text(name) }
-                Text(record.time, format: .relative(presentation: .named))
-                Spacer()
-                Button(action) { toggle() }
-                    .buttonStyle(.borderless).opacity(hovering || record.excluded == true ? 1 : 0)
-                ForEach(taught) { WordChip(entry: $0, small: true) }
-            }
-            .font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .accessibilityAction(named: action) { toggle() }
-    }
-
-    private func toggle() { app.setExcluded(record.id, record.excluded != true) }
 }
 
 /// How often Glide could follow your edits in each app. Terminals and some web apps may not allow it.
@@ -270,9 +242,6 @@ private struct AppsSection: View {
 }
 
 extension DictationRecord {
-    /// True when at least one span trains something and the user hasn't ruled the record out.
-    var teaches: Bool { excluded != true && diff.contains { $0.kind != .rewrite && $0.kind != .addition } }
-
     @MainActor var appName: String? { InstalledApp.find(app)?.name }
 }
 
@@ -324,11 +293,64 @@ enum EditMarks {
         return out
     }
 
-    /// "misheard · formatting", or "not used" when nothing in the edit trains anything.
+    /// What Glide wrote around the user's changes, with the changed words marked and `saying` the one playing now.
+    static func wrote(_ record: DictationRecord, saying: Int?, playable: Bool) -> AttributedString {
+        excerpt(of: record.refinedText, changes: record.diff.map(\.pastedWords), mark: Color.secondary.opacity(0.18)) { word, i in
+            if playable { word.link = URL(string: "glide-word:\(i)") }
+            if i == saying { word.swiftUI.backgroundColor = Tokens.tint.opacity(0.35) }
+        }
+    }
+
+    /// The word a link made by `wrote` stands for.
+    static func word(in url: URL) -> Int? {
+        url.scheme == "glide-word" ? Int(url.absoluteString.dropFirst("glide-word:".count)) : nil
+    }
+
+    /// What the user made of it, with their words marked.
+    static func changed(_ record: DictationRecord) -> AttributedString {
+        excerpt(of: record.finalText ?? record.refinedText, changes: record.diff.map(\.finalWords), mark: Tokens.tint.opacity(0.16))
+    }
+
+    private static func excerpt(
+        of text: String, changes: [Range<Int>], mark: Color, style: (inout AttributedString, Int) -> Void = { _, _ in }
+    ) -> AttributedString {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let isChanged = { (i: Int) in changes.contains { $0.contains(i) } }
+        var out = AttributedString()
+        for part in excerpts(around: changes.filter { $0.upperBound <= words.count }, of: words.count) {
+            if part.lowerBound > 0 { out += AttributedString(out.characters.isEmpty ? "… " : " … ") }
+            for i in part {
+                if i > part.lowerBound {
+                    var space = AttributedString(" ")
+                    if isChanged(i), isChanged(i - 1) { space.swiftUI.backgroundColor = mark }
+                    out += space
+                }
+                var word = AttributedString(words[i])
+                if isChanged(i) { word.swiftUI.backgroundColor = mark }
+                style(&word, i)
+                out += word
+            }
+            if part.upperBound == words.count { return out }
+        }
+        return out + AttributedString(out.characters.isEmpty ? "" : " …")
+    }
+
+    /// "misheard · formatting", or "not used" when the user ruled the edit out.
     static func summary(for record: DictationRecord) -> String {
-        guard record.teaches else { return "not used" }
-        var seen: [EditSpan.Kind] = []
-        for span in record.diff where span.kind != .rewrite && span.kind != .addition && !seen.contains(span.kind) { seen.append(span.kind) }
-        return seen.map(\.rawValue).joined(separator: " · ")
+        guard record.excluded != true else { return "not used" }
+        var seen: [String] = []
+        for name in record.diff.map(\.name) where !seen.contains(name) { seen.append(name) }
+        return seen.joined(separator: " · ")
+    }
+}
+
+extension EditSpan {
+    fileprivate var name: String {
+        switch kind {
+        case _ where unclear == true: "unclear"
+        case .rewrite: "reworded"
+        case .addition: "added"
+        case .misheard, .formatting, .cleanup, .restored: kind.rawValue
+        }
     }
 }
