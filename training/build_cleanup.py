@@ -40,6 +40,7 @@ UNSAID = re.compile(r"[{}<>=;\\|`#@()\[\]\"*_~^/]|https?:|\w+\.\w+\(|\b[A-Z]{6,}
 RULE_PAIRS = 200_000
 NEARBY = 0.12
 KNOWN = 0.10
+LONGEST = 150  # words; the app passes much longer dictations through
 LEADS = ["Never mind,", "Actually,", "Sorry,", "Wait,", "No,", "Oh,", "Okay,", "Okay, so", "Yeah,", "Also,", "No wait,", "Oh wait,"]
 HEADERS = ["Subject: {}\n\n{}", "{}\n{}", "To: {}\n{}", "New message from {}\n{}", "Re: {}\n\n{}", "{}", "# {}\n{}", "Reply to {}: {}"]
 DISCOURSE = {"you know", "like", "i mean", "um", "uh"}
@@ -197,6 +198,18 @@ def rule_pairs(texts: Texts, rng: random.Random):
             yield texts.say(text, rng), text, source, lic, "rules", None
 
 
+def long_pairs(rows: list[dict], rng: random.Random):
+    """Several pairs said in one go. Written text rarely gives runs this long, and a model that never saw one repeats itself."""
+    rows = [r for r in rows if r["kind"] in ("rules", "good")]
+    for _ in range(len(rows) // 12):
+        parts = rng.sample(rows, rng.choice([2, 3, 4, 6, 8]))
+        while sum(len(r["target"].split()) for r in parts) > LONGEST:
+            parts.pop()
+        if len(parts) > 1:
+            both = lambda key, by: by.join(sorted({r[key] for r in parts}))
+            yield " ".join(r["input"] for r in parts), " ".join(r["target"] for r in parts), both("source", "+"), both("license", " AND "), "long", None
+
+
 def human_pairs():
     import pyarrow.parquet as pq
     from huggingface_hub import HfFileSystem
@@ -278,6 +291,7 @@ def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng
     keys = ("input", "target", "source", "license", "kind", "style", "nearby", "words")
     parts = [rule_pairs(texts, rng), human_pairs(), teacher_pairs(texts, rewrites, rng), misheard_pairs(texts, heard, rng) if heard else []]
     rows = [dict.fromkeys(keys) | dict(zip(keys, r)) for part in parts for r in part]
+    rows += [dict.fromkeys(keys) | dict(zip(keys, r)) for r in long_pairs(rows, rng)]
     terms = sorted({w for r in rows for w in r["words"] or []})
     held = {json.loads(line)["input"] for line in (Path(__file__).parent / "cleanup/testset.jsonl").open()}
     rows = [r for r in rows if r["input"] not in held]

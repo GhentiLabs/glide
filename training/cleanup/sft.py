@@ -97,7 +97,7 @@ if __name__ == "__main__":
     p.add_argument("--out", default="cleanup-sft")
     p.add_argument("--max_steps", type=int, default=-1)
     p.add_argument("--epochs", type=float, default=1)
-    p.add_argument("--bs", type=int, default=64)
+    p.add_argument("--bs", type=int, default=48)
     p.add_argument("--lr", type=float, default=2e-5)
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args()

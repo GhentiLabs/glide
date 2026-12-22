@@ -251,6 +251,9 @@ def spoken(clean: str, rng: random.Random, names: set[str] = frozenset(), openin
                         w = decapitalize(w, names) if i == 0 else w
                 out.append(w)
             sents[n] = out
+        for a, b in zip(sents, sents[1:]):  # a full stop the recognizer missed: the first half is meant, not taken back
+            if a[-1][-1] in ".?" and rng.random() < 0.08:
+                a[-1], b[0] = a[-1][:-1], decapitalize(b[0], names)
     text = " ".join(" ".join(s) for s in sents)
     style = rng.random()
     if style < 0.25:  # a recognizer with no punctuation or casing at all
