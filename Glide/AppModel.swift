@@ -589,7 +589,9 @@ final class AppModel {
         let isTaught = { (heard: String?) in
             Labeller.isTaught(word, from: heard, besides: id, in: self.store.records, isCommonWord: Self.isCommonWord)
         }
-        if entry.source == .learned, entry.record == id, !isTaught(nil) {
+        // A word learned from a dictation that has since been deleted stays: nothing here says it was wrong.
+        let isFromHistory = store.records.contains { $0.id == entry.record }
+        if entry.source == .learned, isFromHistory, !isTaught(nil) {
             store.remove(entries: [entry.id])
         } else if !isTaught(heard) {
             entry.heardAs.removeAll { $0.caseInsensitiveCompare(heard) == .orderedSame }
