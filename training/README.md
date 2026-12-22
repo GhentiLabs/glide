@@ -52,41 +52,46 @@ one number hides a model that fixes more by breaking more. A defect counts as fi
 `coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
 80% of restarts and 90% of fillers fixed, 98% of good text intact, and a typical dictation under 0.35 s.
 
-The model Glide ships and the runs of this recipe (21 and 22 Dec 2026), all 0.8B in 8-bit. Each pass is a short fine-tune of the run before
-it on fresh pairs. The blend is the average of the full run (0.4) and the third pass (0.6). The shipped model was never taught styles,
-nearby text or known words:
+The model Glide ships and the best of this recipe (21 and 22 Dec 2026), all 0.8B in 8-bit, **scored on the Neural Engine, where the app
+runs them**. Each pass is a short fine-tune of the model before it on fresh pairs. The first blend averages the full run (0.4) and the
+third pass (0.6); the fourth pass starts from it, and the second blend is half of each. The shipped model was never taught styles, nearby
+text or known words:
 
-| | Shipped | Full run | Third pass | Blend | Blend on the Neural Engine | Bar |
-| --- | --- | --- | --- | --- | --- | --- |
-| Restarts without a cue, fixed | 0% | 69% | 82% | 80% | **73%** | 80% |
-| Fillers | 31% | 95% | 95% | 95% | 95% | 90% |
-| Good text left intact | 97.3% | 95.5% | 95.5% | 98.2% | **96.4%** | 98% |
-| Repeats | 36% | 92% | 88% | 92% | 92% | |
-| Spoken corrections | 33% | 93% | 93% | 93% | 93% | |
-| Broken-off words | 0% | 100% | 100% | 100% | 100% | |
-| Sentences cut by a pause | 0% | 90% | 90% | 90% | 90% | |
-| Misheard names, given the right one | 0% | 50% | 40% | 40% | 35% | |
-| Casual / formal / prompt style | 13 / 5 / 10% | 100 / 95 / 70% | 100 / 90 / 65% | 100 / 95 / 65% | 100 / 95 / 65% | |
-| Meant openings kept ("the problem is") | 100% | 100% | 100% | 100% | 100% | |
-| Nearby text kept out | 0% | 100% | 100% | 100% | 100% | |
+| | Shipped | First blend | Fourth pass | Second blend | Bar |
+| --- | --- | --- | --- | --- | --- |
+| Restarts without a cue, fixed | 0% | 73% | 73% | **73%** | 80% |
+| Fillers | 33% | 95% | 95% | 95% | 90% |
+| Good text left intact | **96.4%** | **96.4%** | 98.2% | 98.2% | 98% |
+| Repeats | 40% | 92% | 88% | 92% | |
+| Spoken corrections | 22% | 93% | 85% | 93% | |
+| Broken-off words | 0% | 100% | 100% | 100% | |
+| Sentences cut by a pause | 0% | 90% | 70% | 90% | |
+| Misheard names, given the right one | 0% | 35% | 25% | 30% | |
+| Casual / formal / prompt style | 20 / 5 / 5% | 100 / 95 / 65% | 100 / 90 / 50% | 100 / 95 / 50% | |
+| Meant openings kept ("the problem is") | 100% | 100% | 100% | 100% | |
+| Nearby text kept out | 0% | 100% | 100% | 100% | |
 
-**None of them ships yet.** The blend passes in MLX, by one restart, and was the best of four blends tried on this same test. On the Neural
-Engine, where the app runs it, it does not. The conversion is exact: the same packages on the GPU give the MLX answers for all 164 restarts
-and good sentences. The Neural Engine's own fp16 arithmetic changes 7 of them, 8-bit or not, where the model was nearly undecided. So a
-model is judged on the Neural Engine, and needs margin over the bar in MLX. A dictation in the plain style takes 0.15 s at the median and
-0.20 s at p95 on an M1 Pro. A kind has 10 to 52 cases, so a few points between two runs are noise.
+**The second blend is the best, and it still misses the bar on restarts** by four of 51. The fourteen it misses are left as they were said,
+so they cost a fix but lose nothing. The prompt style isn't ready in any of them: it can add a requirement nobody gave.
+
+**Score on the Neural Engine, not in MLX.** The first blend passed in MLX (80% of restarts, 98.2% of good text) and not on the Neural Engine.
+The conversion is exact: the same packages on the GPU give the MLX answers for all 164 restarts and good sentences. The Neural Engine's own
+fp16 arithmetic changes 7 of them, 8-bit or not, where the model was nearly undecided. A plain dictation takes 0.15 s at the median and
+0.20 s at p95 on an M1 Pro. A kind has 10 to 52 cases, so a few points between two runs are noise, and both blends were chosen with this
+same test in view.
 
 What each run got wrong traced back to the data:
 
-- *Small run* (120k pairs; 80% of restarts, 82% of fillers). An abandoned opening that still reads as part of the sentence ("we should
+- *Small run* (120k pairs; in MLX, 80% of restarts and 82% of fillers). An abandoned opening that still reads as part of the sentence ("we should
   start with...") taught it to drop openings that were meant; rule-made ones are now only used where the join is audibly broken. The teacher
   filter took a bullet's capital for an added name and dropped two thirds of the prompt lists.
 - *Full run.* A wrong word was always given up on at once. People often notice a word or two later ("the bus leaves the train leaves at
   ten"), stop inside the wrong word ("to Sa to Tom") or say "no" before "never".
-- *Second pass* (80% of restarts, 93.8% of good text). "And" counted as a word people back up to, so "and wash and dry the towels" was taught
+- *Second pass* (in MLX, 80% of restarts and 93.8% of good text). "And" counted as a word people back up to, so "and wash and dry the towels" was taught
   as "and dry the towels". `lookalike` in `noise.py` now also makes good text that sounds taken back.
 - *Third pass.* "The piano up the stairs" still lost its piano, since "up", "of" and "into" didn't count as words that join. Lists said without
-  commas ("the tent the stove and two lamps") were 0.6% of the pairs and "Tuesday, not Thursday" 0.1%. All three are fixed and not trained yet.
+  commas ("the tent the stove and two lamps") were 0.6% of the pairs and "Tuesday, not Thursday" 0.1%. The fourth pass had all
+  three fixed, and good text on the Neural Engine went from 96.4% to 98.2%.
 
 **Tried and dropped: corrections by a second model.** The full run's model drafted texts it had never seen, Muse Glimmer 1.5 (30B, Apache
 2.0) put right what was wrong with them, and the model trained briefly on that. Restarts stayed at 69% and the prompt style fell from 70% to
