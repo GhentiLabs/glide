@@ -42,8 +42,8 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
         public init(_ text: String, _ start: TimeInterval, _ end: TimeInterval) { (self.text, self.start, self.end) = (text, start, end) }
     }
 
-    /// A stretch of a track one voice speaks, as the diarizer labels it.
-    public struct Turn: Sendable, Equatable {
+    /// A stretch of a track one voice speaks, as the diarizer labels it, or under one name, as Zoom shows it.
+    public struct Turn: Codable, Sendable, Equatable {
         public let speaker: String
         public let start: TimeInterval
         public let end: TimeInterval
@@ -62,8 +62,9 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
 
     /// Fills `speakers`, `prints` and `lines` from the user's words, the other track's words, and that track's turns and
     /// voiceprints by turn label. `you` nil is a single track with no speaker known beforehand. A word goes to the turn
-    /// it overlaps most, or the nearest one; voices are numbered in the order they first speak.
-    public mutating func transcript(you: [Word]?, call: [Word], turns: [Turn], prints: [String: [Float]] = [:]) {
+    /// it overlaps most, or the nearest one; voices are numbered in the order they first speak, and their labels returned so.
+    @discardableResult
+    public mutating func transcript(you: [Word]?, call: [Word], turns: [Turn], prints: [String: [Float]] = [:]) -> [String] {
         let you = you.map { Self.withoutEcho($0, of: call) }
         let first = you == nil ? 0 : 1
         var numbers: [String: Int] = [:]
@@ -92,6 +93,17 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
             end = word.end
         }
         flush()
+        return labels
+    }
+
+    /// The transcript of a call still going on. Voices are only told apart at the end, so names come from who Zoom shows
+    /// `talking`, and everyone it doesn't name is one speaker.
+    public mutating func liveTranscript(you: [Word], call: [Word], talking: [Turn]) {
+        // Readings are a second apart, so a word right beside someone's turn is theirs before it's nobody's.
+        let turns = talking.compactMap { turn in
+            !turn.speaker.isEmpty ? turn : turn.end - turn.start > 2 ? Turn("", turn.start + 1, turn.end - 1) : nil
+        }
+        speakers = ["You"] + transcript(you: you, call: call, turns: turns).map { $0.isEmpty ? "Others" : $0 }
     }
 
     /// The user's words without the call's, which the microphone also hears when they play from the speakers. A stretch goes
@@ -142,25 +154,29 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
         return kept
     }
 
-    /// Only assign repeated, unambiguous active-speaker observations during remote speech.
-    public func zoomNames(_ observations: [(time: TimeInterval, name: String)]) -> [Int: String] {
+    /// A name for each voice in a call that Zoom showed `talking` for at least three quarters of what it said.
+    ///
+    /// Zoom's mark takes a second to move, so a short remark can fall under whoever spoke before. When two voices earn one
+    /// name, it goes to the one with more of it. The other gets it too, as the same person split in two, only for a line long
+    /// enough to have been marked itself, and not once the user has said how many people there are.
+    public func names(from talking: [Turn]) -> [Int: String] {
         guard hasOwnTrack else { return [:] }
-        var votes: [Int: [String: Int]] = [:]
-        var index = 0
-        for (time, name) in observations {
-            while index < lines.count, (lines[index].end ?? lines[index].start) < time { index += 1 }
-            guard index < lines.count, lines[index].start <= time, lines[index].speaker != 0,
-                  name.lowercased() != "you", !Self.unnamed(name) else { continue }
-            votes[lines[index].speaker, default: [:]][name, default: 0] += 1
+        var shown: [Int: [String: (all: TimeInterval, long: TimeInterval)]] = [:]
+        for line in lines where line.speaker != 0 {
+            let end = line.end ?? line.start
+            for turn in talking where !turn.speaker.isEmpty && turn.start < end && turn.end > line.start {
+                let shared = min(turn.end, end) - max(turn.start, line.start)
+                shown[line.speaker, default: [:]][turn.speaker, default: (0, 0)].all += shared
+                if end - line.start >= 2 { shown[line.speaker]![turn.speaker]!.long += shared }
+            }
         }
-        let winners = votes.compactMapValues { counts -> String? in
-            guard let best = counts.max(by: { $0.value < $1.value }), best.value >= 3,
-                  best.value * 4 >= counts.values.reduce(0, +) * 3 else { return nil }
-            return best.key
+        let best = shown.compactMapValues { names in
+            names.first { $0.value.all >= max(0.5, names.values.reduce(0) { $0 + $1.all } * 0.75) }
         }
-        return winners.filter { candidate in
-            winners.values.filter { $0.caseInsensitiveCompare(candidate.value) == .orderedSame }.count == 1
-        }
+        return best.filter { speaker, name in
+            let most = best.values.filter { $0.key == name.key }.map(\.value.all).max()
+            return name.value.all == most || (speakerCount == nil && name.value.long >= 2)
+        }.mapValues(\.key)
     }
 
     /// Names a speaker. A name another speaker here already has makes the two one person.

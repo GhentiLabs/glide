@@ -202,27 +202,30 @@ public enum FieldContext {
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
-    /// Zoom's English active-speaker accessibility label. Ignore editable fields and chat contents.
-    public static func zoomSpeaker() -> String? {
-        guard let zoom = NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos").first else { return nil }
-        let app = AXUIElementCreateApplication(zoom.processIdentifier)
-        AXUIElementSetMessagingTimeout(app, 0.1)
-        guard var queue: [AXUIElement] = attribute(app, kAXWindowsAttribute) else { return nil }
-        let deadline = ContinuousClock.now + .milliseconds(150)
-        var index = 0
-        while index < min(250, queue.count), ContinuousClock.now < deadline {
-            let item = queue[index]
+    /// What the windows of a Zoom call say to a screen reader, nearest the top first, and whether that's all of it. Skips
+    /// Zoom's main window, where chats are, and anything typed.
+    public static func zoomLabels(pid: pid_t) -> (labels: [String], complete: Bool) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        guard let windows: [AXUIElement] = attribute(app, kAXWindowsAttribute) else { return ([], false) }
+        var queue = windows.filter { attribute($0, kAXTitleAttribute) != "Zoom Workplace" }
+        let keys = [kAXRoleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute, kAXChildrenAttribute] as CFArray
+        let deadline = ContinuousClock.now + .milliseconds(400)
+        var labels: [String] = [], index = 0
+        while index < queue.count {
+            guard index < 400, ContinuousClock.now < deadline else { return (labels, false) }
+            AXUIElementSetMessagingTimeout(queue[index], timeout)
+            var copied: CFArray?
+            // One question for all five, since each takes Zoom a moment to answer. What an element lacks comes back as an error value.
+            AXUIElementCopyMultipleAttributeValues(queue[index], keys, AXCopyMultipleAttributeOptions(), &copied)
             index += 1
-            let role: String? = attribute(item, kAXRoleAttribute)
-            if role == kAXTextAreaRole || role == kAXTextFieldRole || role == "AXWebArea" { continue }
-            for key in [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute] {
-                guard let label: String = attribute(item, key), label.hasPrefix("Talking: ") else { continue }
-                let name = label.dropFirst(9).trimmingCharacters(in: .whitespaces)
-                if !name.isEmpty, name.count <= 80, !name.contains(where: \.isNewline) { return name }
-            }
-            if let children: [AXUIElement] = attribute(item, kAXChildrenAttribute) { queue += children.prefix(max(0, 250 - queue.count)) }
+            guard let values = copied as? [AnyObject], values.count == 5, let role = values[0] as? String,
+                  ![kAXTextAreaRole, kAXTextFieldRole, "AXWebArea"].contains(role) else { continue }
+            labels += values[1...3].compactMap { $0 as? String }.filter { !$0.isEmpty }
+            // Zoom nests a button in itself twenty deep.
+            if role != kAXButtonRole, let children = values[4] as? [AXUIElement] { queue += children }
         }
-        return nil
+        return (labels, true)
     }
 
     private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {

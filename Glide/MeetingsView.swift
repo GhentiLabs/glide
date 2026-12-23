@@ -506,7 +506,7 @@ private struct LiveTranscript: View {
     @State private var follows = true
 
     var body: some View {
-        let lines = app.liveLines, isCall = app.meeting?.meeting.title == nil
+        let lines = app.live?.lines ?? [], speakers = app.live?.speakers ?? [], isCall = app.meeting?.meeting.title == nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if lines.isEmpty { Text("Listening…").foregroundStyle(Tokens.muted) }
@@ -515,7 +515,7 @@ private struct LiveTranscript: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 7) {
                             if isCall {
-                                Text(line.speaker == 0 ? "You" : "Others").font(Ghenti.font(12, .medium))
+                                Text(speakers[line.speaker]).font(Ghenti.font(12, .medium)).lineLimit(1)
                                     .foregroundStyle(MeetingDetail.colors[line.speaker % MeetingDetail.colors.count])
                             }
                             Text(Duration.seconds(line.start).formatted(.time(pattern: .minuteSecond)))

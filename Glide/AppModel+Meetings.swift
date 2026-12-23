@@ -51,6 +51,7 @@ extension AppModel {
         do {
             let recorder = try MeetingRecorder(folder: meetings.audioFolder(record.id), call: !room)
             try recorder.start()
+            zoomCall = ZoomCall()
             meeting = (record, recorder, call?.prefix)
             meetings.save(record)
             showMeetingPanel()
@@ -64,9 +65,9 @@ extension AppModel {
         }
     }
 
-    /// Fills `liveLines` every two seconds. Everyone else on a call is one speaker until the end, when voices are told apart.
+    /// Fills `live` every two seconds.
     private func transcribeLive(_ record: Meeting, _ recorder: MeetingRecorder) async {
-        liveLines = []
+        live = nil
         var mic = LiveWords(), call = LiveWords()
         while meeting?.meeting.id == record.id {
             try? await Task.sleep(for: .seconds(2))
@@ -80,27 +81,49 @@ extension AppModel {
                 log.error("live transcript: \(error.localizedDescription, privacy: .public)")
                 continue
             }
-            let words = (mic: mic.words, call: call.words), room = record.title != nil
-            let lines = await Task.detached {
+            let words = (mic: mic.words, call: call.words), talking = zoomCall.turns
+            let now = await Task.detached {
                 var record = record
-                record.transcript(you: room ? nil : words.mic, call: room ? words.mic : words.call, turns: [])
-                return record.lines
+                if record.title != nil {
+                    record.transcript(you: nil, call: words.mic, turns: [])
+                } else {
+                    record.liveTranscript(you: words.mic, call: words.call, talking: talking)
+                }
+                return record
             }.value
             guard meeting?.meeting.id == record.id else { return }
-            if liveLines != lines { liveLines = lines }
+            if live != now { live = now }
         }
     }
 
+    /// Reads who Zoom shows talking, once a second, for the names in the transcript.
     private func watchZoom(_ id: UUID, _ recorder: MeetingRecorder) async {
         while meeting?.meeting.id == id {
             try? await Task.sleep(for: .seconds(1))
-            guard meeting?.meeting.id == id, !meetingPaused, recorder.callLevel > 0, recorder.microphoneLevel == 0,
-                  CallApps.active()?.prefix == "us.zoom.xos" else { continue }
-            let time = recorder.elapsed
-            if let name = await Task.detached(operation: { FieldContext.zoomSpeaker() }).value,
-               meeting?.meeting.id == id, !meetingPaused {
-                zoomObservations[id, default: []].append((time, name))
-            }
+            guard meeting?.meeting.id == id, !meetingPaused,
+                  let zoom = NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos").first?.processIdentifier else { continue }
+            let time = recorder.elapsed, before = zoomCall
+            let now = await Task.detached {
+                let (labels, complete) = FieldContext.zoomLabels(pid: zoom)
+                var call = before
+                call.read(labels, complete: complete, at: time)
+                return call
+            }.value
+            guard meeting?.meeting.id == id, !meetingPaused else { continue }
+            zoomCall = now
+            if now.turns.count != before.turns.count { saveTalking(id) }
+        }
+    }
+
+    /// Who was talking is kept beside the audio, so the names outlast a quit and are there when the voices are split again.
+    private func talkingFile(_ id: UUID) -> URL { meetings.audioFolder(id).appendingPathComponent("talking.json") }
+
+    private func saveTalking(_ id: UUID) {
+        guard zoomCall.turns.contains(where: { !$0.speaker.isEmpty }) else { return }
+        do {
+            try JSONEncoder().encode(zoomCall.turns).write(to: talkingFile(id), options: .atomic)
+        } catch {
+            log.error("couldn't keep who was talking: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -124,6 +147,7 @@ extension AppModel {
         meetingPanel = nil
         meeting = nil
         meetingPaused = false
+        saveTalking(record.id)
         meetings.save(record)
         transcribeWaitingMeetings()
     }
@@ -157,6 +181,8 @@ extension AppModel {
     private func transcribe(_ record: Meeting) async {
         var record = record
         let nobody = (turns: [Meeting.Turn](), prints: [String: [Float]]())
+        let talking = (try? JSONDecoder().decode([Meeting.Turn].self, from: Data(contentsOf: talkingFile(record.id)))) ?? []
+        let named = Set(talking.map(\.speaker)).subtracting([""]).count
         do {
             if record.title == nil {
                 let mic = track(MeetingRecorder.micFile, of: record.id), call = track(MeetingRecorder.callFile, of: record.id)
@@ -168,7 +194,7 @@ extension AppModel {
                     record.transcript(you: nil, call: you, turns: split.turns, prints: split.prints)
                 } else {
                     record.microphoneOnly = nil
-                    let split = if let call, !others.isEmpty { try await SpeakerDiarizer.split(call, speakers: record.speakerCount) } else { nobody }
+                    let split = if let call, !others.isEmpty { try await SpeakerDiarizer.split(call, speakers: record.speakerCount ?? (named > 1 ? named : nil)) } else { nobody }
                     record.transcript(you: you, call: others, turns: split.turns, prints: split.prints)
                 }
                 // A call cut off by a quit or crash never had its length saved.
@@ -196,19 +222,21 @@ extension AppModel {
         var prints = record.prints ?? []
         if record.hasOwnTrack, !prints.isEmpty { prints[0] = [] }
         let known = Voices.match(prints, in: candidates)
-        let names = record.zoomNames(zoomObservations.removeValue(forKey: record.id) ?? [])
+        let names = record.names(from: talking)
         for speaker in known.indices.reversed() where !record.hasOwnTrack || speaker != 0 {
             if let voice = known[speaker] {
                 record.name(speaker, voice.name)
-            } else if let name = names[speaker], let print = record.prints?[speaker],
-                      !voices.voices.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            } else if let name = names[speaker] {
+                let print = record.prints?[speaker]
                 record.name(speaker, name)
-                voices.learn(name, print)
+                // Only a name one new voice has: two voices under it can be two people at one computer.
+                if let print, names.values.filter({ $0 == name }).count == 1,
+                   !voices.voices.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { voices.learn(name, print) }
             }
         }
         record.transcribed = .now
         meetings.save(record)
-        log.notice("meeting transcribed: \(record.lines.count) lines, \(record.speakers.count) speakers")
+        log.notice("meeting transcribed: \(record.lines.count) lines, \(record.speakers.count) speakers, \(named) names from Zoom")
         bar.show(Toast(
             .tip, symbol: "text.bubble", title: record.title == nil ? "Call transcribed" : "Transcript ready",
             message: "\(record.name), \(Int((record.duration / 60).rounded())) min",
