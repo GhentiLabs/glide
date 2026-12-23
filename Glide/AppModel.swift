@@ -86,7 +86,8 @@ final class AppModel {
     @ObservationIgnored private lazy var barPanel = BarPanel(model: bar)
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored let recognizer = SpeechRecognizer()
-    @ObservationIgnored private let cleaner = Cleaner()
+    @ObservationIgnored private let cleaner = Cleaner.tern()
+    var supportsPersonalTraining: Bool { cleaner.supportsPersonalTraining }
     /// Lets macOS pick an idle time each day to tune the cleanup model on the user's corrections.
     @ObservationIgnored private let nightly = NSBackgroundActivityScheduler(identifier: "com.ghentilabs.glide.cleanup-learning")
     @ObservationIgnored private let cues = Cues()
@@ -150,7 +151,7 @@ final class AppModel {
         Telemetry.event("app_launched")
         boost(store.dictionary)
         Task { await loadModel() }
-        scheduleLearning()
+        if supportsPersonalTraining { scheduleLearning() }
         Task { await watchForCalls() }
         await waitForAccessibility()
     }
@@ -206,7 +207,7 @@ final class AppModel {
     }
 
     private func learnCleanup(automatic: Bool = false) async {
-        guard !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
+        guard supportsPersonalTraining, !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
         if automatic {
             let last = trainingRuns.first { $0.report != nil }?.start ?? .distantPast
             guard Self.externalPower, meeting == nil, transcribing.isEmpty, Date.now.timeIntervalSince(last) >= 3 * 86400 else { return }

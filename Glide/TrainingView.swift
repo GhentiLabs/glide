@@ -30,28 +30,35 @@ struct TrainingView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
                     PageHeading(title: "Training", subtitle: "Personalize dictation on this Mac.")
-                    headline
+                    if app.supportsPersonalTraining { headline }
                 }
-                facts(examples: examples)
+                if app.supportsPersonalTraining {
+                    facts(examples: examples)
+                } else {
+                    Text("Tern E2B uses the base model. Your previous training history is saved. You can still review corrections and teach Glide words.")
+                        .font(.callout).foregroundStyle(Tokens.muted)
+                }
                 if waiting > 0 { ReviewCard(count: waiting) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
-                        if let note = app.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
-                        Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
-                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
-                            .popover(isPresented: $showSchedule, arrowEdge: .top) {
-                                Text("Glide trains by itself on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days.")
-                                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: 260, alignment: .leading).padding(16)
-                            }
-                        Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
-                            .buttonStyle(GlideButton())
-                            .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
-                            .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
+                        if app.supportsPersonalTraining {
+                            if let note = app.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
+                            Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
+                                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
+                                .popover(isPresented: $showSchedule, arrowEdge: .top) {
+                                    Text("Glide trains by itself on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days.")
+                                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                        .frame(width: 260, alignment: .leading).padding(16)
+                                }
+                            Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
+                                .buttonStyle(GlideButton())
+                                .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
+                                .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
+                        }
                     }
                     if app.trainingRuns.isEmpty {
-                        EmptyNote(examples == 0
+                        EmptyNote(!app.supportsPersonalTraining ? "No previous training runs." : examples == 0
                             ? "Training starts after you fix punctuation, fillers or formatting in \(Labeller.minimumCorrections) dictations."
                             : "Automatic training waits for idle time on external power.")
                     } else {

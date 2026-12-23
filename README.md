@@ -12,6 +12,23 @@ cd Packages/GlideKit && swift test          # module tests
 ./scripts/release.sh                        # notarized DMG + appcast, uploaded to a draft GitHub release
 ```
 
+## Tern E2B cleanup
+
+Glide uses [Tern E2B](https://huggingface.co/Stelath/tern-e2b-coreml) via `Cleaner.tern()`. The first download is
+6.14 GB. The pinned revision has a separate directory under Application Support. An existing Qwen model and its
+personal adapter are left in place. Dictionary learning continues, but the Qwen-only nightly weight trainer is
+disabled on the Tern path. Use `Cleaner()` in AppModel to return to the previous model and trainer.
+
+For a local integration test, set `GLIDE_TERN_DIRECTORY` to the downloaded model directory and run
+`TernEngineTests`. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
+PyTorch 2.9 and coremltools 9. Run each part separately to limit conversion memory.
+
+```sh
+for part in tables project body{0..6} head{0..1}; do
+  python training/coreml/gemma.py "$BASE" "$ADAPTER" "$OUTPUT" "$part" || exit 1
+done
+```
+
 ## Releasing
 
 Installed copies update through [Sparkle](https://sparkle-project.org): they read `appcast.xml` from the latest published GitHub release, download the update in the background, and show a Restart button at the bottom left of the main window.
