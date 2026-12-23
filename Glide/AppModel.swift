@@ -192,11 +192,11 @@ final class AppModel {
     /// Dictation works without it: text goes out as transcribed, or as the model before it cleans it, until it loads.
     private func loadCleanup() {
         cleanupLoad?.cancel()
+        (cleanupReady, cleanupProgress, cleanupProblem) = (false, 1, nil)
         cleanupLoad = Task { await loadCleanup(cleanupModel) }
     }
 
     private func loadCleanup(_ model: TernModel) async {
-        (cleanupReady, cleanupProgress, cleanupProblem) = (false, 1, nil)
         let next = cleaner.model == model ? cleaner : (model: model, actor: Cleaner(model))
         while !cleanupReady {
             do {
@@ -216,7 +216,7 @@ final class AppModel {
                 case is URLError, HubModel.DownloadError.badResponse: cleanupProblem = "Will try again on Wi-Fi"
                 default: return cleanupProblem = "Failed to load"
                 }
-                try? await Task.sleep(for: .seconds(600))
+                guard (try? await Task.sleep(for: .seconds(600))) != nil else { return }
                 cleanupProblem = nil
             }
         }
