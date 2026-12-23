@@ -29,15 +29,17 @@ private final class Engines: @unchecked Sendable {
         return engine
     }
 
-    /// The device now runs at another rate, which the engine's own nodes don't follow.
+    /// The device now runs at another rate, which the engine's own nodes don't follow. macOS stops the engine first.
     func makeLatestStale() {
+        latest.stop()
         latest.disconnectNodeOutput(latest.inputNode)
         Self.mismatch(latest)
     }
 
     /// Makes the engine refuse to start, as its input no longer matches its format.
     private static func mismatch(_ engine: AVAudioEngine) {
-        _ = engine.inputNode.setManualRenderingInputPCMFormat(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!) { _ in nil }
+        let changed = engine.inputNode.setManualRenderingInputPCMFormat(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!) { _ in nil }
+        precondition(changed, "an engine that's ready to start refuses another format")
     }
 
     /// Reports a device change the way the engine does: from another queue, having stopped itself if the hardware changed.
@@ -113,17 +115,47 @@ private final class Engines: @unchecked Sendable {
     }
 
     /// AirPods connecting between two dictations.
-    @Test func startsAfterTheKeptEngineWentStale() throws {
+    @Test func startsAfterTheKeptEngineWentStale() async throws {
         try recorder.start()
         _ = recorder.stop()
         try recorder.start()
         _ = recorder.stop()
         #expect(engines.count == 1)
+        #expect(!recorder.isRunning)  // also waits until it's ready for the next start
         engines.makeLatestStale()
+        await engines.reportChange()
         try recorder.start()
         #expect(recorder.isRunning)
         #expect(engines.count == 2)
         _ = recorder.stop()
+    }
+
+    @Test func isOffWhileReadyToStart() throws {
+        recorder.prepare()
+        #expect(!recorder.isRunning)
+        try recorder.start()
+        #expect(recorder.isRunning)
+        _ = recorder.stop()
+        #expect(!recorder.isRunning)
+        #expect(engines.count == 1, "making another engine delays the start")
+    }
+
+    /// The key press starts it, then the main thread asks again once it's free.
+    @Test func startingAgainKeepsWhatWasSaid() throws {
+        recorder.start { Issue.record($0) }
+        #expect(recorder.isRunning)
+        say(0.25)
+        recorder.start { Issue.record($0) }
+        try recorder.start()
+        say(0.5)
+        #expect(recorder.stop().count == 2048)
+        #expect(!recorder.isRunning)
+    }
+
+    @Test func reportsAMicrophoneThatWontStart() async {
+        engines.plugIn(false)
+        await withCheckedContinuation { failed in recorder.start { _ in failed.resume() } }
+        #expect(!recorder.isRunning)
     }
 
     @Test func failsToStartWithNoMicrophone() {

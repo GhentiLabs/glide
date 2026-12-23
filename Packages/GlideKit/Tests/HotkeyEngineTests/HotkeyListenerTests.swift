@@ -8,6 +8,7 @@ import Testing
     /// What a listener sent, once the main queue has delivered it.
     private final class Log: @unchecked Sendable {
         var actions: [HotkeyGesture.Action] = []
+        var starts = 0
         var pastes = 0
         var presses: [HotkeyListener.Press] = []
 
@@ -41,6 +42,20 @@ import Testing
 
     /// True when the event goes no further.
     private func swallows(_ listener: HotkeyListener, _ event: CGEvent) -> Bool { listener.handle(type: event.type, event: event) == nil }
+
+    /// Waiting for a busy main thread cost the first words of a dictation.
+    @Test func aPressStartsTheMicrophoneWithoutTheMainThread() async throws {
+        let listener = HotkeyListener(
+            onStart: { [log] in log.starts += 1 }, onAction: { [log] in log.actions.append($0) }, onPasteLast: {})
+        // Nothing gives the main thread, which this test holds, a chance to run anything else.
+        #expect(swallows(listener, modifier(kVK_Function, .maskSecondaryFn)))
+        #expect(log.starts == 1)
+        #expect(log.actions.isEmpty)
+        _ = swallows(listener, modifier(kVK_Function, []))
+        #expect(log.starts == 1)
+        await log.delivered()
+        #expect(log.actions == [.start, .cancel])
+    }
 
     @Test func fnNeverReachesTheAppInFront() async throws {
         let listener = try listener()

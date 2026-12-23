@@ -1,29 +1,52 @@
 @preconcurrency import AVFoundation
 
 /// Glide's four sound cues, synthesized so there are no audio files to ship.
-@MainActor
-public final class Cues {
-    public enum Cue: CaseIterable { case start, stop, cancel, learned }
+public final class Cues: @unchecked Sendable {
+    public enum Cue: CaseIterable, Sendable { case start, stop, cancel, learned }
 
     /// Set false to mute every cue.
     public var enabled = true
 
-    private let engine = AVAudioEngine()
+    /// Opening the speaker takes a while, and the bar mustn't wait for it. The properties below are used only here.
+    private let queue = DispatchQueue(label: "Glide cues", qos: .userInteractive)
+    private let engine: AVAudioEngine
+    private let finished: AVAudioPlayerNodeCompletionCallbackType
+    /// Counts cues, so one cut off by the next doesn't close the speaker on it.
+    private var played = 0
     private let player = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
     private lazy var buffers: [Cue: AVAudioPCMBuffer] = Dictionary(
         uniqueKeysWithValues: Cue.allCases.map { ($0, render($0)) })
 
-    public init() {
+    var isRunning: Bool { queue.sync { engine.isRunning } }
+
+    public convenience init() { self.init(engine: AVAudioEngine()) }
+
+    /// An engine rendered by hand never reports a cue as played back.
+    init(engine: AVAudioEngine, finished: AVAudioPlayerNodeCompletionCallbackType = .dataPlayedBack) {
+        (self.engine, self.finished) = (engine, finished)
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
     }
 
     public func play(_ cue: Cue) {
-        guard enabled, let buffer = buffers[cue] else { return }
-        if !engine.isRunning { try? engine.start() }
-        player.scheduleBuffer(buffer, at: nil, options: .interrupts)
-        player.play()
+        guard enabled else { return }
+        queue.async { [self] in
+            // Playing on a stopped engine raises an uncatchable exception.
+            guard let buffer = buffers[cue], engine.isRunning || (try? engine.start()) != nil else { return }
+            played += 1
+            player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionCallbackType: finished) { [self, played] _ in
+                queue.async { self.close(after: played) }
+            }
+            player.play()
+        }
+    }
+
+    /// An open speaker uses power and keeps the Mac from going to sleep.
+    private func close(after cue: Int) {
+        guard cue == played else { return }
+        player.stop()
+        engine.stop()
     }
 
     /// Notes as (frequency, start, length) in Hz and seconds.
