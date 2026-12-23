@@ -13,8 +13,13 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
     private var ctcLoad: Task<CtcModels, Error>?
     private var boosting: VocabularyBoostingSession?
     private(set) var vocabularyVersion = 0
+    private let isCommonWord: @Sendable (String) async -> Bool
 
-    public init(directory: URL = SpeechRecognizer.modelDirectory) { self.directory = directory }
+    /// `isCommonWord` gets a lowercased word. The vocabulary never replaces one the model heard.
+    public init(directory: URL = SpeechRecognizer.modelDirectory, isCommonWord: @escaping @Sendable (String) async -> Bool = { _ in false }) {
+        self.directory = directory
+        self.isCommonWord = isCommonWord
+    }
 
     public func prepare(progress: @escaping @Sendable (Double) -> Void) async throws {
         guard manager == nil else { return }
@@ -39,11 +44,11 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
         let ctcModels = try await ctcModels()
         let terms = entries.map { CustomVocabularyTerm(text: $0.word, aliases: $0.heardAs.isEmpty ? nil : $0.heardAs) }
         // FluidAudio's defaults favour recall, and its rescue pass swaps in a term at 30% spelling similarity, so a learned
-        // word replaced unrelated short words. In dictation a wrong swap costs more than a miss, so: its dictation
-        // thresholds, and no rescue pass.
+        // word replaced unrelated short words. In dictation a wrong swap costs more than a miss, so: no rescue pass, its
+        // dictation similarity, and under half its default weight. With no weight at all, known names were mostly missed.
         let session = try await VocabularyBoostingSession(
             vocabulary: CustomVocabularyContext(terms: terms), ctcModels: ctcModels,
-            config: .init(spotterRescueEnabled: false), thresholds: .init(cbw: 0, minSimilarity: 0.7))
+            config: .init(spotterRescueEnabled: false), thresholds: .init(cbw: 2, minSimilarity: 0.7))
         if version == vocabularyVersion { boosting = session }  // a newer list arrived while this one was building
     }
 
@@ -65,8 +70,41 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
     func dictation(_ samples: [Float]) async throws -> (String, [TokenTiming]) {
         let (result, audio) = try await decode(samples)
         let timings = result.tokenTimings ?? []
-        let rescored = await boosting?.rescore(text: result.text, tokenTimings: timings, audioSamples: audio)
-        return (rescored?.text ?? result.text, timings)
+        guard let rescored = await boosting?.rescore(text: result.text, tokenTimings: timings, audioSamples: audio),
+              rescored.wasModified else { return (result.text, timings) }
+        return (await Self.keepingCommonWords(of: result.text, in: rescored.text, isCommonWord: isCommonWord), timings)
+    }
+
+    /// `boosted` with every everyday word of `heard` that a vocabulary word took the place of put back: "code" stays "code" with
+    /// "Codex" in the vocabulary. A capitalised word may be a misheard name, so it stays replaced.
+    static func keepingCommonWords(
+        of heard: String, in boosted: String, isCommonWord: @Sendable (String) async -> Bool
+    ) async -> String {
+        let a = heard.split(separator: " "), b = boosted.split(separator: " ")
+        var removed: Set<Int> = [], inserted: Set<Int> = []
+        for change in b.difference(from: a) {
+            switch change {
+            case .remove(let i, _, _): removed.insert(i)
+            case .insert(let j, _, _): inserted.insert(j)
+            }
+        }
+        var out: [Substring] = [], i = 0, j = 0
+        while i < a.count || j < b.count {
+            let from = (i, j)
+            while removed.contains(i) { i += 1 }
+            while inserted.contains(j) { j += 1 }
+            if (i, j) == from {
+                out.append(b[j])
+                (i, j) = (i + 1, j + 1)
+                continue
+            }
+            let word = i - from.0 == 1 ? a[from.0].trimmingCharacters(in: .punctuationCharacters) : ""
+            // The same word with the vocabulary's capitals ("linear" to "Linear") is what the user added it for.
+            let isSame = b[from.1..<j].joined(separator: " ").trimmingCharacters(in: .punctuationCharacters).lowercased() == word
+            let isCommon = if word.isEmpty || word != word.lowercased() || isSame { false } else { await isCommonWord(word) }
+            out += isCommon ? a[from.0..<i] : b[from.1..<j]
+        }
+        return out.joined(separator: " ")
     }
 
     /// The model's own words, before boosting, and the audio it was given.

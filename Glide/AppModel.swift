@@ -115,7 +115,7 @@ final class AppModel {
     @ObservationIgnored private let recorder = AudioRecorder()
     /// Whether a key press may start the microphone itself, without waiting for a busy main thread.
     @ObservationIgnored private let armed = OSAllocatedUnfairLock(initialState: false)
-    @ObservationIgnored let recognizer = SpeechRecognizer()
+    @ObservationIgnored let recognizer = SpeechRecognizer(isCommonWord: { await AppModel.isCommonWord($0) })
     /// What cleans now, and which model it is. While another one is picked and gets ready, this one carries on.
     @ObservationIgnored private lazy var cleaner = (model: cleanupModel, actor: Cleaner(cleanupModel))
     @ObservationIgnored private var cleanupLoad: Task<Void, Never>?
