@@ -6,6 +6,8 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var time: Date
     /// Bundle identifier of the app the text went into.
     public var app: String?
+    /// Nil on earlier records and when the default prompt was used.
+    public var style: WritingStyle?
     /// Exactly what the recognizer returned.
     public var rawTranscript: String
     /// After the rules layer; what was pasted.

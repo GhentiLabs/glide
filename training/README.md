@@ -1,7 +1,8 @@
 # Glide training
 
-Dev-time Python for the two models Glide ships: the recognizer (Fluid Speech Pro, a Parakeet TDT 0.6B v3 fine-tune, NeMo) and the
-cleanup model (Qwen3.5-0.8B, TRL). The app itself stays Swift with Core ML.
+This folder covers model development and export. The [on-device training pipeline](../README.md#personal-training)
+runs in Swift in GlideKit. It uses Fluid Speech Pro for dictation and supports both the Gemma and Qwen Tern models.
+The original training runs below predate Tern.
 
 Only public or synthetic data is used here. The user's own dictations never leave the Mac.
 

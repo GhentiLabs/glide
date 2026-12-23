@@ -6,6 +6,9 @@ import Tokenizers
 final class TernEngine: CleanupDecoder {
     static let K = 16, maxTokens = 512
     static let eos: Set<Int32> = [1, 106, 50]
+    static let adapterName = "personal-head.json"
+    var adapter = TernAdapter()
+    var collect: ((Int, Int32, [Float]) -> Void)?
     let tokenizer: any Tokenizer
     private let tokensTable: Data
     private let layerTable: Data
@@ -35,6 +38,8 @@ final class TernEngine: CleanupDecoder {
         states = blocks.prefix(3).map { $0.makeState() }
         heads = Array(models.suffix(2))
         _ = try run(opening, at: 0, cacheOnly: true)
+        if let data = try? Data(contentsOf: directory.appendingPathComponent(Self.adapterName)),
+           let saved = try? JSONDecoder().decode(TernAdapter.self, from: data) { adapter = saved }
     }
 
     func promptIDs(_ text: String) throws -> [Int32] {
@@ -147,6 +152,16 @@ final class TernEngine: CleanupDecoder {
                 }
             }
             guard ids.allSatisfy({ 0 <= $0 && $0 < 262144 }) else { throw Invalid.output("indices") }
+            if collect != nil || !adapter.decisions.isEmpty {
+                let stride = x.strides[0].intValue
+                x.withUnsafeBufferPointer(ofType: Float16.self) { values in
+                    for row in ids.indices where collect != nil || adapter.decisions[ids[row]] != nil {
+                        let hidden = values[(row * stride)..<(row * stride + 1536)].map(Float.init)
+                        collect?(positions[row], ids[row], hidden)
+                        ids[row] = adapter.predict(ids[row], hidden: hidden)
+                    }
+                }
+            }
             return ids
         }
     }

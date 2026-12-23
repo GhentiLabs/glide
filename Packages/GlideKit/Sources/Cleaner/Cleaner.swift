@@ -17,22 +17,21 @@ public actor Cleaner {
     var learning = false
     let directory: URL
     private let hub: HubModel
-    private let trains: Bool
     /// Installed models that can clean until this one has loaded. Someone updating has the one Tern replaced.
     private let standIns: [URL]
 
     /// The model Glide used before Tern, which can hold changes learned from the user's corrections.
     public init(directory: URL = Cleaner.modelDirectory) {
-        self.init(hub: CleanupModel.model, directory: directory, trains: true, standIns: [])
+        self.init(hub: CleanupModel.model, directory: directory, standIns: [])
     }
 
     public init(_ model: TernModel) {
-        self.init(hub: model.hub, directory: model.directory, trains: model.trains,
+        self.init(hub: model.hub, directory: model.directory,
                   standIns: TernModel.allCases.filter { $0 != model }.map(\.directory) + [Self.modelDirectory])
     }
 
-    init(hub: HubModel, directory: URL, trains: Bool, standIns: [URL]) {
-        (self.hub, self.directory, self.trains, self.standIns) = (hub, directory, trains, standIns)
+    init(hub: HubModel, directory: URL, standIns: [URL]) {
+        (self.hub, self.directory, self.standIns) = (hub, directory, standIns)
     }
 
     /// False until a model has loaded; text passes through unchanged until then.
@@ -59,6 +58,15 @@ public actor Cleaner {
         isReady = true
     }
 
+    public func clearAdapters() throws {
+        for model in TernModel.allCases {
+            let url = model.directory.appendingPathComponent(model == .small ? "personal" : TernEngine.adapterName)
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        }
+        engine = nil
+        isReady = false
+    }
+
     public struct NoRoom: Error { public let needed: Int64 }
 
     private static func engine(in directory: URL, isolation: isolated (any Actor)? = #isolation) async throws -> any CleanupDecoder {
@@ -76,23 +84,27 @@ public actor Cleaner {
 
     /// The transcripts among `texts` short enough to clean whole, so training can learn from them. None until the model has loaded.
     public func fitting(_ texts: [String]) -> Set<String> {
-        guard trains, let engine else { return [] }
+        guard isReady, let engine else { return [] }
         return Set(texts.filter { (try? engine.fits($0)) == true })
     }
 
     /// `text` cleaned up, or `text` as it is. A dictation too long for the model's cache is cleaned a few sentences at a time.
-    public func clean(_ text: String) async -> String {
-        let chunks = engine.map { engine in Self.chunks(text, fitting: { (try? engine.fits($0)) == true }) } ?? [text]
-        return chunks.compactMap { chunk -> String? in
-            let input = Self.removingHesitations(chunk)
-            guard !input.isEmpty else { return nil }
-            guard let engine, Self.hasWords(input), let output = try? engine.generate(chunk),
-                  Self.accepts(output, for: chunk) else { return input }
-            // Do not let the model erase a literal example the speaker was discussing.
-            let cleaned = Self.removingHesitations(output)
-            if cleaned.isEmpty || input.matches(of: Self.hesitation).count > cleaned.matches(of: Self.hesitation).count { return input }
-            return cleaned
+    public func clean(_ text: String, style: WritingStyle = .natural) async -> String {
+        let chunks = engine.map { engine in Self.chunks(text, fitting: { (try? engine.fits($0, style: style)) == true }) } ?? [text]
+        return chunks.compactMap { chunk in
+            Self.checked(try? self.engine?.generate(chunk, style: style), for: chunk)
         }.joined(separator: " ")
+    }
+
+    static func checked(_ generate: @autoclosure () throws -> String?, for chunk: String) rethrows -> String? {
+        let input = removingHesitations(chunk)
+        guard !input.isEmpty else { return nil }
+        guard hasWords(input), let output = try generate(), accepts(output, for: chunk), !output.contains("<style>"),
+              !output.contains("</style>") else { return input }
+        let cleaned = removingHesitations(output)
+        // Do not let the model erase a literal example the speaker was discussing.
+        if cleaned.isEmpty || input.matches(of: hesitation).count > cleaned.matches(of: hesitation).count { return input }
+        return cleaned
     }
 
     private static var hesitation: Regex<Substring> { /(?i)\b(?:uh+|um+|uhm+)\b/ }

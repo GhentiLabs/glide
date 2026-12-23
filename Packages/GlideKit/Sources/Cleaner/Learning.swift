@@ -1,8 +1,8 @@
 import Foundation
+import GlideCore
 import os
 
-/// Nightly personal tuning: a LoRA add-on trained on the user's own corrections, on this Mac only, then written into the
-/// Neural Engine packages.
+/// Nightly personal tuning on this Mac. Both model families use the same held-out gate.
 extension Cleaner {
     /// A transcript and the text the user kept for it.
     public struct Pair: Sendable {
@@ -12,7 +12,9 @@ extension Cleaner {
         public let id: UUID?
         /// Judges the add-on instead of teaching it.
         public let heldOut: Bool
-        public init(input: String, target: String, id: UUID? = nil, heldOut: Bool = false) {
+        public let corrected: Bool
+        public init(input: String, target: String, id: UUID? = nil, heldOut: Bool = false, corrected: Bool = true) {
+            self.corrected = corrected
             (self.input, self.target, self.id, self.heldOut) = (input, target, id, heldOut)
         }
     }
@@ -31,7 +33,8 @@ extension Cleaner {
         public let heldOutLossAfter: Float
         /// Training pairs whose loss stayed high while the rest fell: likely mistakes, or fixes that disagree with the rest.
         public let hardToLearn: [UUID]
-        public var kept: Bool { after < before }
+        public var validation: Validation?
+        public var kept: Bool { validation?.improved ?? (after < before) }
     }
 
     /// Why a run ended without a result.
@@ -40,6 +43,9 @@ extension Cleaner {
         case unplugged
         /// macOS wanted the Mac for something else.
         case macNeeded
+        case noSpeaker
+        case dataChanged
+        case disabled
         case failed
     }
 
@@ -60,7 +66,7 @@ extension Cleaner {
     /// Trains a fresh add-on on `pairs` and keeps it only if it beats the current model on held-out pairs, so a bad
     /// night changes nothing. Ends early once `shouldStop` gives a reason.
     public func learn(from pairs: [Pair], shouldStop: @escaping @Sendable () -> Stop?) async -> Result<Report, Stop> {
-        guard isReady, let engine = engine as? NeuralEngine, !learning else { return .failure(.failed) }
+        guard isReady, let engine, !learning else { return .failure(.failed) }
         learning = true
         defer { learning = false }
         let train = pairs.filter { !$0.heldOut }, heldOut = pairs.filter(\.heldOut)
@@ -68,7 +74,16 @@ extension Cleaner {
         defer { try? FileManager.default.removeItem(at: staging) }
         let checkStop: @Sendable () throws -> Void = { if let reason = shouldStop() { throw reason } }
         do {
-            let before = try Self.edits(heldOut, engine, checkStop: checkStop)
+            if let tern = engine as? TernEngine {
+                return .success(try await learnTern(tern, train: train, heldOut: heldOut, checkStop: checkStop))
+            }
+            guard let engine = engine as? NeuralEngine else { throw Stop.failed }
+            var baseline: [Int] = []
+            for pair in heldOut {
+                try checkStop()
+                baseline.append(try Self.errors(pair, engine))
+                await Task.yield()
+            }
             let tokenize = { (pair: Pair) in (prompt: try engine.promptIDs(pair.input), answer: engine.tokens(pair.target + "<|im_end|>")) }
             let examples = try train.map(tokenize), heldOutExamples = try heldOut.map(tokenize)
             let epochLosses: [Float], heldOutLoss: (before: Float, after: Float), hardToLearn: [UUID]
@@ -80,27 +95,35 @@ extension Cleaner {
                 let losses = try await trainer.train(on: examples, epochs: Self.epochs, learningRate: Self.learningRate, checkStop: checkStop)
                 epochLosses = losses.map { $0.reduce(0, +) / Float($0.count) }
                 heldOutLoss = (lossBefore, try trainer.loss(on: heldOutExamples, checkStop: checkStop))
+                guard epochLosses.allSatisfy(\.isFinite), heldOutLoss.before.isFinite, heldOutLoss.after.isFinite else { throw Stop.failed }
                 // Fixes that disagree with the rest are learned last, by rote, so their loss stays high after the first epoch.
                 // The first is left out: it is mostly loss from before any learning, and its order is random.
                 let settled = losses.count > 1 ? Array(losses.dropFirst()) : losses
                 let effort = train.indices.map { i in settled.reduce(0) { $0 + $1[i] } / Float(settled.count) }
-                hardToLearn = Self.outliers(zip(train, effort).map { ($0.id, $1) })
+                hardToLearn = Self.outliers(zip(train, effort).map { ($0.corrected ? $0.id : nil, $1) })
                 // A copy of the model (APFS clones it, so it costs no space until written) with the add-on in its bodies.
                 try? FileManager.default.removeItem(at: staging)
-                try FileManager.default.copyItem(at: directory, to: staging)
-                try FileManager.default.removeItem(at: staging.appendingPathComponent("compiled"))
+                try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                for body in ["body0.mlpackage", "body1.mlpackage"] {
+                    try FileManager.default.copyItem(at: directory.appendingPathComponent(body), to: staging.appendingPathComponent(body))
+                }
                 try trainer.write(to: staging)
             }
             try checkStop()
-            let tuned = try await NeuralEngine(directory: staging, head: engine.head)
-            let report = Report(trained: train.count, heldOut: heldOut.count, before: before, after: try Self.edits(heldOut, tuned, checkStop: checkStop),
+            let tuned = try await NeuralEngine(directory: directory, head: engine.head, training: staging)
+            var validation = Validation()
+            for (pair, before) in zip(heldOut, baseline) {
+                try checkStop()
+                validation.score(corrected: pair.corrected, before: before, after: try Self.errors(pair, tuned))
+                await Task.yield()
+            }
+            try checkStop()
+            let report = Report(trained: train.count, heldOut: heldOut.count, before: validation.before, after: validation.after,
                                 epochLosses: epochLosses, heldOutLossBefore: heldOutLoss.before, heldOutLossAfter: heldOutLoss.after,
-                                hardToLearn: hardToLearn)
+                                hardToLearn: hardToLearn, validation: validation)
             guard report.kept else { return .success(report) }
-            // Moved, not copied, so the next launch finds what Core ML already keeps for it. If the swap fails, that launch recompiles it.
-            let head = "compiled/head.mlmodelc"
-            try FileManager.default.moveItem(at: directory.appendingPathComponent(head), to: staging.appendingPathComponent(head))
-            _ = try FileManager.default.replaceItemAt(directory, withItemAt: staging)
+            // Leave the shipped weights and shared head intact for reset and rollback.
+            _ = try FileManager.default.replaceItemAt(directory.appendingPathComponent("personal"), withItemAt: staging)
             self.engine = tuned
             return .success(report)
         } catch let reason as Stop {
@@ -121,25 +144,17 @@ extension Cleaner {
         return losses.filter { $0.loss > bar }.compactMap(\.id)
     }
 
-    static func edits(_ pairs: [Pair], _ engine: NeuralEngine, checkStop: () throws -> Void) throws -> Int {
-        try pairs.reduce(0) { total, pair in
-            try checkStop()
-            let output = try engine.generate(pair.input)
-            return total + wordEdits(output.flatMap { accepts($0, for: pair.input) ? $0 : nil } ?? pair.input, pair.target)
-        }
+    static func errors(_ pair: Pair, _ engine: any CleanupDecoder) throws -> Int {
+        let text = try checked(engine.generate(pair.input), for: pair.input) ?? ""
+        return wordEditDistance(text.split(whereSeparator: \.isWhitespace).map(String.init),
+                                pair.target.split(whereSeparator: \.isWhitespace).map(String.init))
     }
+}
 
-    /// Edit distance over whitespace-split words, so punctuation and case count.
-    static func wordEdits(_ a: String, _ b: String) -> Int {
-        let a = a.split(whereSeparator: \.isWhitespace), b = b.split(whereSeparator: \.isWhitespace)
-        var row = Array(0...b.count)
-        for i in stride(from: 1, through: a.count, by: 1) {
-            var diagonal = row[0]
-            row[0] = i
-            for j in stride(from: 1, through: b.count, by: 1) {
-                (diagonal, row[j]) = (row[j], min(row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)))
-            }
-        }
-        return row[b.count]
+extension Cleaner.Report {
+    public init(trained: Int, validation: Validation) {
+        self.init(trained: trained, heldOut: validation.corrected + validation.untouched,
+                  before: validation.before, after: validation.after, epochLosses: [],
+                  heldOutLossBefore: 0, heldOutLossAfter: 0, hardToLearn: [], validation: validation)
     }
 }

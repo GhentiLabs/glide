@@ -4,7 +4,7 @@ import GlideCore
 import Learning
 import SwiftUI
 
-/// One run of the cleanup model's training. Counts only, never text, so it can sit in UserDefaults.
+/// One local training run. Counts only, never text, so it can sit in UserDefaults.
 struct TrainingRun: Codable, Identifiable {
     let start: Date
     let seconds: Double
@@ -12,7 +12,12 @@ struct TrainingRun: Codable, Identifiable {
     let report: Cleaner.Report?
     /// Why it stopped. Older runs didn't record it.
     var stop: Cleaner.Stop?
+    var model: String?
     var id: Date { start }
+    var title: String {
+        if model == "speech" { return "Speech" }
+        return model.flatMap(TernModel.init).map { "Tern " + $0.name } ?? "Cleanup"
+    }
 }
 
 /// How the cleanup model tunes itself to you: where and when it trains, on what, and whether each run helped.
@@ -23,47 +28,43 @@ struct TrainingView: View {
 
     var body: some View {
         let isMisspelled = { !AppModel.isCommonWord($0) }
-        let examples = Labeller.cleanupPairs(from: app.store.records, isMisspelled: isMisspelled).count
+        let speech = app.speechPairs.filter(\.corrected).count
+        let cleanup = Labeller.cleanupPairs(from: app.store.records, isMisspelled: isMisspelled).filter(\.corrected).count
         let waiting = app.store.records.filter { Labeller.doubt($0, isMisspelled: isMisspelled) != nil }.count
             + app.store.dictionary.filter { Labeller.doubt($0, isCommonWord: AppModel.isCommonWord) != nil }.count
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
                     PageHeading(title: "Training", subtitle: "Personalize dictation on this Mac.")
-                    if app.cleanupModel.trains { headline }
+                    headline
                 }
-                if app.cleanupModel.trains {
-                    facts(examples: examples)
-                } else {
-                    Text("Only Tern 0.8B trains on your corrections. You can pick it in Settings. Glide learns the words you teach it with every model.")
+                facts(speech: speech, cleanup: cleanup)
+                if speech == 0 || cleanup == 0 {
+                    Text("Each model needs at least \(Labeller.minimumCorrections) corrections, including one set aside for testing. Both need untouched examples. Speech also needs saved recordings.")
                         .font(.callout).foregroundStyle(Tokens.muted)
                 }
                 if waiting > 0 { ReviewCard(count: waiting) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
-                        if app.cleanupModel.trains {
-                            if let note = app.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
-                            Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
-                                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
-                                .popover(isPresented: $showSchedule, arrowEdge: .top) {
-                                    Text("Glide trains by itself on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days.")
-                                        .font(.callout).fixedSize(horizontal: false, vertical: true)
-                                        .frame(width: 260, alignment: .leading).padding(16)
-                                }
-                            Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
-                                .buttonStyle(GlideButton())
-                                .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
-                                .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
-                        }
+                        Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
+                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
+                            .popover(isPresented: $showSchedule, arrowEdge: .top) {
+                                Text("Glide checks each model on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days. It keeps a change only if it reduces errors on reserved corrections without making any untouched test worse.")
+                                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    .frame(width: 280, alignment: .leading).padding(16)
+                            }
+                        Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
+                            .buttonStyle(GlideButton())
+                            .disabled(!learn || app.isTraining || ((speech == 0 || app.modelProgress != nil) && (cleanup == 0 || !app.cleanupReady)))
+                            .help("Train eligible models on this Mac, even on battery.")
                     }
+                    if let note = app.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
                     if app.trainingRuns.isEmpty {
-                        EmptyNote(!app.cleanupModel.trains ? "No previous training runs." : examples == 0
-                            ? "Training starts after you fix punctuation, fillers or formatting in \(Labeller.minimumCorrections) dictations."
-                            : "Automatic training waits for idle time on external power.")
+                        EmptyNote("No previous training runs.")
                     } else {
-                        // Only the newest run is worth a row when it stopped; older ones share a line.
-                        let shown = app.trainingRuns.filter { $0.report != nil || $0.id == app.trainingRuns.first?.id }
+                        // Group older stops with no recorded cause.
+                        let shown = app.trainingRuns.filter { $0.report != nil || $0.stop != nil || $0.id == app.trainingRuns.first?.id }
                         let stopped = app.trainingRuns.count - shown.count
                         VStack(spacing: 0) {
                             ForEach(shown) { run in
@@ -106,14 +107,13 @@ struct TrainingView: View {
         .lineLimit(1)
     }
 
-    private func facts(examples: Int) -> some View {
+    private func facts(speech: Int, cleanup: Int) -> some View {
         let finished = app.trainingRuns.filter { $0.report != nil }
         let lastKept = app.trainingRuns.first { $0.report?.kept == true }
         let gain = lastKept?.report.map(\.gain)
         return HStack(spacing: 0) {
-            StatTile(title: "Your model", value: lastKept == nil ? "Base" : "Tuned",
-                     unit: lastKept.map { $0.start.formatted(.dateTime.month().day()) } ?? "")
-            StatTile(title: "Examples", value: examples.formatted(), unit: "ready")
+            StatTile(title: "Speech", value: speech.formatted(), unit: "corrections")
+            StatTile(title: "Tern " + app.cleanupModel.name, value: cleanup.formatted(), unit: "corrections")
             StatTile(title: "Runs kept", value: finished.filter { $0.report?.kept == true }.count.formatted(),
                      unit: "of \(finished.count)")
             StatTile(title: "Last gain", value: gain.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "–",
@@ -220,7 +220,9 @@ private struct RunCharts: View {
                         }
                     }
                 }
-                chart("Loss, last run") { LearningCurve(report: last) }
+                if !last.epochLosses.isEmpty {
+                    chart("Loss, last run") { LearningCurve(report: last) }
+                }
             }
             Divider()
             Text(last.diagnosis).font(.callout).foregroundStyle(.secondary)
@@ -275,6 +277,14 @@ private struct LearningCurve: View {
 extension Cleaner.Report {
     /// What the losses say about the run, worst problem first.
     var diagnosis: String {
+        if let validation {
+            if validation.regressions > 0 {
+                return "Glide kept the previous model. The candidate made \(validation.regressions) untouched dictations worse."
+            }
+            if after == before { return "The candidate tied the current model on reserved corrections. Nothing changed." }
+            if !kept { return "The candidate made more errors on reserved corrections. Nothing changed." }
+            return "Glide kept this change. It saved \(before - after) word edits on reserved corrections and passed the untouched checks."
+        }
         // shortcut: fixed thresholds from a handful of runs, retune once there are real nights to look at.
         guard let first = epochLosses.first, let last = epochLosses.last else { return "" }
         if last > first * 0.9 {
@@ -296,7 +306,7 @@ private struct RunRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(run.start.formatted(.dateTime.weekday(.wide).month().day().hour().minute()))
+                Text("\(run.title) · \(run.start.formatted(.dateTime.weekday(.wide).month().day().hour().minute()))")
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -321,10 +331,17 @@ private struct RunRow: View {
             let reason = switch run.stop {
             case .unplugged: "The Mac left external power"
             case .macNeeded: "macOS needed the Mac"
+            case .noSpeaker: "Too few recordings matched the main voice"
+            case .dataChanged: "The training data changed"
+            case .disabled: "Learning was turned off"
             case .failed: "Training hit an error"
             case nil: "Stopped early or hit an error"
             }
             return "\(reason), so nothing changed. \(minutes)"
+        }
+        if let check = report.validation {
+            return "Trained on \(report.trained). Tested on \(check.corrected) corrections, \(check.before) → \(check.after) word edits. "
+                + "\(check.regressions) of \(check.untouched) untouched got worse. \(minutes)"
         }
         let loss = { (x: Float) in x.formatted(.number.precision(.fractionLength(2))) }
         return "Trained on \(report.trained), tested on \(report.heldOut). Fixes \(report.before) → \(report.after), "

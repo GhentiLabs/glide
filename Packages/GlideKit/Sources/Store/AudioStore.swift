@@ -26,6 +26,20 @@ public struct AudioStore: Sendable {
         return try? AES.GCM.open(box, using: key, authenticating: aad(id))
     }
 
+    private var profileURL: URL { directory.appendingPathComponent("speech-profile.sealed") }
+    private var profileAAD: Data { Data("glide/local/speech-profile/v1".utf8) }
+
+    /// Acoustic features stay under the recording key and are deleted with the recordings.
+    public func saveProfile(_ data: Data) throws {
+        let box = try AES.GCM.seal(data, using: key, authenticating: profileAAD)
+        try box.combined!.write(to: profileURL, options: .atomic)
+    }
+
+    public func loadProfile() -> Data? {
+        guard let data = try? Data(contentsOf: profileURL), let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
+        return try? AES.GCM.open(box, using: key, authenticating: profileAAD)
+    }
+
     public func has(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: url(id).path) }
 
     public func remove(_ id: UUID) { try? FileManager.default.removeItem(at: url(id)) }

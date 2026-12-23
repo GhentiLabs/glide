@@ -81,6 +81,14 @@ import Testing
         #expect(pairs.count == 5)
     }
 
+    @Test func appStyleNeverBecomesTheGlobalPreference() {
+        var other = restored("yesterday", at: 100)
+        other.style = .formal
+        let pairs = Labeller.cleanupPairs(from: corrections(5) + [other], isMisspelled: { _ in false })
+        #expect(pairs.count == 5)
+        #expect(!pairs.contains { $0.id == other.id })
+    }
+
     @Test func aMixedFixTeachesOnlyItsCleanup() {
         // The filler and full stop are the cleanup model's job; the changed name isn't, so it goes back to what was pasted.
         let mixed = record("so um tell dana the build is green", pasted: "So um tell Dana the build is green",
