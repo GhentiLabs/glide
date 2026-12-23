@@ -121,6 +121,34 @@ nearby text the target ignores.
 this change. Qwen3.5 0.8B and 2B train on the same pairs, and the 0.8B ships unless the 2B is clearly better at the styles. A later pass is
 66k pairs, 45k of them fresh, at a lower learning rate (about $1.60 on one RTX PRO 6000). The 2B has not been trained yet.
 
+## Gemma 4 E2B cleanup experiment on Apple silicon
+
+Use the public and synthetic Parquet files from a previous `build_cleanup.py` run. The data builder needs PyArrow and
+num2words. The adapter and evaluation scripts use mlx-lm 0.32.2 with a local copy of
+[Gemma 4 E2B IT 4-bit](https://huggingface.co/mlx-community/gemma-4-e2b-it-4bit). Run from the repository root, using
+fresh output directories.
+
+```sh
+python training/cleanup/harden.py "$PREVIOUS_DATA" build/pairs
+python training/cleanup/contrast.py build/pairs build/contrast
+python training/cleanup/gemma_fit.py "$GEMMA" build/pairs build/adapter --steps 500
+python training/cleanup/gemma_eval.py "$GEMMA" build/base-results
+python training/cleanup/gemma_eval.py "$GEMMA" build/tuned-results --adapter build/adapter
+python training/coreml/run_testset.py "$TERN" build/tern-challenge.jsonl --challenge
+```
+
+The builder filters overlapping inputs and conflicting labels, replaces the older teacher's prompt rewrites and adds
+controlled examples of numbers, names, restarts, deliberate repeats, unrelated screen text and other failures. Keep
+`testset.jsonl`, `breakset.jsonl` and `challenge.jsonl` out of training. Only the tune split of the break set is for
+failure analysis. The challenge score requires the reference wording after ignoring case and sentence punctuation.
+The separate corrective pass mixes replay examples with short requests under conflicting screens, deliberate
+repeats and dictated prompts whose constraints are present in the input. Keep using the original validation set.
+
+The local pilot updates rank-8 adapters in the last 16 layers on four pairs per step. It skips examples longer than
+256 tokens instead of cutting answers short. It uses the same non-thinking system prompt at training and evaluation,
+without the eight examples used for the earlier baseline. The MLX scores measure generation quality on the GPU.
+Check a converted model on the actual Neural Engine before making a release decision.
+
 ## First RunPod run (25 Nov 2026)
 
 One RTX PRO 6000 for about 6.5 h, $18. Teachers labelled 366k clips (885 h, a third of the training shards);

@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 TESTSET = Path(__file__).with_name("testset.jsonl")
+CHALLENGE = TESTSET.with_name("challenge.jsonl")
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
 # The plan's ship bar. Good text covers every case with nothing to fix.
@@ -124,7 +125,22 @@ def report(outputs: dict[str, dict], show: str | None = None) -> dict:
     return table
 
 
+def challenge_text(text: str) -> str:
+    """Strict wording with case and sentence punctuation ignored. Keep decimals and word boundaries."""
+    text = re.sub(r"(?<!\d)\.|\.(?!\d)|[,!?“”]", "", text.casefold().replace("’", "'"))
+    return " ".join(text.split())
+
+
+def challenge_report(outputs):
+    cases = [json.loads(line) for line in CHALLENGE.read_text().splitlines()]
+    wrong = [c["id"] for c in cases if challenge_text(outputs[c["id"]]["output"]) != challenge_text(c["target"])]
+    print(f"Challenge matches {len(cases) - len(wrong)}/{len(cases)}. Mismatches:", *wrong)
+
+
 def selftest():
+    assert challenge_text("Paid $1.10.") != challenge_text("Paid $110.")
+    assert challenge_text("No, don't.") == challenge_text("no don’t")
+    assert challenge_text("no where") != challenge_text("nowhere")
     assert words("It's 25% at 9:30, $40.") == "it's twenty five percent at nine thirty forty dollars".split()
     assert words("Version 2.5 has 1,200 users") == ["version", "2.5", "has", "1,200", "users"]
     assert words("at 3 p.m. OK") == ["at", "three", "pm", "okay"]
