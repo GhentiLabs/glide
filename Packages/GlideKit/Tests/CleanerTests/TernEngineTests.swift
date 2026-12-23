@@ -21,12 +21,22 @@ import Testing
         #expect(throws: TernEngine.Invalid.self) { try TernEngine.rows([0], in: Data(), width: 64) }
     }
 
-    @Test func separateTrainingState() async {
-        let tern = Cleaner.tern()
-        #expect(!tern.supportsPersonalTraining)
-        #expect(Cleaner().supportsPersonalTraining)
-        #expect(await tern.fitting(["example"]).isEmpty)
-        #expect(await tern.clean("um keep this") == "keep this")
+    /// The folder of the model before Tern can hold what it learned from someone's corrections, so nothing may download over it.
+    @Test func everyModelHasItsOwnFolder() {
+        #expect(Set(TernModel.allCases.map(\.directory) + [Cleaner.modelDirectory]).count == TernModel.allCases.count + 1)
+    }
+
+    /// A model only stands in for another when loading it won't mean compiling it first.
+    @Test func compiledOnlyWhenEveryPackageIs() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(!Cleaner.isCompiled(folder))
+        for path in ["head0.mlpackage", "head1.mlpackage", "compiled/head0.mlmodelc"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        #expect(!Cleaner.isCompiled(folder))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("compiled/head1.mlmodelc"), withIntermediateDirectories: true)
+        #expect(Cleaner.isCompiled(folder))
     }
 
     /// Someone who updates has the old model and 3.9 GB still to download. Losing the connection must not cost them cleanup.
@@ -35,7 +45,7 @@ import Testing
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"])
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder.appendingPathExtension("partial")) }
-        let cleaner = Cleaner(ternDirectory: folder, previous: URL(fileURLWithPath: path))
+        let cleaner = Cleaner(hub: TernModel.compact.hub, directory: folder, trains: false, standIns: [URL(fileURLWithPath: path)])
         let update = Task { try await cleaner.prepare { _ in } }
         while await !cleaner.isLoaded { try await Task.sleep(for: .milliseconds(200)) }
         #expect(await cleaner.clean("can you send me the invoice tomorrow") == "Can you send me the invoice tomorrow?")

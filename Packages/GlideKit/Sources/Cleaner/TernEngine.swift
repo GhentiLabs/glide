@@ -15,12 +15,6 @@ final class TernEngine: CleanupDecoder {
     private let heads: [MLModel]
     private let opening: [Int32]
     var prefix: Int { opening.count }
-    private static let parts = ["project"] + (0..<7).map { "body\($0)" } + ["head0", "head1"]
-
-    /// True once a first load has compiled every part. Later loads take seconds.
-    static func isCompiled(in directory: URL) -> Bool {
-        parts.allSatisfy { FileManager.default.fileExists(atPath: directory.appendingPathComponent("compiled/\($0).mlmodelc").path) }
-    }
 
     init(directory: URL, isolation: isolated (any Actor)? = #isolation) async throws {
         let config = MLModelConfiguration()
@@ -32,7 +26,7 @@ final class TernEngine: CleanupDecoder {
         tokensTable = try Data(contentsOf: directory.appendingPathComponent("tokens.bin"), options: .alwaysMapped)
         layerTable = try Data(contentsOf: directory.appendingPathComponent("layers.bin"), options: .alwaysMapped)
         var models: [MLModel] = []
-        for name in Self.parts {
+        for name in ["project"] + (0..<7).map({ "body\($0)" }) + ["head0", "head1"] {
             let file = try await NeuralEngine.compiled(name, in: directory)
             models.append(try await MLModel.load(contentsOf: file, configuration: config))
         }

@@ -60,7 +60,7 @@ extension Cleaner {
     /// Trains a fresh add-on on `pairs` and keeps it only if it beats the current model on held-out pairs, so a bad
     /// night changes nothing. Ends early once `shouldStop` gives a reason.
     public func learn(from pairs: [Pair], shouldStop: @escaping @Sendable () -> Stop?) async -> Result<Report, Stop> {
-        guard let engine = engine as? NeuralEngine, !learning else { return .failure(.failed) }
+        guard isReady, let engine = engine as? NeuralEngine, !learning else { return .failure(.failed) }
         learning = true
         defer { learning = false }
         let train = pairs.filter { !$0.heldOut }, heldOut = pairs.filter(\.heldOut)

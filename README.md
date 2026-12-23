@@ -12,13 +12,18 @@ cd Packages/GlideKit && swift test          # module tests
 ./scripts/release.sh                        # notarized DMG + appcast, uploaded to a draft GitHub release
 ```
 
-## Tern E2B cleanup
+## Tern cleanup
 
-Glide uses [Tern E2B Compact](https://huggingface.co/Stelath/tern-e2b-compact-coreml) via `Cleaner.tern()`.
-The first download is 3.90 GB, over Wi-Fi only. The pinned revision has a separate directory under Application Support. An existing
-Qwen model and its personal adapter are left in place, and clean until Tern has loaded. Macs with 8 GB of memory stay on Qwen.
-Dictionary learning continues, but the Qwen-only nightly weight trainer is disabled on the Tern path. Use `Cleaner()` in AppModel
-to return to the previous model and trainer.
+Glide cleans dictations with one of the Tern v1.0 models, picked in Settings. `TernModel.swift` pins a revision and every file's hash.
+
+| Model | Download | Notes |
+| --- | --- | --- |
+| [Tern E2B Compact](https://huggingface.co/Stelath/tern-e2b-compact-coreml) | 3.90 GB | The default |
+| [Tern E2B](https://huggingface.co/Stelath/tern-e2b-coreml) | 6.14 GB | The fp16 export Compact is made from |
+| [Tern 0.8B](https://huggingface.co/Stelath/tern-0.8b-coreml) | 1.55 GB | The default on Macs with 8 GB of memory, and the only one that trains on corrections |
+
+Each downloads over Wi-Fi only, into its own directory under Application Support. A model that's already there cleans until the picked
+one has loaded. The model from before Tern, with anything it learned, is left in place.
 
 For a local integration test, set `GLIDE_TERN_DIRECTORY` to the downloaded model directory and run
 `TernEngineTests`. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
