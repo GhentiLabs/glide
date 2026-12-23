@@ -8,7 +8,7 @@ public final class AudioRecorder: @unchecked Sendable {
         commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
 
     /// Runs every start, stop and restart. Never the queue a device change is reported on: tearing the engine down there can deadlock.
-    private let control = DispatchQueue(label: "Glide microphone", qos: .userInitiated)
+    private let control = DispatchQueue(label: "Glide microphone", qos: .userInteractive)
     // The properties down to `lock` are used only on `control`.
     private let makeEngine: () -> AVAudioEngine
     /// Kept between recordings, since making one delays the start by a sixth of a second.
@@ -17,10 +17,14 @@ public final class AudioRecorder: @unchecked Sendable {
     private var chosenMicrophone: String?
     /// The device `engine` was told to use; nil follows the system default.
     private var device: AudioDeviceID?
+    /// The microphone as it was when `engine` was set up. Starting after it changed could raise an uncatchable exception.
+    private var setUpFor: Input?
+    /// Set while `engine` is set up, so starting it is all that's left to do.
     private var deviceChange: NSObjectProtocol?
 
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var pickedMicrophone: String?
     private var converter: AVAudioConverter?
     /// Called on the audio thread with the RMS of each buffer.
     public var onLevel: (@Sendable (Float) -> Void)?
@@ -39,7 +43,10 @@ public final class AudioRecorder: @unchecked Sendable {
     public static var isAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
     /// The microphone to record from, by Core Audio UID; nil follows the system default.
-    public var microphoneID: String?
+    public var microphoneID: String? {
+        get { lock.withLock { pickedMicrophone } }
+        set { lock.withLock { pickedMicrophone = newValue } }
+    }
 
     public var deviceName: String {
         (microphoneID.flatMap { AVCaptureDevice(uniqueID: $0) } ?? AVCaptureDevice.default(for: .audio))?.localizedName ?? "none"
@@ -65,33 +72,61 @@ public final class AudioRecorder: @unchecked Sendable {
         }
     }
 
-    public func start() throws {
-        let microphoneID = microphoneID
-        try control.sync {
-            lock.withLock {
-                samples.removeAll(keepingCapacity: true)
-                converter = nil
-            }
-            chosenMicrophone = microphoneID
-            // A kept engine can hold on to a format from before a device change and fail; the second try makes a new one.
-            do { try open() } catch { try open() }
-            recording = true
+    public func start() throws { try control.sync { try begin() } }
+
+    /// Starts without making the caller wait. Every start does nothing when it's already recording.
+    public func start(onFailure: @escaping @Sendable (any Error) -> Void) {
+        control.async { [self] in
+            do { try begin() } catch { onFailure(error) }
         }
+    }
+
+    /// Does the slow part of the next start now. The microphone stays off. Needs permission, or macOS asks for it.
+    public func prepare() {
+        control.async { [self] in
+            guard !recording else { return }
+            chosenMicrophone = microphoneID
+            try? setUp()
+        }
+    }
+
+    private func begin() throws {
+        guard !recording else { return }
+        lock.withLock {
+            samples.removeAll(keepingCapacity: true)
+            converter = nil
+        }
+        chosenMicrophone = microphoneID
+        // A kept engine can hold on to a format from before a device change and fail; the second try makes a new one.
+        do { try open() } catch { try open() }
+        recording = true
     }
 
     /// Stops and returns everything recorded since `start`.
     public func stop() -> [Float] {
         control.sync {
             recording = false
-            close()
+            engine?.stop()
         }
+        // Gets the next start ready, which the caller needn't wait for.
+        control.async { [self] in if !recording, deviceChange != nil { engine?.prepare() } }
         return lock.withLock { samples }
     }
 
-    /// Starts the chosen microphone, or the default one if it's gone.
     private func open() throws {
-        close()
+        try setUp()
+        do { try engine?.start() } catch {
+            discardEngine()
+            throw error
+        }
+    }
+
+    /// Everything but starting, for the chosen microphone, or the default one if it's gone. Does nothing if that's done.
+    private func setUp() throws {
         let chosen = chosenMicrophone.flatMap(Self.deviceID)
+        let current = Self.input(chosen)
+        if deviceChange != nil, chosen == device, current == setUpFor { return }
+        close()
         // An engine told to use one device can't go back to following the default.
         if chosen != device { discardEngine() }
         let engine = engine ?? makeEngine()
@@ -102,7 +137,7 @@ public final class AudioRecorder: @unchecked Sendable {
                 UInt32(MemoryLayout<AudioDeviceID>.size))
         }
         self.engine = engine
-        device = chosen
+        (device, setUpFor) = (chosen, current)
         do {
             guard AVAudioConverter(from: input.outputFormat(forBus: 0), to: Self.outFormat) != nil else {
                 throw CocoaError(.featureUnsupported)
@@ -113,7 +148,6 @@ public final class AudioRecorder: @unchecked Sendable {
             // nil takes the node's current format; a stale one, after AirPods change the input's rate, raises an uncatchable exception.
             input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in self?.consume(buffer) }
             engine.prepare()
-            try engine.start()
         } catch {
             discardEngine()
             throw error
@@ -137,12 +171,37 @@ public final class AudioRecorder: @unchecked Sendable {
 
     /// Carries on after a device change, which stops the engine. Choosing a device also reports a change, with the engine still running.
     private func reopen() {
-        guard recording, engine?.isRunning != true else { return }
+        guard engine?.isRunning != true else { return }
+        // The tap keeps the format it was installed with, so the next start sets everything up again.
+        guard recording else { return close() }
         discardEngine()
         do { try open() } catch {
             // The next microphone may not be ready yet, and a stopped engine reports no further changes.
             control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reopen() }
         }
+    }
+
+    private struct Input: Equatable {
+        var device: AudioDeviceID
+        var rate: Double
+        var channels: UInt32
+    }
+
+    /// The chosen microphone, or the default one, as Core Audio has it right now.
+    private static func input(_ chosen: AudioDeviceID?) -> Input? {
+        guard let device = chosen ?? read(kAudioHardwarePropertyDefaultInputDevice, of: AudioObjectID(kAudioObjectSystemObject), AudioDeviceID(0)),
+            let format = read(kAudioDevicePropertyStreamFormat, of: device, scope: kAudioDevicePropertyScopeInput, AudioStreamBasicDescription())
+        else { return nil }
+        return Input(device: device, rate: format.mSampleRate, channels: format.mChannelsPerFrame)
+    }
+
+    private static func read<Value: BitwiseCopyable>(
+        _ selector: AudioObjectPropertySelector, of object: AudioObjectID, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ empty: Value
+    ) -> Value? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var value = empty
+        var size = UInt32(MemoryLayout<Value>.size)
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : nil
     }
 
     private static func deviceID(forUID uid: String) -> AudioDeviceID? {

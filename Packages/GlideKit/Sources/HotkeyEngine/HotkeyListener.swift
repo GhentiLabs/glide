@@ -15,6 +15,7 @@ public final class HotkeyListener: @unchecked Sendable {
     private static let globeKeyCode: Int64 = 179
     private static let returnKeyCodes: Set<Int64> = [36, 76]  // Return and keypad Enter
 
+    private let onStart: @Sendable () -> Void
     private let onAction: @Sendable (HotkeyGesture.Action) -> Void
     private let onPasteLast: @Sendable () -> Void
     private let lock = NSLock()
@@ -33,9 +34,11 @@ public final class HotkeyListener: @unchecked Sendable {
     /// Return presses seen so far, from any app. The edit tracker watches it to tell a sent message from a new line.
     public var returnCount: Int { lock.withLock { returns } }
 
-    /// Both callbacks run on the main queue.
-    public init(shortcuts: Shortcuts = .init(), onAction: @escaping @Sendable (HotkeyGesture.Action) -> Void, onPasteLast: @escaping @Sendable () -> Void) {
+    /// `onStart` runs at once on the tap's own thread, before `.start` reaches `onAction`, and must not block: every key waits for it.
+    /// The other callbacks run on the main queue.
+    public init(shortcuts: Shortcuts = .init(), onStart: @escaping @Sendable () -> Void = {}, onAction: @escaping @Sendable (HotkeyGesture.Action) -> Void, onPasteLast: @escaping @Sendable () -> Void) {
         self.shortcuts = shortcuts
+        self.onStart = onStart
         self.onAction = onAction
         self.onPasteLast = onPasteLast
     }
@@ -155,6 +158,7 @@ public final class HotkeyListener: @unchecked Sendable {
                 return false
             }
         }
+        if actions.contains(.start) { onStart() }
         if !actions.isEmpty {
             DispatchQueue.main.async { [onAction, actions] in actions.forEach(onAction) }
         }

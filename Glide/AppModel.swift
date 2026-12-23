@@ -102,6 +102,8 @@ final class AppModel {
 
     @ObservationIgnored private lazy var barPanel = BarPanel(model: bar)
     @ObservationIgnored private let recorder = AudioRecorder()
+    /// Whether a key press may start the microphone itself, without waiting for a busy main thread.
+    @ObservationIgnored private let armed = OSAllocatedUnfairLock(initialState: false)
     @ObservationIgnored let recognizer = SpeechRecognizer()
     /// What cleans now, and which model it is. While another one is picked and gets ready, this one carries on.
     @ObservationIgnored private lazy var cleaner = (model: cleanupModel, actor: Cleaner(cleanupModel))
@@ -184,6 +186,7 @@ final class AppModel {
                 Task { @MainActor in if self?.modelProgress != nil { self?.modelProgress = fraction } }
             }
             modelProgress = nil
+            arm()
             transcribeWaitingMeetings()
             Task { await relabel() }
         } catch {
@@ -313,6 +316,7 @@ final class AppModel {
         }
         let listener = HotkeyListener(
             shortcuts: shortcuts,
+            onStart: { [recorder, armed] in if armed.withLock({ $0 }) { recorder.start { _ in } } },  // `handle` tries again and reports
             onAction: { [weak self] action in MainActor.assumeIsolated { self?.handle(action) } },
             onPasteLast: { [weak self] in MainActor.assumeIsolated { self?.pasteLast() } })
         while (try? listener.start()) == nil {
@@ -334,7 +338,14 @@ final class AppModel {
                 _ = await guide.guide(.microphone) { AudioRecorder.isAuthorized }
                 hasMicrophone = AudioRecorder.isAuthorized
             }
+            arm()
         }
+    }
+
+    private func arm() {
+        guard modelProgress == nil, AudioRecorder.isAuthorized else { return }
+        recorder.prepare()
+        armed.withLock { $0 = true }
     }
 
     func guideAccessibility() {
@@ -401,24 +412,20 @@ final class AppModel {
             }
             guard AudioRecorder.isAuthorized else {
                 log.error("microphone not authorized")
+                _ = recorder.stop()
                 return show(.error(.microphoneDenied))
             }
+            recording = true
+            bar.resetLevel()
+            show(.recording(handsFree: false))
+            // Usually on since the key press.
+            recorder.start { [weak self] error in Task { @MainActor in self?.microphoneFailed(error) } }
             frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
             tracking?.cancel()
             snapshot = listenOnly ? nil : Task.detached { FieldContext.snapshot() }
             play(.start)
             if UserDefaults.standard.object(forKey: "duckAudio") as? Bool ?? true { Ducker.duck() }
-            do {
-                try recorder.start()
-                recording = true
-                bar.resetLevel()
-                show(.recording(handsFree: false))
-                log.notice("recording from \(self.recorder.deviceName, privacy: .public)")
-            } catch {
-                Ducker.restore()
-                log.error("microphone failed: \(error.localizedDescription, privacy: .public)")
-                show(.error(.microphoneDenied))
-            }
+            log.notice("recording from \(self.recorder.deviceName, privacy: .public)")
         case .latchHandsFree:
             if recording {
                 show(.recording(handsFree: true))
@@ -440,6 +447,15 @@ final class AppModel {
             play(.stop)
             Task { await finish(samples, released: .now) }
         }
+    }
+
+    private func microphoneFailed(_ error: any Error) {
+        log.error("microphone failed: \(error.localizedDescription, privacy: .public)")
+        guard recording else { return }
+        _ = recorder.stop()
+        recording = false
+        Ducker.restore()
+        show(.error(.microphoneDenied))
     }
 
     private func finish(_ samples: [Float], released: ContinuousClock.Instant) async {
