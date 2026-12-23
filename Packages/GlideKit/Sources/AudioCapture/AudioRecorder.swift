@@ -47,7 +47,22 @@ public final class AudioRecorder: @unchecked Sendable {
 
     public static var microphones: [Microphone] {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified)
-            .devices.map { Microphone(id: $0.uniqueID, name: $0.localizedName) }
+            .devices.filter { !$0.localizedName.hasPrefix("CADefaultDeviceAggregate") }  // what an app recording the default device makes for itself
+            .map { Microphone(id: $0.uniqueID, name: $0.localizedName, transport: UInt32(bitPattern: $0.transportType)) }
+    }
+
+    /// The one macOS has picked in Sound settings.
+    public static var defaultName: String? { AVCaptureDevice.default(for: .audio)?.localizedName }
+
+    /// A microphone was connected or disconnected.
+    public static var changes: AsyncStream<Void> {
+        AsyncStream { stream in
+            let tokens = [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification].map {
+                NotificationCenter.default.addObserver(forName: $0, object: nil, queue: nil) { _ in stream.yield() }
+            }
+            nonisolated(unsafe) let observers = tokens
+            stream.onTermination = { _ in observers.forEach(NotificationCenter.default.removeObserver) }
+        }
     }
 
     public func start() throws {
@@ -177,4 +192,6 @@ public struct Microphone: Identifiable, Hashable, Sendable {
     /// Core Audio device UID.
     public let id: String
     public let name: String
+    /// How it connects: one of Core Audio's kAudioDeviceTransportType values.
+    public let transport: UInt32
 }

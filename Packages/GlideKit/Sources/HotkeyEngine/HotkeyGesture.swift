@@ -70,6 +70,30 @@ public struct HotkeyGesture: Sendable {
         }
     }
 
+    /// A shortcut of its own for hands-free: starts it, keeps a held recording going, or ends it.
+    public mutating func toggleHandsFree(at t: TimeInterval) -> [Action] {
+        switch phase {
+        case .idle:
+            phase = .handsFree(since: t)
+            return [.start, .latchHandsFree]
+        case .holding:
+            phase = .handsFree(since: t)
+            return [.latchHandsFree]
+        case .handsFree(let since):
+            phase = .idle
+            return [t - since < Self.accidentalCancelWindow ? .cancel : .submit]
+        case .awaitingRelease:
+            return []
+        }
+    }
+
+    /// The held key turned out to be part of another shortcut.
+    public mutating func interrupt() -> Action? {
+        guard case .holding = phase else { return nil }
+        phase = .idle
+        return .cancel
+    }
+
     /// Returns `.cancel` when Escape should be consumed.
     public mutating func escape() -> Action? {
         guard isRecording else { return nil }

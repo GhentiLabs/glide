@@ -30,12 +30,12 @@ Dictation that learns you, on your Mac. Corrections update a personal dictionary
 ## Operating Context
 
 - A small bar floats at a screen edge at all times and becomes a live waveform while recording. It must never take keyboard focus from the app being typed in.
-- A main window holds history, the dictionary and what Glide has learned. Settings is a page in it, with every setting on one scroll. The account sits bottom left of the sidebar.
+- A main window holds history, the dictionary and what Glide has learned. Settings is a page in it, in three tabs, with the cleanup model, microphone and shortcuts first. The account sits bottom left of the sidebar.
 - First run needs Microphone and Accessibility permission and a roughly 650 MB model download.
 
 ## Capabilities and Constraints
 
-- Push-to-talk on a global hotkey; double-tap latches hands-free; Escape cancels.
+- Push-to-talk on a global hotkey, fn unless the user picks another; double-tap latches hands-free; Escape cancels. Every shortcut can be changed.
 - Reads the focused text field through Accessibility for context; never reads or dictates into password fields.
 - Inserts by simulated paste and restores the clipboard.
 - Watches the field after insertion and stores the whole word-level diff of every edit, however large (confirmed). Each changed span is labelled on its own, by listening to the recording again when one is kept; only misheard spans train the recognizer.
