@@ -68,12 +68,18 @@ extension AppModel {
     /// Fills `live` every two seconds.
     private func transcribeLive(_ record: Meeting, _ recorder: MeetingRecorder) async {
         live = nil
-        var mic = LiveWords(), call = LiveWords()
+        var mic = LiveWords(), call = LiveWords(), echo = EchoRemover()
         while meeting?.meeting.id == record.id {
             try? await Task.sleep(for: .seconds(2))
             // The model is still loading: what's said meanwhile is read once it has.
             if modelProgress != nil, !modelFailed { continue }
-            let sound = recorder.take()
+            var sound = recorder.take()
+            if record.title == nil {
+                (sound.mic, echo) = await Task.detached { [sound, echo] in
+                    var echo = echo
+                    return (echo.clean(mic: sound.mic, call: sound.call), echo)
+                }.value
+            }
             do {
                 try await mic.hear(sound.mic) { try await recognizer.words(in: $0) }
                 try await call.hear(sound.call) { try await recognizer.words(in: $0) }
@@ -185,7 +191,15 @@ extension AppModel {
         let named = Set(talking.map(\.speaker)).subtracting([""]).count
         do {
             if record.title == nil {
-                let mic = track(MeetingRecorder.micFile, of: record.id), call = track(MeetingRecorder.callFile, of: record.id)
+                var mic = track(MeetingRecorder.micFile, of: record.id)
+                let call = track(MeetingRecorder.callFile, of: record.id)
+                if let whole = mic, let call {
+                    do {
+                        mic = try await Task.detached { try MeetingAudio.removeEcho(from: whole, of: call) }.value
+                    } catch {
+                        log.error("couldn't remove the call from the microphone: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
                 let you = if let mic { try await recognizer.words(in: mic) } else { [Meeting.Word]() }
                 let others = if let call { try await recognizer.words(in: call) } else { [Meeting.Word]() }
                 if others.isEmpty, let mic, !you.isEmpty {

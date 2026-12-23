@@ -548,7 +548,7 @@ private struct MeetingControls: View {
     var body: some View {
         if let session = app.meeting {
             let paused = app.meetingPaused
-            TimelineView(.periodic(from: .now, by: paused ? 1 : 0.25)) { _ in
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
                 HStack(spacing: 12) {
                     Button { app.openMeetings() } label: {
                         HStack(spacing: 6) {
@@ -559,9 +559,9 @@ private struct MeetingControls: View {
                     }
                     .help("Open Meetings")
                     if !paused {
-                        input("mic.fill", "Microphone", session.recorder.microphoneLevel)
+                        LevelMeter(symbol: "mic.fill", name: "Microphone") { session.recorder.microphoneLevel }
                         if session.meeting.title == nil {
-                            input("speaker.wave.2.fill", "Mac audio", session.recorder.callLevel)
+                            LevelMeter(symbol: "speaker.wave.2.fill", name: "Mac audio") { session.recorder.callLevel }
                         }
                     }
                     Divider().frame(height: 16)
@@ -585,19 +585,76 @@ private struct MeetingControls: View {
             }
         }
     }
+}
 
-    private func input(_ symbol: String, _ name: String, _ level: Float) -> some View {
-        HStack(spacing: 2) {
+/// How loud an input is, as bars that move like the dictation bar's: the middle one follows the sound and the rest follow it outward.
+private struct LevelMeter: View {
+    let symbol: String, name: String
+    let level: () -> Float
+
+    var body: some View {
+        HStack(spacing: 5) {
             Image(systemName: symbol).font(.caption).foregroundStyle(.secondary)
-            ForEach(0..<5, id: \.self) { bar in
-                Capsule().fill(Float(bar) < level * 5 ? Color.green : Color.secondary.opacity(0.25))
-                    .frame(width: 3, height: CGFloat(5 + bar * 3))
-            }
+            LevelBars(level: level).frame(width: 23, height: 18)
         }
-        .help(name + (level > 0 ? " · Sound detected" : " · No sound"))
+        .help(name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue("\(Int(level * 100)) percent")
+        .accessibilityValue("\(Int(level() * 100)) percent")
+    }
+}
+
+/// Core Animation moves the bars between readings, since SwiftUI redrawing the pill for every frame takes a fifth of a core for the whole call.
+private struct LevelBars: NSViewRepresentable {
+    let level: () -> Float
+
+    func makeNSView(context: Context) -> Bars { Bars() }
+    func updateNSView(_ bars: Bars, context: Context) { bars.level = level }
+
+    final class Bars: NSView {
+        var level: () -> Float = { 0 }
+        private static let step = 1.0 / 15
+        private let bars = (0..<5).map { _ in CALayer() }
+        /// The last three levels, eased, newest first.
+        private var recent = [0.0, 0, 0]
+        private var timer: Timer?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            timer?.invalidate()
+            guard window != nil else { return }
+            wantsLayer = true
+            for (i, bar) in bars.enumerated() where bar.superlayer == nil {
+                bar.frame = CGRect(x: Double(i) * 5, y: bounds.midY - 1.5, width: 3, height: 3)
+                bar.cornerRadius = 1.5
+                layer?.addSublayer(bar)
+            }
+            let timer = Timer(timeInterval: Self.step, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.move() } }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+
+        override func layout() {
+            super.layout()
+            for (i, bar) in bars.enumerated() { bar.position = CGPoint(x: Double(i) * 5 + 1.5, y: bounds.midY) }
+        }
+
+        private func move() {
+            let now = Double(level()), last = recent[0]
+            recent = [last + (now - last) * (1 - exp(-Self.step / (now > last ? Tokens.levelAttack : Tokens.levelRelease)))] + recent.prefix(2)
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(Self.step)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                for (i, bar) in bars.enumerated() {
+                    let away = abs(i - 2), loud = recent[away]
+                    bar.bounds.size.height = 3 + (bounds.height - 3) * loud * (1 - 0.18 * Double(away))
+                    bar.backgroundColor = NSColor(Tokens.tintGraphic).cgColor
+                    bar.opacity = Float(0.4 + 0.6 * min(1, loud * 2))
+                }
+            }
+            CATransaction.commit()
+        }
     }
 }
 

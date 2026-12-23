@@ -106,11 +106,11 @@ public struct Meeting: Codable, Identifiable, Sendable, Hashable {
         speakers = ["You"] + transcript(you: you, call: call, turns: turns).map { $0.isEmpty ? "Others" : $0 }
     }
 
-    /// The user's words without the call's, which the microphone also hears when they play from the speakers. A stretch goes
+    /// The user's words without the call's. The recording already has them taken out (`EchoRemover`), which needs a few seconds of
+    /// echo first and can leave a trace, so this catches what's left of a call that plays from the speakers. A stretch goes
     /// when it says what the call says at that moment, or the same four words in a row within three seconds, as the two tracks
     /// can drift apart on a busy Mac. Echo is transcribed less well, so up to two other words within it, or at either end, go
     /// too if the call was speaking then.
-    /// shortcut: works on words, so what the user says over the call can come out garbled; cancel the echo in the audio if that matters.
     static func withoutEcho(_ you: [Word], of call: [Word]) -> [Word] {
         let key = { (word: Word) in word.text.lowercased().filter { $0.isLetter || $0.isNumber } }
         let said = Dictionary(grouping: call, by: key).mapValues { $0.map(\.start) }
