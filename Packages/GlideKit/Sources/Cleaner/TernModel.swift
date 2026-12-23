@@ -10,6 +10,8 @@ public enum TernModel: String, CaseIterable, Sendable {
 
     /// The trainer only knows Qwen's layers.
     public var trains: Bool { self == .small }
+    public var isDownloaded: Bool { hub.isInstalled(at: directory) }
+    public var page: URL { URL(string: "https://huggingface.co/\(hub.repo)")! }
     public var downloadSize: Int64 { hub.files.reduce(0) { $0 + $1.size } }
 
     var directory: URL {

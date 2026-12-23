@@ -91,6 +91,8 @@ extension Tokens {
     public static let ink = Color(light: 0x2B2930, dark: 0xF1F1F4)
     public static let muted = Color(light: 0x6E6865, dark: 0xB0B0BA)
     public static let well = Color(light: 0xF6F4F1, dark: 0x2C2C32)
+    /// What sits on a well: the picked tab, a key.
+    public static let raised = Color(light: 0xFFFFFF, dark: 0x46464E)
     public static let rule = Color(light: 0xEAE6E0, dark: 0x38383F)
     public static let cardRadius: CGFloat = 16
     /// Page content stops widening here, so lines stay readable.

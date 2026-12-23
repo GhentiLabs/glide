@@ -49,10 +49,19 @@ final class AppModel {
     private(set) var hasAccessibility = AXIsProcessTrusted()
     private(set) var hasMicrophone = AudioRecorder.isAuthorized
     private(set) var microphones = AudioRecorder.microphones
+    private(set) var micTesting = false
     var paused = false {
         didSet {
             listener?.setPaused(paused)
             bar.paused = paused
+        }
+    }
+    private(set) var shortcuts = UserDefaults.standard.data(forKey: "shortcuts")
+        .flatMap { try? JSONDecoder().decode(Shortcuts.self, from: $0) } ?? Shortcuts() {
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(shortcuts), forKey: "shortcuts")
+            listener?.setShortcuts(shortcuts)
+            bar.hotkeyName = shortcuts.dictate.label
         }
     }
     var microphoneID: String {
@@ -76,10 +85,11 @@ final class AppModel {
     private(set) var isTraining = false
     /// Why the last Train Now did nothing.
     private(set) var trainingNote: String?
-    /// The cleanup model Settings has picked.
+    /// The cleanup model Glide starts with.
     /// shortcut: Macs with 8 GB start on the small one, as the others take 2.3 GB or more and haven't been tried on one. Drop this once they have.
-    private(set) var cleanupModel = UserDefaults.standard.string(forKey: "cleanupModel").flatMap(TernModel.init)
-        ?? (ProcessInfo.processInfo.physicalMemory > 8 << 30 ? .compact : .small)
+    static let standardCleanup: TernModel = ProcessInfo.processInfo.physicalMemory > 8 << 30 ? .compact : .small
+    /// The cleanup model Settings has picked.
+    private(set) var cleanupModel = UserDefaults.standard.string(forKey: "cleanupModel").flatMap(TernModel.init) ?? standardCleanup
     /// It has loaded, so it can clean and train.
     private(set) var cleanupReady = false
     /// How much of the cleanup model has downloaded, if it had to be.
@@ -102,7 +112,6 @@ final class AppModel {
     @ObservationIgnored private let guide = PermissionGuide()
     @ObservationIgnored private var listener: HotkeyListener?
     @ObservationIgnored private var recording = false
-    @ObservationIgnored private var micTesting = false
     @ObservationIgnored private var snapshot: Task<FieldSnapshot?, Never>?
     @ObservationIgnored private var frontApp: String?
     @ObservationIgnored private var lastTranscript: String?
@@ -131,7 +140,7 @@ final class AppModel {
         if !hasAccessibility { return "Needs Accessibility permission" }
         if modelFailed { return "Speech model failed to load" }
         if let modelProgress { return "Getting the speech model ready, \(Int(modelProgress * 100))%" }
-        return "Hold fn to dictate"
+        return "Hold \(shortcuts.dictate.label) to dictate"
     }
 
     func open(_ window: String) {
@@ -140,7 +149,8 @@ final class AppModel {
         openWindow(window)
     }
 
-    func openSettings() {
+    func openSettings(_ tab: SettingsView.Tab? = nil) {
+        if let tab { UserDefaults.standard.set(tab.rawValue, forKey: "settingsTab") }
         UserDefaults.standard.set("settings", forKey: "mainSection")
         open("main")
     }
@@ -148,6 +158,7 @@ final class AppModel {
     private func launch() async {
         Ducker.restore()  // undo a duck left by a crash
         barPanel.show()
+        bar.hotkeyName = shortcuts.dictate.label
         recorder.onLevel = { [bar] level in Task { @MainActor in bar.push(level: level) } }
         bar.onStop = { [weak self] in self?.endHandsFree(.submit) }
         bar.onCancel = { [weak self] in self?.endHandsFree(.cancel) }
@@ -301,11 +312,13 @@ final class AppModel {
                 actions: [.init("Open Settings", primary: true) { [weak self] in self?.guideAccessibility() }], duration: 20))
         }
         let listener = HotkeyListener(
+            shortcuts: shortcuts,
             onAction: { [weak self] action in MainActor.assumeIsolated { self?.handle(action) } },
             onPasteLast: { [weak self] in MainActor.assumeIsolated { self?.pasteLast() } })
         while (try? listener.start()) == nil {
             try? await Task.sleep(for: .seconds(1))
         }
+        listener.setShortcuts(shortcuts)
         listener.setPaused(paused)
         self.listener = listener
         hasAccessibility = true
@@ -331,6 +344,25 @@ final class AppModel {
     }
 
     func refreshMicrophones() { microphones = AudioRecorder.microphones }
+
+    // MARK: Shortcuts
+
+    /// Sends every key to `onPress` and nowhere else, until called with nil. False when Glide can't listen now.
+    @discardableResult func pickShortcut(_ onPress: (@MainActor (HotkeyListener.Press) -> Void)?) -> Bool {
+        guard let listener, onPress == nil || !recording else { return false }
+        if let onPress {
+            listener.pick { press in MainActor.assumeIsolated { onPress(press) } }
+        } else {
+            listener.pick(nil)
+        }
+        return true
+    }
+
+    func setShortcut(_ action: Shortcuts.Action, to shortcut: Shortcut) throws(Shortcuts.Problem) { try shortcuts.set(action, to: shortcut) }
+
+    func resetShortcut(_ action: Shortcuts.Action) { shortcuts.reset(action) }
+
+    // MARK: Microphone test
 
     func startMicTest() {
         guard !micTesting, !recording, AudioRecorder.isAuthorized else { return }
@@ -450,7 +482,7 @@ final class AppModel {
             skip(record.id, .passwordField)
             bar.show(Toast(
                 symbol: "lock", title: "Glide doesn't type into password fields",
-                message: "Your words are saved. Paste them yourself if you meant to.", keycap: "⌃ ⌘ V"))
+                message: "Your words are saved. Paste them yourself if you meant to.", keycap: shortcuts.pasteLast.label))
             return show(.idle)
         }
         // Never for a password field: that recording would hold the password.
@@ -465,7 +497,7 @@ final class AppModel {
             skip(record.id, .fieldUnreadable)
             bar.show(Toast(
                 symbol: "text.cursor", title: "No text field in focus",
-                message: "Your words are saved. Click where you want them and paste.", keycap: "⌃ ⌘ V", duration: 8))
+                message: "Your words are saved. Click where you want them and paste.", keycap: shortcuts.pasteLast.label, duration: 8))
             return show(.idle)
         }
         if field == nil { show(.completed) }
@@ -744,7 +776,7 @@ final class AppModel {
         UserDefaults.standard.set(true, forKey: "tipHandsFreeShown")
         bar.show(Toast(
             .tip, symbol: "hand.tap", title: "Double-tap to keep recording",
-            message: "Tap fn twice and Glide listens until you press it again.", keycap: "fn", duration: 9))
+            message: "Tap \(shortcuts.dictate.label) twice and Glide listens until you press it again.", keycap: shortcuts.dictate.label, duration: 9))
     }
 
     private func play(_ cue: Cues.Cue) {
@@ -783,11 +815,11 @@ final class AppModel {
                 message: modelFailed ? "It failed to load." : "It's still being set up.",
                 actions: modelFailed ? [.init("Try Again", primary: true) { [weak self] in self?.retryModel() }] : [])
         case .nothingHeard:
-            Toast(symbol: "waveform", title: "Nothing heard", message: "Hold fn while you speak, then let go.", duration: 4)
+            Toast(symbol: "waveform", title: "Nothing heard", message: "Hold \(shortcuts.dictate.label) while you speak, then let go.", duration: 4)
         case .recognitionFailed(let reason):
             Toast(symbol: "exclamationmark.triangle", title: "Couldn't transcribe that", message: reason)
         case .insertionFailed:
-            Toast(symbol: "text.cursor", title: "Couldn't insert the text", keycap: "⌃ ⌘ V")
+            Toast(symbol: "text.cursor", title: "Couldn't insert the text", keycap: shortcuts.pasteLast.label)
         }
     }
 

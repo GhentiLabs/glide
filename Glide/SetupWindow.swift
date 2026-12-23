@@ -1,4 +1,5 @@
 import GlideCore
+import HotkeyEngine
 import Overlay
 import SwiftUI
 
@@ -23,7 +24,7 @@ struct SetupWindow: View {
                 dismissWindow(id: "setup")
                 app.bar.show(Toast(
                     .tip, symbol: "waveform", title: "Glide lives here",
-                    message: "Hold fn in any app to dictate. Drag the bar to move it.", keycap: "fn", duration: 9))
+                    message: "Hold \(app.shortcuts.dictate.label) in any app to dictate. Drag the bar to move it.", keycap: app.shortcuts.dictate.label, duration: 9))
             }
             }
         }
@@ -285,20 +286,29 @@ private struct MicrophoneStep: View {
 }
 
 /// The last few seconds of microphone level, newest on the right.
-private struct LiveWave: View {
+struct LiveWave: View {
     let bar: BarModel
-    @State private var history = [Float](repeating: 0, count: 56)
+    /// Off, the bars rest.
+    let live: Bool
+    let height: CGFloat
+    @State private var history: [Float]
+
+    init(bar: BarModel, live: Bool = true, count: Int = 56, height: CGFloat = 108) {
+        (self.bar, self.live, self.height) = (bar, live, height)
+        _history = State(initialValue: [Float](repeating: 0, count: count))
+    }
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(history.indices, id: \.self) { i in
                 Capsule().fill(Tokens.tintGraphic.opacity(0.25 + 0.75 * Double(i) / Double(history.count - 1)))
-                    .frame(width: 4, height: 4 + 104 * CGFloat(history[i]))
+                    .frame(minWidth: 2, maxWidth: 4).frame(height: 4 + (height - 4) * CGFloat(history[i]))
             }
         }
-        .frame(height: 108)
+        .frame(height: height)
         .animation(.linear(duration: 0.05), value: history)
-        .task {
+        .task(id: live) {
+            guard live else { return history = history.map { _ in 0 } }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
                 history.removeFirst()
@@ -327,12 +337,12 @@ private struct HotkeyStep: View {
     var body: some View {
         StepPage(subtitle: "Hold it now and say anything. Double-tap to keep recording.") {
             Text("Hold")
-            Keycap("fn", size: 23)
+            Keycap(app.shortcuts.dictate.label, size: 23)
             Text("to dictate")
         } stage: {
             VStack(spacing: 16) {
-                FnKey(lit: lit)
-                StatusMark(text: heard ? "Glide heard your key" : lit ? "Listening" : "Waiting for fn", done: heard)
+                DictateKey(shortcut: app.shortcuts.dictate, lit: lit)
+                StatusMark(text: heard ? "Glide heard your key" : lit ? "Listening" : "Waiting for \(app.shortcuts.dictate.label)", done: heard)
             }
             .padding(.bottom, 48)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -343,9 +353,11 @@ private struct HotkeyStep: View {
         } footer: {
             Button("Nothing Happens?") { showHelp = true }
                 .popover(isPresented: $showHelp, arrowEdge: .top) {
-                    HelpNote(text: "macOS may be using fn itself. In Keyboard settings, set “Press fn key to” to “Do Nothing”, then try again.") {
-                        Button("Open Keyboard Settings") {
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+                    HelpNote(text: app.shortcuts.dictate != .fn ? "Another app may be using \(app.shortcuts.dictate.label). You can pick another shortcut in Settings." : "macOS may be using fn itself. In Keyboard settings, set “Press fn key to” to “Do Nothing”, then try again.") {
+                        if app.shortcuts.dictate == .fn {
+                            Button("Open Keyboard Settings") {
+                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+                            }
                         }
                     }
                 }
@@ -359,20 +371,23 @@ private struct HotkeyStep: View {
     }
 }
 
-/// The fn key as it looks on a Mac keyboard. It sinks and lights while held.
-private struct FnKey: View {
+/// The dictation key as it looks on a Mac keyboard. It sinks and lights while held.
+private struct DictateKey: View {
+    let shortcut: Shortcut
     let lit: Bool
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         ZStack {
-            Text("fn").font(.system(size: 19, weight: .medium, design: .rounded))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            Image(systemName: "globe").font(.system(size: 17, weight: .medium))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            Text(shortcut.label).font(.system(size: 19, weight: .medium, design: .rounded))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: shortcut == .fn ? .topTrailing : .center)
+            if shortcut == .fn {
+                Image(systemName: "globe").font(.system(size: 17, weight: .medium))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
         }
         .padding(12)
-        .frame(width: 88, height: 88)
+        .frame(minWidth: 88).frame(height: 88).fixedSize()
         // Dark ink on the lit key: white fails contrast on the Dark Mode tint.
         .foregroundStyle(lit ? AnyShapeStyle(Color(red: 0.16, green: 0.07, blue: 0.02)) : AnyShapeStyle(.primary))
         // Opaque fills: the cap covers its side as it sinks.
@@ -382,7 +397,7 @@ private struct FnKey: View {
         .background(shape.fill(Tokens.cardFill.mix(with: .black, by: 0.3)).offset(y: 5))
         .animation(Tokens.spring, value: lit)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lit ? "fn key, held" : "fn key")
+        .accessibilityLabel("\(shortcut.label) key" + (lit ? ", held" : ""))
     }
 }
 
@@ -468,7 +483,7 @@ private struct TryStep: View {
     private var worked: Bool { dictated > 0 && !text.isEmpty }
 
     var body: some View {
-        StepPage(title: "Say something", subtitle: "Click in the box, hold fn and speak.") {
+        StepPage(title: "Say something", subtitle: "Click in the box, hold \(app.shortcuts.dictate.label) and speak.") {
             TextField("Your words appear here", text: $text, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: 17)).lineSpacing(3)
                 .focused($focused)

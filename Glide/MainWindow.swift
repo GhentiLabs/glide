@@ -212,7 +212,7 @@ private struct PrivacyCard: View {
 
     var body: some View {
         Button {
-            if account.user == nil { app.open("ghenti") } else { app.openSettings() }
+            if account.user == nil { app.open("ghenti") } else { app.openSettings(.general) }
         } label: {
             HStack(spacing: 10) {
                 if let user = account.user {
@@ -274,7 +274,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("History") { SearchPill(query: $query, prompt: "Search dictations") }
                     if app.store.records.isEmpty {
-                        EmptyNote("Hold fn in any app and speak. What you say shows up here.")
+                        EmptyNote("Hold \(app.shortcuts.dictate.label) in any app and speak. What you say shows up here.")
                     } else if entries.isEmpty {
                         EmptyNote("Nothing matches “\(query)”.")
                     }
@@ -331,8 +331,8 @@ private struct Headline: View {
                 Spacer()
             } else {
                 Text("Hold")
-                Text("fn").font(Ghenti.font(20, .medium))
-                    .frame(width: 45, height: 39)
+                Text(app.shortcuts.dictate.label).font(Ghenti.font(20, .medium))
+                    .padding(.horizontal, 12).frame(minWidth: 45).frame(height: 39)
                     .background(LinearGradient(colors: [Tokens.tintGraphic.opacity(0.06), Tokens.tintGraphic.opacity(0.24)],
                                                startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 10))
                 if let lastApp = app.lastApp, let name = lastApp.localizedName {
@@ -394,10 +394,12 @@ private struct GettingStarted: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
+        let dictate = app.shortcuts.dictate.label
+        let paste = app.shortcuts.pasteLast.label
         let tasks: [(symbol: String, title: String, detail: String, done: Bool)] = [
-            ("mic", "Your first dictation", "Hold fn anywhere and speak.", !app.store.records.isEmpty),
-            ("hand.tap", "Go hands-free", "Double-tap fn, then tap it again to finish.", app.usedHandsFree),
-            ("clipboard", "Paste the last one", "Press ⌃⌘V to paste your last dictation again.", app.usedPasteLast),
+            ("mic", "Your first dictation", "Hold \(dictate) anywhere and speak.", !app.store.records.isEmpty),
+            ("hand.tap", "Go hands-free", "Double-tap \(dictate), then tap it again to finish.", app.usedHandsFree),
+            ("clipboard", "Paste the last one", "Press \(paste) to paste your last dictation again.", app.usedPasteLast),
         ]
         if tasks.contains(where: { !$0.done }) {
             VStack(alignment: .leading, spacing: 10) {
@@ -425,10 +427,10 @@ private struct GettingStarted: View {
                         SoundRibbon().frame(height: 115)
                         HStack(spacing: 5) {
                             if !tasks[0].done || !tasks[1].done {
-                                Keycap("fn", size: 23)
-                                if tasks[0].done { Keycap("fn", size: 23) }
+                                Keycap(dictate, size: 23)
+                                if tasks[0].done { Keycap(dictate, size: 23) }
                             } else {
-                                Keycap("⌃⌘V", size: 21)
+                                Keycap(paste, size: 21)
                             }
                         }
                         .padding(12).background(Tokens.cardFill, in: RoundedRectangle(cornerRadius: 16))
@@ -609,20 +611,19 @@ struct CircleButton: ButtonStyle {
 }
 
 struct PageTabs: View {
-    let first: String
-    let second: String
-    @Binding var showSecond: Bool
+    let titles: [String]
+    @Binding var selection: Int
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach([false, true], id: \.self) { index in
-                let selected = index == showSecond
-                Button { showSecond = index } label: {
-                    Text(index ? second : first).font(Ghenti.font(13, .medium))
+            ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
+                let selected = index == selection
+                Button { selection = index } label: {
+                    Text(title).font(Ghenti.font(13, .medium))
                         .foregroundStyle(selected ? Tokens.ink : Tokens.muted)
                         .padding(.horizontal, 13).frame(height: 30)
                         .background {
-                            if selected { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x46464E)).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
+                            if selected { Capsule().fill(Tokens.raised).shadow(color: .black.opacity(0.09), radius: 3, y: 1) }
                         }
                         .contentShape(Capsule())
                 }
@@ -630,6 +631,12 @@ struct PageTabs: View {
             }
         }
         .padding(3).background(Tokens.well, in: Capsule()).fixedSize()
+    }
+}
+
+extension PageTabs {
+    init(first: String, second: String, showSecond: Binding<Bool>) {
+        self.init(titles: [first, second], selection: Binding { showSecond.wrappedValue ? 1 : 0 } set: { showSecond.wrappedValue = $0 == 1 })
     }
 }
 
