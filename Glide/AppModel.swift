@@ -78,6 +78,9 @@ final class AppModel {
     private(set) var trainingNote: String?
     /// The cleanup model has loaded, so it can clean and train.
     private(set) var cleanupReady = false
+    /// How much of the cleanup model has downloaded, if it had to be.
+    private(set) var cleanupProgress = 1.0
+    private(set) var cleanupProblem: String?
     /// The first-run hotkey check: the key works, but nothing is transcribed.
     var listenOnly = false
     /// Set by the menu bar label, which SwiftUI renders at launch.
@@ -86,8 +89,10 @@ final class AppModel {
     @ObservationIgnored private lazy var barPanel = BarPanel(model: bar)
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored let recognizer = SpeechRecognizer()
-    @ObservationIgnored private let cleaner = Cleaner.tern()
+    /// shortcut: Macs with 8 GB keep the smaller model, as Tern takes 2.3 GB and hasn't been tried on one. Drop this once it has.
+    @ObservationIgnored private let cleaner = ProcessInfo.processInfo.physicalMemory > 8 << 30 ? Cleaner.tern() : Cleaner()
     var supportsPersonalTraining: Bool { cleaner.supportsPersonalTraining }
+    var cleanupAttribution: String { cleaner.attribution }
     /// Lets macOS pick an idle time each day to tune the cleanup model on the user's corrections.
     @ObservationIgnored private let nightly = NSBackgroundActivityScheduler(identifier: "com.ghentilabs.glide.cleanup-learning")
     @ObservationIgnored private let cues = Cues()
@@ -172,12 +177,26 @@ final class AppModel {
             modelFailed = true
             return
         }
-        // Dictation works without it: text goes out as transcribed until it loads.
-        do {
-            try await cleaner.prepare { _ in }
-            cleanupReady = true
-        } catch {
-            log.error("cleanup model load failed: \(error.localizedDescription, privacy: .public)")
+        await loadCleanup()
+    }
+
+    /// Dictation works without it: text goes out as transcribed, or as the model it replaces cleans it, until it loads.
+    private func loadCleanup() async {
+        while !cleanupReady {
+            do {
+                try await cleaner.prepare { [weak self] fraction in Task { @MainActor in self?.cleanupProgress = fraction } }
+                cleanupReady = true
+            } catch {
+                log.error("cleanup model load failed: \(error.localizedDescription, privacy: .public)")
+                // Files already finished are kept, so trying again is cheap. A model that arrived but won't load stays that way.
+                switch error {
+                case is Cleaner.NoRoom: cleanupProblem = "Needs 10 GB of free space"
+                case is URLError, HubModel.DownloadError.badResponse: cleanupProblem = "Will try again on Wi-Fi"
+                default: return cleanupProblem = "Failed to load"
+                }
+                try? await Task.sleep(for: .seconds(600))
+                cleanupProblem = nil
+            }
         }
     }
 

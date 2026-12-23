@@ -15,9 +15,10 @@ cd Packages/GlideKit && swift test          # module tests
 ## Tern E2B cleanup
 
 Glide uses [Tern E2B Compact](https://huggingface.co/Stelath/tern-e2b-compact-coreml) via `Cleaner.tern()`.
-The first download is 3.90 GB. The pinned revision has a separate directory under Application Support. An existing Qwen model and its
-personal adapter are left in place. Dictionary learning continues, but the Qwen-only nightly weight trainer is
-disabled on the Tern path. Use `Cleaner()` in AppModel to return to the previous model and trainer.
+The first download is 3.90 GB, over Wi-Fi only. The pinned revision has a separate directory under Application Support. An existing
+Qwen model and its personal adapter are left in place, and clean until Tern has loaded. Macs with 8 GB of memory stay on Qwen.
+Dictionary learning continues, but the Qwen-only nightly weight trainer is disabled on the Tern path. Use `Cleaner()` in AppModel
+to return to the previous model and trainer.
 
 For a local integration test, set `GLIDE_TERN_DIRECTORY` to the downloaded model directory and run
 `TernEngineTests`. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,

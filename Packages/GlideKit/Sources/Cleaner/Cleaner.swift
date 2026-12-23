@@ -15,9 +15,12 @@ public actor Cleaner {
     /// True while a nightly add-on trains, so two never run at once.
     var learning = false
     let directory: URL
+    /// The model Tern replaces. Someone updating keeps cleaning with it until Tern has loaded.
+    private let previous: URL?
 
     public init(directory: URL = Cleaner.modelDirectory) {
         self.directory = directory
+        previous = nil
         supportsPersonalTraining = true
     }
 
@@ -27,9 +30,14 @@ public actor Cleaner {
             .appendingPathComponent("Glide/Models/tern-e2b-" + TernModel.model.revision, isDirectory: true))
     }
 
-    init(ternDirectory: URL) {
+    init(ternDirectory: URL, previous: URL = Cleaner.modelDirectory) {
         directory = ternDirectory
+        self.previous = previous
         supportsPersonalTraining = false
+    }
+
+    public nonisolated var attribution: String {
+        supportsPersonalTraining ? "Tuned from Qwen3.5 0.8B. Apache 2.0." : "Tern E2B by Ghenti, tuned from Google’s Gemma 4. Apache 2.0."
     }
 
     /// False until the model has loaded; text passes through unchanged until then.
@@ -37,18 +45,30 @@ public actor Cleaner {
 
     /// Downloads the pinned model if needed. The first load compiles it locally.
     public func prepare(progress: @escaping @Sendable (Double) -> Void) async throws {
-        guard engine == nil else { return }
-        if !supportsPersonalTraining {
-            let model = TernModel.model
-            if !model.isInstalled(at: directory) { try await model.download(to: directory, progress: progress) }
+        if let previous {
+            guard !(engine is TernEngine) else { return }
+            if engine == nil, !TernEngine.isCompiled(in: directory), CleanupModel.model.isInstalled(at: previous) {
+                engine = try? await NeuralEngine(directory: previous)
+            }
+            if !TernModel.model.isInstalled(at: directory) {
+                let free = try URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+                guard free ?? .max >= Self.roomForTern else { throw NoRoom() }
+                try await TernModel.model.download(to: directory, onlyOnWiFi: true, progress: progress)
+            }
+            progress(1)
             engine = try await TernEngine(directory: directory)
             return
         }
+        guard engine == nil else { return }
         // Quitting mid-training leaves its copy of the model behind, up to half a gigabyte.
         try? FileManager.default.removeItem(at: staging)
         if !CleanupModel.model.isInstalled(at: directory) { try await CleanupModel.model.download(to: directory, progress: progress) }
         engine = try await NeuralEngine(directory: directory)
     }
+
+    /// The 3.9 GB download, about as much again that macOS keeps once it has compiled it, and some to spare.
+    static let roomForTern: Int64 = 10_000_000_000
+    public struct NoRoom: Error {}
 
     /// The transcripts among `texts` short enough to clean whole, so training can learn from them. None until the model has loaded.
     public func fitting(_ texts: [String]) -> Set<String> {

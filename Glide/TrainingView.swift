@@ -35,7 +35,7 @@ struct TrainingView: View {
                 if app.supportsPersonalTraining {
                     facts(examples: examples)
                 } else {
-                    Text("Tern E2B uses the base model. Your previous training history is saved. You can still review corrections and teach Glide words.")
+                    Text("Training on your corrections is off with Glide’s new model, Tern. Glide still learns the words you teach it.")
                         .font(.callout).foregroundStyle(Tokens.muted)
                 }
                 if waiting > 0 { ReviewCard(count: waiting) }

@@ -29,6 +29,21 @@ import Testing
         #expect(await tern.clean("um keep this") == "keep this")
     }
 
+    /// Someone who updates has the old model and 3.9 GB still to download. Losing the connection must not cost them cleanup.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"] != nil))
+    func previousModelCleansUntilTernArrives() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder.appendingPathExtension("partial")) }
+        let cleaner = Cleaner(ternDirectory: folder, previous: URL(fileURLWithPath: path))
+        let update = Task { try await cleaner.prepare { _ in } }
+        while await !cleaner.isLoaded { try await Task.sleep(for: .milliseconds(200)) }
+        #expect(await cleaner.clean("can you send me the invoice tomorrow") == "Can you send me the invoice tomorrow?")
+        update.cancel()
+        await #expect(throws: (any Error).self) { try await update.value }
+        #expect(await cleaner.clean("can you send me the invoice tomorrow") == "Can you send me the invoice tomorrow?")
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] != nil))
     func unrelatedDictationsDoNotChangeAnEarlierAnswer() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])

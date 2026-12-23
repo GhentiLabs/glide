@@ -284,6 +284,11 @@ private struct AppSettings: View {
                         .buttonStyle(GlideButton(secondary: true))
                 }
             }
+            SettingRow(title: "Cleanup model", detail: app.cleanupAttribution) {
+                Text(app.cleanupReady ? "Ready" : app.cleanupProblem
+                    ?? (app.cleanupProgress < 1 ? "Downloading, \(Int(app.cleanupProgress * 100))%" : "Getting ready"))
+                    .monospacedDigit().foregroundStyle(Tokens.muted)
+            }
         }
     }
 }
