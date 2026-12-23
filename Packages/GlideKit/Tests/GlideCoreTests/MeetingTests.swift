@@ -73,16 +73,29 @@ import Testing
         #expect(Meeting.withoutEcho(over, of: []) == over)
     }
 
-    @Test func zoomNeedsRepeatedRemoteEvidence() {
+    /// Ana's voice is split in two, and Ben only agrees with her, too briefly for Zoom's mark to reach him.
+    @Test func voicesGetTheNamesZoomShowed() {
         var meeting = Meeting(app: "Zoom")
-        meeting.transcript(you: [W("Hello", 0, 3)], call: [W("Yes", 4, 9), W("Later", 10, 15)],
-                           turns: [.init("a", 4, 9), .init("b", 10, 15)])
-        let votes: [(TimeInterval, String)] = [(1, "Me"), (2, "Me"), (3, "Me"), (4, "Ali"), (5, "Ali"), (6, "Ali")]
-        #expect(meeting.zoomNames(votes) == [1: "Ali"])
-        #expect(meeting.zoomNames(votes + [(7, "Sam"), (8, "Sam")]).isEmpty)
-        #expect(meeting.zoomNames(votes + [(10, "Ali"), (11, "Ali"), (12, "Ali")]).isEmpty)
+        meeting.transcript(you: [W("Hello", 0, 3)], call: [W("First", 4, 9), W("Yeah", 10, 10.6), W("Second", 12, 16), W("Third", 20, 24)],
+                           turns: [.init("a", 4, 9), .init("b", 10, 10.6), .init("c", 12, 16), .init("d", 20, 24)])
+        let talking: [Meeting.Turn] = [.init("", 0, 4), .init("Ana", 4, 16.5), .init("", 16.5, 20), .init("Cam", 20, 24)]
+        #expect(meeting.names(from: talking) == [1: "Ana", 3: "Ana", 4: "Cam"])
+        // Told there are four people, the two voices stay two.
+        meeting.speakerCount = 4
+        #expect(meeting.names(from: talking) == [1: "Ana", 4: "Cam"])
+        // Neither name covers enough of what one voice said.
+        #expect(meeting.names(from: [.init("Ana", 4, 7), .init("Cam", 7, 9)]).isEmpty)
         meeting.microphoneOnly = true
-        #expect(meeting.zoomNames(votes).isEmpty)
+        #expect(meeting.names(from: talking).isEmpty)
+    }
+
+    @Test func aCallStillGoingOnShowsWhoIsTalking() {
+        var meeting = Meeting(app: "Zoom")
+        meeting.liveTranscript(you: [W("Hello", 0, 1)], call: [W("Hi", 2, 3), W("Morning", 6, 7), W("all", 9.1, 9.4), W("So", 11.5, 12)],
+                               talking: [.init("Ana", 1.5, 5), .init("Ben", 5, 9), .init("", 9, 13)])
+        #expect(meeting.plainText == "You: Hello\nAna: Hi\nBen: Morning\nBen: all\nOthers: So")
+        meeting.liveTranscript(you: [], call: [W("Hi", 2, 3)], talking: [])
+        #expect(meeting.plainText == "Others: Hi")
     }
 
     @Test func noCallAudioLeavesOnlyYou() {

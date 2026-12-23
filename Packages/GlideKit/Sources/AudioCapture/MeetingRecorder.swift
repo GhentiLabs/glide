@@ -1,3 +1,4 @@
+import Accelerate
 @preconcurrency import AVFoundation
 import CoreAudio
 
@@ -6,7 +7,7 @@ import CoreAudio
 /// word at 12 s in one file is at 12 s in the other.
 ///
 /// The microphone is only listened to. macOS's echo cancellation reconfigures it for every app, which left the call app with
-/// no microphone at all, so the call's sound from the speakers is taken out of the transcript instead (`Meeting.withoutEcho`).
+/// no microphone at all, so the call's sound from the speakers is taken out of the recording instead (`EchoRemover`).
 ///
 /// A meeting in a room is one file from the microphone.
 public final class MeetingRecorder: @unchecked Sendable {
@@ -179,11 +180,10 @@ final class Track: @unchecked Sendable {
     private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private let file: AVAudioFile
     private var origin: Date
-    private var lastSound = Date.distantPast
-    private var peak: Float = 0
-    var level: Float {
-        lock.withLock { Date.now.timeIntervalSince(lastSound) < 0.6 ? min(1, peak.squareRoot() * 2) : 0 }
-    }
+    private var lastBuffer = Date.distantPast
+    private var loudness: Float = 0
+    /// How loud the last buffer was, 0...1 from −50 to −10 dB, which is where speech is.
+    var level: Float { lock.withLock { Date.now.timeIntervalSince(lastBuffer) < 0.6 ? loudness : 0 } }
     func elapsed(at date: Date) -> TimeInterval { lock.withLock { max(0, date.timeIntervalSince(origin)) } }
     /// Written to the file since the last `take`.
     private var fresh: [Float] = []
@@ -198,7 +198,7 @@ final class Track: @unchecked Sendable {
         lock.withLock {
             origin.addTimeInterval(gap)
             converter = nil
-            lastSound = .distantPast
+            lastBuffer = .distantPast
         }
     }
     private var converter: AVAudioConverter?
@@ -244,11 +244,8 @@ final class Track: @unchecked Sendable {
             if let samples = out.floatChannelData?[0] {
                 let samples = UnsafeBufferPointer(start: samples, count: Int(out.frameLength))
                 fresh += samples
-                let value = samples.reduce(Float(0)) { max($0, abs($1)) }
-                if value > 0.001 {
-                    peak = value
-                    lastSound = .now
-                }
+                loudness = min(max((20 * log10(max(vDSP.rootMeanSquare(samples), 1e-5)) + 50) / 40, 0), 1)
+                lastBuffer = .now
             }
             try? file.write(from: out)
         }
