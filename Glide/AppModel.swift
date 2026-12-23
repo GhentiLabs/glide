@@ -305,7 +305,7 @@ final class AppModel {
             let known = Set(defaults.stringArray(forKey: "trained.\(model)") ?? [])
             let fresh = Set(corrections).subtracting(known).count
             let last = trainingRuns.first { $0.model == model && $0.report != nil }?.start ?? .distantPast
-            return fresh >= Labeller.minimumCorrections && Date.now.timeIntervalSince(last) >= 3 * 86400
+            return fresh >= (model == "speech" ? Labeller.minimumSpeechCorrections : Labeller.minimumNew) && Date.now.timeIntervalSince(last) >= 3 * 86400
         }
 
         func finish(_ model: String, start: Date, corrections: [String], result: Result<Cleaner.Report, Cleaner.Stop>) {
@@ -325,7 +325,7 @@ final class AppModel {
         let voice = speechPairs
         let spoken = voice.filter(\.corrected).map { pair in
             let reviews = pair.fixes.map { $0.reviewed ? "1" : "0" }.joined()
-            return String(Labeller.fingerprint(pair.id, target: pair.target + "|" + reviews))
+            return String(Labeller.fingerprint(pair.id, target: pair.target + "|" + reviews, model: SpeechRecognizer.modelName))
         }
         if modelProgress == nil, ready("speech", spoken), voice.contains(where: { $0.heldOut && !$0.corrected }), stop() == nil {
             trainingIDs = Set(voice.map(\.id))
@@ -354,9 +354,9 @@ final class AppModel {
         }
         if cleanupReady, stop() == nil {
             let model = cleanupModel.rawValue
-            let fitting = await cleaner.actor.fitting(store.records.map(\.rawTranscript))
+            let fitting = await cleaner.actor.fitting(store.records.map(Labeller.transcript))
             let pairs = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
-            let corrections = pairs.filter(\.corrected).map { String(Labeller.fingerprint($0.id, target: $0.target)) }
+            let corrections = pairs.filter(\.corrected).map { String(Labeller.fingerprint($0.id, target: $0.target, model: cleanupModel.revision)) }
             if ready(model, corrections), pairs.contains(where: { $0.heldOut && !$0.corrected }) {
                 trainingIDs = Set(pairs.map(\.id))
                 let start = Date.now

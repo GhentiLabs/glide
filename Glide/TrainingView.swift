@@ -40,7 +40,7 @@ struct TrainingView: View {
                 }
                 facts(speech: speech, cleanup: cleanup)
                 if speech == 0 || cleanup == 0 {
-                    Text("Each model needs at least \(Labeller.minimumCorrections) corrections, including one set aside for testing. Both need untouched examples. Speech also needs saved recordings.")
+                    Text("Speech needs \(Labeller.minimumSpeechCorrections) recorded corrections. Cleanup needs \(Labeller.minimumCorrections) corrections, including \(Labeller.minimumHeldOut) for testing. Both need untouched examples.")
                         .font(.callout).foregroundStyle(Tokens.muted)
                 }
                 if waiting > 0 { ReviewCard(count: waiting) }
@@ -50,7 +50,7 @@ struct TrainingView: View {
                         Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
                             .popover(isPresented: $showSchedule, arrowEdge: .top) {
-                                Text("Glide checks each model on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days. It keeps a change only if it reduces errors on reserved corrections without making any untouched test worse.")
+                                Text("Glide checks each model on external power after \(Labeller.minimumSpeechCorrections) new speech corrections or \(Labeller.minimumNew) new cleanup corrections, at most once every three days. It keeps a change only if it reduces errors on reserved corrections without making any untouched test worse.")
                                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                                     .frame(width: 280, alignment: .leading).padding(16)
                             }

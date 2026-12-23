@@ -33,8 +33,9 @@ extension Cleaner {
         public let heldOutLossAfter: Float
         /// Training pairs whose loss stayed high while the rest fell: likely mistakes, or fixes that disagree with the rest.
         public let hardToLearn: [UUID]
+        public var broken: Int?
         public var validation: Validation?
-        public var kept: Bool { validation?.improved ?? (after < before) }
+        public var kept: Bool { (validation?.improved ?? (after < before)) && (broken ?? 0) == 0 }
     }
 
     /// Why a run ended without a result.
@@ -79,9 +80,9 @@ extension Cleaner {
             }
             guard let engine = engine as? NeuralEngine else { throw Stop.failed }
             var baseline: [Int] = []
-            for pair in heldOut {
+            for pair in heldOut + Self.safety {
                 try checkStop()
-                baseline.append(try Self.errors(pair, engine))
+                baseline.append(try Self.errors(pair, engine, wordsOnly: baseline.count >= heldOut.count))
                 await Task.yield()
             }
             let tokenize = { (pair: Pair) in (prompt: try engine.promptIDs(pair.input), answer: engine.tokens(pair.target + "<|im_end|>")) }
@@ -117,10 +118,16 @@ extension Cleaner {
                 validation.score(corrected: pair.corrected, before: before, after: try Self.errors(pair, tuned))
                 await Task.yield()
             }
+            var broken = 0
+            for (pair, before) in zip(Self.safety, baseline.dropFirst(heldOut.count)) {
+                try checkStop()
+                if try Self.errors(pair, tuned, wordsOnly: true) > before { broken += 1 }
+                await Task.yield()
+            }
             try checkStop()
             let report = Report(trained: train.count, heldOut: heldOut.count, before: validation.before, after: validation.after,
                                 epochLosses: epochLosses, heldOutLossBefore: heldOutLoss.before, heldOutLossAfter: heldOutLoss.after,
-                                hardToLearn: hardToLearn, validation: validation)
+                                hardToLearn: hardToLearn, broken: broken, validation: validation)
             guard report.kept else { return .success(report) }
             // Leave the shipped weights and shared head intact for reset and rollback.
             _ = try FileManager.default.replaceItemAt(directory.appendingPathComponent("personal"), withItemAt: staging)
@@ -144,8 +151,9 @@ extension Cleaner {
         return losses.filter { $0.loss > bar }.compactMap(\.id)
     }
 
-    static func errors(_ pair: Pair, _ engine: any CleanupDecoder) throws -> Int {
+    static func errors(_ pair: Pair, _ engine: any CleanupDecoder, wordsOnly: Bool = false) throws -> Int {
         let text = try checked(engine.generate(pair.input), for: pair.input) ?? ""
+        if wordsOnly { return wordEditDistance(normalizedWords(text), normalizedWords(pair.target)) }
         return wordEditDistance(text.split(whereSeparator: \.isWhitespace).map(String.init),
                                 pair.target.split(whereSeparator: \.isWhitespace).map(String.init))
     }

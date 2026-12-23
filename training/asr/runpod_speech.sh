@@ -11,18 +11,7 @@ mkdir -p "$OUT" "$W/logs"
 step() { echo "=== $(date -u +%H:%M:%S) $*"; }
 
 step env
-if [ ! -x /root/nemo-speech/.venv/bin/python ]; then
-  pip install -q --break-system-packages uv  # the image's system Python refuses plain pip installs
-  git clone -q https://github.com/NVIDIA-NeMo/Speech.git /root/nemo-speech
-  cd /root/nemo-speech
-  uv venv -q --python 3.13 .venv
-  UV_PROJECT_ENVIRONMENT=$PWD/.venv uv sync -q --extra asr --extra vllm --locked --no-install-project
-  uv pip install -q --python .venv/bin/python --no-deps -e .
-  uv pip install -q --python .venv/bin/python --no-deps av==19.0.2 opencv-python-headless==5.0.0.93
-  uv pip install -q --python .venv/bin/python rapidfuzz openai
-  cd "$here"
-fi
-source /root/nemo-speech/.venv/bin/activate
+source "$here/nemo_env.sh"
 
 step data
 # A third of the training shards from each source (~1,000 h) and all test shards

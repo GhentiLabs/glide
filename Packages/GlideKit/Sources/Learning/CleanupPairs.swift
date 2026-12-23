@@ -2,8 +2,10 @@ import Foundation
 import GlideCore
 
 extension Labeller {
-    /// Fewer corrections than this is too little to learn from.
-    public static let minimumCorrections = 5
+    /// A run needs this many corrections, this many of them held out to judge it, and this many it hasn't learned from yet.
+    /// With fewer, one word decides whether a run is kept.
+    public static let minimumCorrections = 32, minimumHeldOut = 8, minimumNew = 10
+    public static let minimumSpeechCorrections = 5
 
     /// Edits the cleanup model can learn from the transcript alone.
     static let teaches: Set<EditSpan.Kind> = [.cleanup, .formatting, .restored]
@@ -12,29 +14,34 @@ extension Labeller {
     /// it is held out to judge training and whether the user corrected it. A correction is an edit with at least one fix to cleanup, formatting or words the
     /// cleanup model wrongly dropped; its misheard words, rewrites and additions go back to what was pasted, since the model
     /// can't know them from the transcript. Dictations kept as pasted are mixed in, up to twice as many as the corrections,
-    /// so the add-on doesn't forget what already worked. Doubted records wait until the user checks them, and transcripts
+    /// so the add-on doesn't forget what already worked. Where the user typed in what they really said, that is the transcript, and
+    /// the misheard words it puts right stay in the text. Doubted records wait until the user checks them, and transcripts
     /// the model doesn't `fit` are left out: it passes those through without cleaning. Nothing is returned until there are
-    /// enough corrections, one of them held out.
+    /// enough corrections, and enough of them held out.
     public static func cleanupPairs(
         from records: [DictationRecord], isMisspelled: (String) -> Bool, fits: (String) -> Bool = { _ in true }
     ) -> [(id: UUID, input: String, target: String, heldOut: Bool, corrected: Bool)] {
         let usable = records.filter {
-            $0.excluded != true && $0.skipReason == nil && ($0.style ?? .natural) == .natural && !$0.rawTranscript.isEmpty
-                && fits($0.rawTranscript) && doubt($0, isMisspelled: isMisspelled) == nil
+            $0.excluded != true && $0.skipReason == nil && ($0.style ?? .natural) == .natural
+                && !transcript($0).isEmpty && fits(transcript($0)) && doubt($0, isMisspelled: isMisspelled) == nil
         }
         let corrections = usable.compactMap { record -> (DictationRecord, String)? in
             guard record.verdict == .edited, record.diff.contains(where: { teaches.contains($0.kind) }),
                 let target = teachableTarget(record).map({ written($0, for: record) }),
-                target != written(record.refinedText, for: record)  // the fix it teaches may be undone pasting mid-sentence
+                target != written(record.refinedText, for: record),  // the fix it teaches may be undone pasting mid-sentence
+                addsNothing(target, for: record)
             else { return nil }
             return (record, target)
         }
         let corrected = Set(corrections.map(\.0.id))
-        guard corrections.count >= minimumCorrections, corrections.contains(where: { isHeldOut($0.0.rawTranscript) }),
-              corrections.contains(where: { !isHeldOut($0.0.rawTranscript) }) else { return [] }
-        let kept = untouched(in: usable, limit: 2 * corrections.count).map { ($0, written($0.refinedText, for: $0)) }
+        guard corrections.count >= minimumCorrections,
+            corrections.count(where: { isHeldOut($0.0.rawTranscript) }) >= minimumHeldOut,
+            corrections.contains(where: { !isHeldOut($0.0.rawTranscript) }) else { return [] }
+        let kept = untouched(in: usable, limit: 2 * corrections.count)
+            .map { ($0, written($0.refinedText, for: $0)) }
         return (corrections + kept).sorted { $0.0.time < $1.0.time }.map { record, target in
-            (record.id, record.rawTranscript, target, isHeldOut(record.rawTranscript), corrected.contains(record.id))
+            // Held out by what was heard, so typing in what was said later doesn't move it to the other side.
+            (record.id, transcript(record), target, isHeldOut(record.rawTranscript), corrected.contains(record.id))
         }
     }
 
@@ -52,6 +59,22 @@ extension Labeller {
         return kept
     }
 
+    /// What the cleanup model should be given for `record`: the user's own account of what they said, or what was heard.
+    public static func transcript(_ record: DictationRecord) -> String { record.saidText ?? record.rawTranscript }
+
+    /// Whether every word of `text` was said, or is one the user wants cleanup to write. A misheard word the user left in the text, or
+    /// that a rewrite went back to, would otherwise teach the model to turn the right word into the wrong one. Without the user's
+    /// account of what they said there is nothing to check against.
+    static func addsNothing(_ text: String, for record: DictationRecord) -> Bool {
+        guard let said = record.saidText else { return true }
+        let after = words(text), all = folded(said)
+        let wanted = Set(record.diff.filter { $0.kind == .cleanup }.flatMap { words($0.after).map(plain) })
+        return changedRuns(words(said).map(plain), after.map(plain)).allSatisfy { run in
+            let unsaid = folded(after[run.final].filter { !wanted.contains(plain($0)) }.joined(separator: " "))
+            return unsaid.isEmpty || all.contains(unsaid)
+        }
+    }
+
     /// `text` as the model should write it for `record`'s transcript alone: pasting mid-sentence lowercases the first word.
     static func written(_ text: String, for record: DictationRecord) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -59,12 +82,13 @@ extension Labeller {
         return first.uppercased() + text.dropFirst()
     }
 
-    /// One transcript in five judges training rather than teaching it. Decided by the text, so a dictation stays on the same
+    /// One transcript in four judges training rather than teaching it. Decided by the text, so a dictation stays on the same
     /// side every night (a kept add-on is never judged on what it trained on) and repeats of one sentence never straddle.
-    static func isHeldOut(_ transcript: String) -> Bool { stableHash(transcript) % 5 == 0 }
+    static func isHeldOut(_ transcript: String) -> Bool { stableHash(transcript) % 4 == 0 }
 
-    /// Tells a correction from the ones an earlier run already learned from; fixing the same dictation again makes a new one.
-    public static func fingerprint(_ id: UUID, target: String) -> UInt64 { stableHash(id.uuidString + target) }
+    /// Tells a correction from the ones an earlier run already learned from. Fixing the same dictation again makes a new one, and so
+    /// does a new base `model`, which starts without anything learned.
+    public static func fingerprint(_ id: UUID, target: String, model: String) -> UInt64 { stableHash(id.uuidString + target + model) }
 
     /// FNV-1a: Swift's own hash is seeded per launch.
     private static func stableHash(_ text: String) -> UInt64 {
@@ -75,7 +99,9 @@ extension Labeller {
     /// Nil when the labels don't match the text.
     static func teachableTarget(_ record: DictationRecord) -> String? {
         guard let final = record.finalText else { return nil }
-        let others = record.diff.filter { !teaches.contains($0.kind) }.sorted { $0.finalWords.lowerBound < $1.finalWords.lowerBound }
+        // The right word is in the transcript once the user has typed in what they said.
+        let kept = record.saidText == nil ? teaches : teaches.union([.misheard])
+        let others = record.diff.filter { !kept.contains($0.kind) }.sorted { $0.finalWords.lowerBound < $1.finalWords.lowerBound }
         if others.isEmpty { return final }
         let pasted = words(record.refinedText), spots = final.ranges(of: /\S+/)
         var out = "", cursor = final.startIndex

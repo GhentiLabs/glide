@@ -1,5 +1,6 @@
 import Foundation
 import MLX
+import GlideCore
 import Testing
 @testable import Cleaner
 
@@ -69,6 +70,36 @@ struct TrainerTests {
         #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { true }) == .macNeeded)
         #expect(Cleaner.stopReason(automatic: true, externalPower: { false }, shouldDefer: { false }) == .unplugged)
         #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { false }) == nil)
+    }
+}
+
+@Suite struct KeepingTests {
+    @Test func aRunIsKeptOnlyIfFixesFallAndNothingFineGotWorse() {
+        var validation = Validation()
+        validation.score(corrected: true, before: 3, after: 0)
+        validation.score(corrected: true, before: 1, after: 2)
+        validation.score(corrected: false, before: 2, after: 1)
+        #expect(validation.before == 4 && validation.after == 2 && validation.regressions == 0)
+        var report = Cleaner.Report(trained: 24, validation: validation)
+        #expect(report.kept)
+        report.broken = 1
+        #expect(!report.kept)
+        validation.score(corrected: false, before: 0, after: 1)
+        #expect(!Cleaner.Report(trained: 24, validation: validation).kept)
+    }
+
+    /// Runs saved before `broken` existed still load, or the history would vanish.
+    @Test func runsSavedByEarlierVersionsStillLoad() throws {
+        let saved = #"{"trained":12,"heldOut":3,"before":4,"after":4,"epochLosses":[0.1],"heldOutLossBefore":0.056,"heldOutLossAfter":0.052,"hardToLearn":[]}"#
+        let old = try JSONDecoder().decode(Cleaner.Report.self, from: Data(saved.utf8))
+        #expect(old.broken == nil && !old.kept)
+    }
+
+    /// Punctuation habits are the user's to teach; words are not.
+    @Test func safetyComparesWordsOnly() {
+        #expect(normalizedWords("Don't open it, yet!") == normalizedWords("don't open it yet"))
+        #expect(wordEditDistance(normalizedWords("Open it yet."), normalizedWords("Don't open it yet.")) == 1)
+        #expect(Cleaner.safety.allSatisfy { !$0.corrected && $0.heldOut })
     }
 }
 

@@ -37,7 +37,7 @@ extension Labeller {
             guard !normalizedWords(target).isEmpty, normalizedWords(target) != normalizedWords(record.rawTranscript) else { return nil }
             return SpeechPair(id: record.id, target: target, fixes: fixes, heldOut: isHeldOut(record.rawTranscript))
         }
-        guard corrections.count >= minimumCorrections, corrections.contains(where: \.heldOut),
+        guard corrections.count >= minimumSpeechCorrections, corrections.contains(where: \.heldOut),
               corrections.contains(where: { !$0.heldOut }) else { return [] }
         let controls = untouched(in: records.filter { $0.verdict == .untouched && hasAudio($0.id) }, limit: 2 * corrections.count).map {
             SpeechPair(id: $0.id, target: $0.rawTranscript, fixes: [], heldOut: isHeldOut($0.rawTranscript))
