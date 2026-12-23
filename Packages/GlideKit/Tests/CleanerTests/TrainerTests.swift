@@ -129,17 +129,16 @@ struct LearningTests {
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("glide-learning-\(UUID().uuidString)")
         try FileManager.default.copyItem(at: Cleaner.modelDirectory, to: copy)
         let others = Self.cachedHeads()
-        defer {
-            try? FileManager.default.removeItem(at: copy)
-            for head in Self.cachedHeads().subtracting(others) { try? FileManager.default.removeItem(at: head) }
-        }
+        defer { try? FileManager.default.removeItem(at: copy) }
         let cleaner = Cleaner(directory: copy)
         let staging = await cleaner.staging
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)  // as a quit mid-training leaves it
         try await cleaner.prepare { _ in }
         #expect(!FileManager.default.fileExists(atPath: staging.path))
         let heads = Self.cachedHeads()
-        #expect(heads.count > others.count)  // or the check below would prove nothing
+        let created = heads.subtracting(others)
+        defer { for head in created { try? FileManager.default.removeItem(at: head) } }
+        #expect(!created.isEmpty)  // or the check below would prove nothing
         let started = Date()
         // One fix that contradicts every other: training should single it out.
         let odd = Cleaner.Pair(input: "um tell priya the deck is ready", target: "TELL PRIYA THE DECK IS READY!!!", id: UUID())
@@ -155,7 +154,9 @@ struct LearningTests {
         #expect(report.hardToLearn == [odd.id])
         #expect(await cleaner.clean("um tell sam the build is green") == "Tell Sam the build is green")
         // Neither the night nor the next launch leaves another copy of the head on disk.
-        _ = try await NeuralEngine(directory: copy)
-        #expect(Self.cachedHeads() == heads)
+        let reopened = try await NeuralEngine(directory: copy)
+        #expect(try reopened.generate("um tell sam the build is green") == "Tell Sam the build is green")
+        // Other test processes and macOS can evict older entries from this shared cache.
+        #expect(Self.cachedHeads().isSubset(of: heads))
     }
 }

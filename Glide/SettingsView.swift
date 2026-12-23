@@ -35,6 +35,7 @@ struct SettingsView: View {
                 case .dictation:
                     CleanupSettings()
                     InputSettings()
+                    StyleSettings()
                     TextSettings()
                 case .privacy:
                     LearningSettings()
@@ -233,7 +234,7 @@ private struct ModelOption: View {
     }
 }
 
-@MainActor private extension TernModel {
+extension TernModel {
     var name: String {
         switch self {
         case .compact: "E2B Compact"
@@ -251,11 +252,11 @@ private struct ModelOption: View {
         }
     }
 
-    var detail: String {
+    @MainActor var detail: String {
         let detail = switch self {
         case .compact: "Better with numbers said as words."
         case .full: "Full precision. Can be slow with 16 GB or less."
-        case .small: "Can train on your corrections. Gets more spoken numbers wrong."
+        case .small: "Uses less memory. Gets more spoken numbers wrong."
         }
         return self == AppModel.standardCleanup ? "Recommended for this Mac. " + detail : detail
     }
@@ -528,6 +529,38 @@ private struct ShortcutField: ButtonStyle {
 
 // MARK: The rest
 
+private struct StyleSettings: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleIdentifier)
+        let ids = Set(app.store.records.compactMap(\.app) + running + Array(app.styles.keys)).subtracting([Bundle.main.bundleIdentifier ?? ""])
+        let apps = ids.map { (id: $0, name: InstalledApp.find($0)?.name ?? $0) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        SettingsGroup(title: "Writing style") {
+            SettingRow(title: "Style by app", detail: "Natural keeps your wording. Formal and Casual adjust the tone in the apps you choose.") {
+                Menu("Choose App") {
+                    ForEach(apps, id: \.id) { item in
+                        Menu(item.name) { picker(item.id, name: item.name).pickerStyle(.inline) }
+                    }
+                }
+            }
+            ForEach(apps.filter { app.style(for: $0.id) != .natural }, id: \.id) { item in
+                SettingRow(title: item.name) { picker(item.id, name: item.name).labelsHidden() }
+            }
+        }
+    }
+
+    private func picker(_ id: String, name: String) -> some View {
+        Picker("Style for \(name)", selection: Binding(get: { app.style(for: id) }, set: { style in
+            app.styles[id] = style == .natural ? nil : style.rawValue
+        })) {
+            ForEach(WritingStyle.allCases, id: \.self) { style in
+                Text(style.rawValue.capitalized).tag(style)
+            }
+        }
+    }
+}
+
 private struct TextSettings: View {
     @AppStorage("duckAudio") private var duck = true
     @AppStorage("smartSpacing") private var smartSpacing = true
@@ -556,7 +589,7 @@ private struct LearningSettings: View {
                 title: "Learn from my edits",
                 detail: "After Glide types, it reads the field until you move on, to see what you fix. Only the text Glide typed is kept. Password fields are never read.",
                 isOn: $learn)
-            SwitchRow(title: "Keep recordings", detail: "Recordings you didn't correct are deleted after 30 days.", isOn: $keepRecordings)
+            SwitchRow(title: "Keep recordings", detail: "Glide uses saved dictations to learn your voice on this Mac. Uncorrected recordings expire after 30 days.", isOn: $keepRecordings)
         }
         SettingsGroup(title: "On this Mac") {
             SettingRow(title: "History", detail: "\(count.formatted()) \(count == 1 ? "dictation" : "dictations")") {
@@ -567,16 +600,15 @@ private struct LearningSettings: View {
             } message: {
                 Text("This can't be undone. Learned words are kept.")
             }
-            SettingRow(title: "Learning data", detail: "Learned words, correction labels and recordings.") {
-                Button("Delete…", role: .destructive) { confirming = true }.buttonStyle(GlideButton(secondary: true))
+            SettingRow(title: "Learning data", detail: "Learned words, correction labels, recordings and personal models.") {
+                Button("Delete…", role: .destructive) { confirming = true }.buttonStyle(GlideButton(secondary: true)).disabled(app.isTraining)
             }
             .confirmationDialog("Delete what Glide has learned?", isPresented: $confirming) {
                 Button("Delete Learning Data", role: .destructive) {
-                    app.store.clearLearningData()
-                    app.audio.removeAll()
+                    app.deleteLearningData()
                 }
             } message: {
-                Text("Every word, correction label and recording goes. Your history text stays.")
+                Text("Learned words, correction labels, recordings and personal models are removed. Your history text stays.")
             }
             SettingRow(title: "Crash reports") {
                 Button("Export…") { CrashReports.export() }.buttonStyle(GlideButton(secondary: true))

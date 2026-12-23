@@ -20,6 +20,18 @@ import Testing
         #expect(audio.load(recent.id) == Data([1]))
     }
 
+    @Test func acousticProfileIsPrivateAndRemovedWithRecordings() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let audio = AudioStore(directory: folder, key: SymmetricKey(size: .bits256))
+        let profile = Data("Personal words".utf8)
+        try audio.saveProfile(profile)
+        #expect(audio.loadProfile() == profile)
+        #expect(AudioStore(directory: folder, key: SymmetricKey(size: .bits256)).loadProfile() == nil)
+        audio.removeAll()
+        #expect(audio.loadProfile() == nil)
+    }
+
     @Test func survivesRelaunchAndKeepsNewestFirst() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

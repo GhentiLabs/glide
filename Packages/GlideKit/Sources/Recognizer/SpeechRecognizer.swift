@@ -6,11 +6,13 @@ import GlideCore
 /// Fluid Speech Pro on Core ML, through FluidAudio's Parakeet v3 decoder.
 public actor SpeechRecognizer: GlideCore.Recognizer {
     private var manager: AsrManager?
+    private(set) var models: AsrModels?
+    var speakerModels: OfflineDiarizerModels?
     private let directory: URL
     /// A separate 110M CTC model that checks vocabulary words against the audio. Downloaded once the vocabulary has a word.
     private var ctcLoad: Task<CtcModels, Error>?
     private var boosting: VocabularyBoostingSession?
-    private var vocabularyVersion = 0
+    private(set) var vocabularyVersion = 0
 
     public init(directory: URL = SpeechRecognizer.modelDirectory) { self.directory = directory }
 
@@ -25,6 +27,7 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
         self.manager = manager
+        self.models = models
     }
 
     /// Boosts these words from the next dictation on. A word replaces what the model wrote only where the CTC model hears it.
@@ -56,10 +59,14 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
 
     // shortcut: context.precedingText is ignored.
     public func transcribe(_ samples: [Float], context: RecognitionContext) async throws -> String {
+        try await dictation(samples).0
+    }
+
+    func dictation(_ samples: [Float]) async throws -> (String, [TokenTiming]) {
         let (result, audio) = try await decode(samples)
-        guard let boosting else { return result.text }
-        let rescored = await boosting.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: audio)
-        return rescored?.text ?? result.text
+        let timings = result.tokenTimings ?? []
+        let rescored = await boosting?.rescore(text: result.text, tokenTimings: timings, audioSamples: audio)
+        return (rescored?.text ?? result.text, timings)
     }
 
     /// The model's own words, before boosting, and the audio it was given.

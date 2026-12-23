@@ -48,6 +48,11 @@ public final class Store {
         let text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         if source == .history, text?.isEmpty != false { return }  // an empty edit in history changes nothing
         let changed = text.map { $0 != records[index].refinedText } ?? false
+        if records[index].finalText != (changed ? text : nil) {
+            records[index].confirmed = nil
+            records[index].saidText = nil
+            records[index].hardToLearn = nil
+        }
         records[index].finalText = changed ? text : nil
         records[index].diff = changed ? diff : []
         records[index].verdict = skipReason != nil ? .skipped : changed ? .edited : .untouched
@@ -139,7 +144,13 @@ public final class Store {
 
     /// Settings' Delete Learning Data: every vocabulary word and every label goes; the history text stays.
     public func clearLearningData() {
-        for i in records.indices { records[i].diff = [] }
+        for i in records.indices {
+            records[i].diff = []
+            records[i].saidText = nil
+            records[i].confirmed = nil
+            records[i].hardToLearn = nil
+            records[i].labellerVersion = nil
+        }
         save(records, to: recordsURL)
         remove(entries: Set(dictionary.map(\.id)))
     }

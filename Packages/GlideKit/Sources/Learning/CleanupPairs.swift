@@ -19,7 +19,8 @@ extension Labeller {
         from records: [DictationRecord], isMisspelled: (String) -> Bool, fits: (String) -> Bool = { _ in true }
     ) -> [(id: UUID, input: String, target: String, heldOut: Bool, corrected: Bool)] {
         let usable = records.filter {
-            $0.excluded != true && !$0.rawTranscript.isEmpty && fits($0.rawTranscript) && doubt($0, isMisspelled: isMisspelled) == nil
+            $0.excluded != true && $0.skipReason == nil && ($0.style ?? .natural) == .natural && !$0.rawTranscript.isEmpty
+                && fits($0.rawTranscript) && doubt($0, isMisspelled: isMisspelled) == nil
         }
         let corrections = usable.compactMap { record -> (DictationRecord, String)? in
             guard record.verdict == .edited, record.diff.contains(where: { teaches.contains($0.kind) }),
@@ -29,12 +30,26 @@ extension Labeller {
             return (record, target)
         }
         let corrected = Set(corrections.map(\.0.id))
-        guard corrections.count >= minimumCorrections, corrections.contains(where: { isHeldOut($0.0.rawTranscript) }) else { return [] }
-        let kept = usable.filter { $0.verdict == .untouched }.sorted { $0.time > $1.time }.prefix(2 * corrections.count)
-            .map { ($0, written($0.refinedText, for: $0)) }
+        guard corrections.count >= minimumCorrections, corrections.contains(where: { isHeldOut($0.0.rawTranscript) }),
+              corrections.contains(where: { !isHeldOut($0.0.rawTranscript) }) else { return [] }
+        let kept = untouched(in: usable, limit: 2 * corrections.count).map { ($0, written($0.refinedText, for: $0)) }
         return (corrections + kept).sorted { $0.0.time < $1.0.time }.map { record, target in
             (record.id, record.rawTranscript, target, isHeldOut(record.rawTranscript), corrected.contains(record.id))
         }
+    }
+
+    /// If the most recent controls are all training examples, bring in a reserved one
+    /// from further back. Never move a transcript between training and evaluation.
+    static func untouched(in records: [DictationRecord], limit: Int) -> [DictationRecord] {
+        let usable = records.filter {
+            $0.verdict == .untouched && $0.skipReason == nil && $0.excluded != true && !$0.rawTranscript.isEmpty
+        }.sorted { $0.time > $1.time }
+        var kept = Array(usable.prefix(limit))
+        if !kept.contains(where: { isHeldOut($0.rawTranscript) }),
+           let test = usable.dropFirst(limit).first(where: { isHeldOut($0.rawTranscript) }) {
+            kept[kept.count - 1] = test
+        }
+        return kept
     }
 
     /// `text` as the model should write it for `record`'s transcript alone: pasting mid-sentence lowercases the first word.
@@ -65,7 +80,8 @@ extension Labeller {
         let pasted = words(record.refinedText), spots = final.ranges(of: /\S+/)
         var out = "", cursor = final.startIndex
         for span in others {
-            guard span.pastedWords.upperBound <= pasted.count, span.finalWords.upperBound <= spots.count else { return nil }
+            guard span.pastedWords.lowerBound >= 0, span.finalWords.lowerBound >= 0,
+                span.pastedWords.upperBound <= pasted.count, span.finalWords.upperBound <= spots.count else { return nil }
             var back = pasted[span.pastedWords].joined(separator: " ")
             var start: String.Index, end: String.Index
             if span.finalWords.isEmpty {

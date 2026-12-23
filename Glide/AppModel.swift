@@ -83,7 +83,18 @@ final class AppModel {
     private(set) var trainingRuns: [TrainingRun] = UserDefaults.standard.data(forKey: "trainingRuns")
         .flatMap { try? JSONDecoder().decode([TrainingRun].self, from: $0) } ?? []
     private(set) var isTraining = false
-    /// Why the last Train Now did nothing.
+    @ObservationIgnored private var speechProfile = SpeechProfile()
+    @ObservationIgnored private var boostedWords: Set<String> = []
+    @ObservationIgnored private var trainingIDs: Set<UUID> = []
+    @ObservationIgnored private let trainingChanged = OSAllocatedUnfairLock(initialState: false)
+    var styles = UserDefaults.standard.dictionary(forKey: "appStyles") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(styles, forKey: "appStyles") }
+    }
+
+    func style(for id: String?) -> WritingStyle {
+        id.flatMap { styles[$0] }.flatMap(WritingStyle.init) ?? .natural
+    }
+    /// Progress during a run or the reason Train Now did nothing.
     private(set) var trainingNote: String?
     /// The cleanup model Glide starts with.
     /// shortcut: Macs with 8 GB start on the small one, as the others take 2.3 GB or more and haven't been tried on one. Drop this once they have.
@@ -166,7 +177,15 @@ final class AppModel {
         bar.onCancel = { [weak self] in self?.endHandsFree(.cancel) }
         bar.onOpenSettings = { [weak self] in self?.openSettings() }
         store.onVocabularyChange = { [weak self] in self?.boost($0) }
-        store.onRecordsChange = { [weak self] in self?.account.recordsChanged($0, deleted: $1) }
+        speechProfile = audio.loadProfile().flatMap { try? JSONDecoder().decode(SpeechProfile.self, from: $0) } ?? SpeechProfile()
+        if speechProfile.isActive { Task { try? await recognizer.prepareSpeaker() } }
+        store.onRecordsChange = { [weak self] changed, deleted in
+            guard let self else { return }
+            let affected = Set(changed + deleted)
+            if !trainingIDs.isDisjoint(with: affected) { trainingChanged.withLock { $0 = true } }
+            forgetSpeech(records: affected)
+            account.recordsChanged(changed, deleted: deleted)
+        }
         audio.prune(store.records)
         Telemetry.start()
         Telemetry.event("app_launched")
@@ -236,16 +255,16 @@ final class AppModel {
         }
     }
 
-    /// Checks daily for enough new corrections to train the cleanup model's add-on on this Mac. Nothing leaves it.
+    /// Check even on Macs that restart Glide daily. Each model has its own three-day cooldown.
     private func scheduleLearning() {
         nightly.repeats = true
-        nightly.interval = 24 * 60 * 60
-        nightly.tolerance = 6 * 60 * 60
+        nightly.interval = 6 * 60 * 60
+        nightly.tolerance = 2 * 60 * 60
         nightly.qualityOfService = .utility
         nightly.schedule { [weak self] done in
             Task { @MainActor in
                 guard let self else { return done(.finished) }
-                await self.learnCleanup(automatic: true)
+                await self.train(automatic: true)
                 // Never .deferred: macOS retries that within minutes, and a run it keeps stopping would train from scratch all day.
                 done(.finished)
             }
@@ -253,7 +272,7 @@ final class AppModel {
     }
 
     /// Training's "Train Now": the nightly run, started by hand.
-    func trainNow() { Task { await learnCleanup() } }
+    func trainNow() { Task { await train() } }
 
     nonisolated private static var externalPower: Bool {
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled, let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -261,49 +280,122 @@ final class AppModel {
         return source as String == kIOPSACPowerValue
     }
 
-    /// The model before Tern kept its own list. What it learned is new to this one.
-    private static let trainedCorrections = "ternTrainedCorrections"
+    var speechPairs: [SpeechPair] {
+        Labeller.speechPairs(from: store.records, dictionary: store.dictionary, hasAudio: audio.has, isCommonWord: Self.isCommonWord)
+    }
 
-    private func learnCleanup(automatic: Bool = false) async {
-        guard cleanupModel.trains, !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
-        if automatic {
-            let last = trainingRuns.first { $0.report != nil }?.start ?? .distantPast
-            guard Self.externalPower, meeting == nil, transcribing.isEmpty, Date.now.timeIntervalSince(last) >= 3 * 86400 else { return }
-        }
+    private func train(automatic: Bool = false) async {
+        let defaults = UserDefaults.standard
+        guard !isTraining, defaults.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
+        if automatic && (!Self.externalPower || meeting != nil || !transcribing.isEmpty || recording) { return }
         isTraining = true
-        defer { isTraining = false }
+        defer { isTraining = false; trainingIDs.removeAll() }
+        trainingChanged.withLock { $0 = false }
         trainingNote = nil
-        let fitting = await cleaner.actor.fitting(store.records.map(\.rawTranscript))
-        let examples = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
-        guard !examples.isEmpty else { return }
-        // The same corrections would only give the same result.
-        let corrections = examples.filter(\.corrected).map { Labeller.fingerprint($0.id, target: $0.target) }
-        let learned = Set(UserDefaults.standard.stringArray(forKey: Self.trainedCorrections) ?? [])
-        let fresh = corrections.filter { !learned.contains(String($0)) }.count
-        guard fresh > 0 else {
-            if !automatic { trainingNote = "No new corrections since the last run." }
-            return
+        nonisolated(unsafe) let scheduler = nightly
+        let stop: @Sendable () -> Cleaner.Stop? = { [trainingChanged] in
+            if trainingChanged.withLock({ $0 }) { return .dataChanged }
+            guard UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return .disabled }
+            return Cleaner.stopReason(automatic: automatic, externalPower: { Self.externalPower }, shouldDefer: { scheduler.shouldDefer })
         }
-        guard !automatic || fresh >= Labeller.minimumCorrections else { return }
-        let start = Date.now
-        nonisolated(unsafe) let nightly = nightly  // shouldDefer may be read from any thread
-        let result = await cleaner.actor.learn(from: examples.map { .init(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut) }) {
-            Cleaner.stopReason(automatic: automatic, externalPower: { Self.externalPower }, shouldDefer: { nightly.shouldDefer })
+
+        func ready(_ model: String, _ corrections: [String]) -> Bool {
+            guard !corrections.isEmpty else { return false }
+            guard automatic else { return true }
+            let known = Set(defaults.stringArray(forKey: "trained.\(model)") ?? [])
+            let fresh = Set(corrections).subtracting(known).count
+            let last = trainingRuns.first { $0.model == model && $0.report != nil }?.start ?? .distantPast
+            return fresh >= Labeller.minimumCorrections && Date.now.timeIntervalSince(last) >= 3 * 86400
         }
-        let report = try? result.get()
-        var stop: Cleaner.Stop?
-        if case .failure(let reason) = result { stop = reason }
-        trainingRuns.insert(TrainingRun(start: start, seconds: Date.now.timeIntervalSince(start), report: report, stop: stop), at: 0)
-        UserDefaults.standard.set(try? JSONEncoder().encode(Array(trainingRuns.prefix(90))), forKey: "trainingRuns")
-        guard let report else { return log.notice("cleanup learning stopped: \(stop?.rawValue ?? "", privacy: .public)") }
-        UserDefaults.standard.set(corrections.map(String.init), forKey: Self.trainedCorrections)
-        store.markHardToLearn(report.hardToLearn)
-        log.notice("""
-            cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \
-            training loss \(report.epochLosses.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), \
-            held-out loss \(report.heldOutLossBefore) → \(report.heldOutLossAfter), \
-            \(report.kept ? "kept" : "discarded", privacy: .public)
-            """)
+
+        func finish(_ model: String, start: Date, corrections: [String], result: Result<Cleaner.Report, Cleaner.Stop>) {
+            trainingIDs.removeAll()
+            var run = TrainingRun(start: start, seconds: Date.now.timeIntervalSince(start), report: try? result.get(), model: model)
+            if case .failure(let reason) = result { run.stop = reason }
+            if let report = run.report {
+                defaults.set(corrections, forKey: "trained.\(model)")
+                store.markHardToLearn(report.hardToLearn)
+            }
+            trainingRuns.insert(run, at: 0)
+            trainingRuns = Array(trainingRuns.prefix(90))
+            if let data = try? JSONEncoder().encode(trainingRuns) { defaults.set(data, forKey: "trainingRuns") }
+        }
+
+        let previous = trainingRuns.first?.start
+        let voice = speechPairs
+        let spoken = voice.filter(\.corrected).map { pair in
+            let reviews = pair.fixes.map { $0.reviewed ? "1" : "0" }.joined()
+            return String(Labeller.fingerprint(pair.id, target: pair.target + "|" + reviews))
+        }
+        if modelProgress == nil, ready("speech", spoken), voice.contains(where: { $0.heldOut && !$0.corrected }), stop() == nil {
+            trainingIDs = Set(voice.map(\.id))
+            let start = Date.now
+            trainingNote = "Checking speech…"
+            do {
+                let result = try await recognizer.train(voice, current: speechProfile, samples: { [audio] id in
+                    audio.load(id).flatMap { try? Opus.decode($0) }
+                }, checkStop: { if let reason = stop() { throw reason } })
+                if let reason = stop() { throw reason }
+                let report = Cleaner.Report(trained: result.trained, validation: result.validation)
+                if report.kept {
+                    try audio.saveProfile(JSONEncoder().encode(result.candidate))
+                    speechProfile = result.candidate
+                }
+                finish("speech", start: start, corrections: spoken, result: .success(report))
+            } catch {
+                let reason: Cleaner.Stop = switch error {
+                case SpeechRecognizer.TrainingError.noSpeaker: .noSpeaker
+                case SpeechRecognizer.TrainingError.vocabularyChanged: .dataChanged
+                case let reason as Cleaner.Stop: reason
+                default: .failed
+                }
+                finish("speech", start: start, corrections: spoken, result: .failure(reason))
+            }
+        }
+        if cleanupReady, stop() == nil {
+            let model = cleanupModel.rawValue
+            let fitting = await cleaner.actor.fitting(store.records.map(\.rawTranscript))
+            let pairs = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
+            let corrections = pairs.filter(\.corrected).map { String(Labeller.fingerprint($0.id, target: $0.target)) }
+            if ready(model, corrections), pairs.contains(where: { $0.heldOut && !$0.corrected }) {
+                trainingIDs = Set(pairs.map(\.id))
+                let start = Date.now
+                trainingNote = "Checking cleanup…"
+                let result = await cleaner.actor.learn(from: pairs.map {
+                    .init(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut, corrected: $0.corrected)
+                }, shouldStop: stop)
+                finish(model, start: start, corrections: corrections, result: result)
+            }
+        }
+        trainingNote = nil
+        if !automatic && previous == trainingRuns.first?.start {
+            trainingNote = "Training needs corrections and untouched dictations that fit the model, with some of each reserved for testing."
+        }
+    }
+
+    /// A correction that is removed or reclassified must stop influencing dictation immediately.
+    private func forgetSpeech(records: Set<UUID> = [], words: Set<String> = []) {
+        let count = speechProfile.count
+        speechProfile.remove(records: records)
+        speechProfile.forget(words)
+        if count != speechProfile.count {
+            do { try audio.saveProfile(JSONEncoder().encode(speechProfile)) }
+            catch { log.error("Could not update the local speech profile") }
+        }
+    }
+
+    func deleteLearningData() {
+        store.clearLearningData()
+        speechProfile = SpeechProfile()
+        audio.removeAll()
+        for model in TernModel.allCases { UserDefaults.standard.removeObject(forKey: "trained.\(model.rawValue)") }
+        UserDefaults.standard.removeObject(forKey: "trained.speech")
+        Task {
+            do {
+                try await cleaner.actor.clearAdapters()
+                loadCleanup()
+            } catch { trainingNote = "Could not remove all personal models." }
+        }
     }
 
     /// The event tap needs Accessibility. Setup asks for it; after setup a toast offers the guide.
@@ -470,7 +562,7 @@ final class AppModel {
         show(.transcribing)
         let raw: String
         do {
-            raw = try await recognizer.transcribe(samples, context: RecognitionContext())
+            raw = try await recognizer.transcribe(samples, profile: speechProfile)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
             log.error("recognition failed: \(error.localizedDescription, privacy: .public)")
@@ -480,16 +572,19 @@ final class AppModel {
             log.notice("recognizer returned no text")
             return show(.error(.nothingHeard))
         }
-        let cleaned = await cleaner.actor.clean(raw)
+        var field = await snapshot?.value
+        let appID = field?.bundleID ?? frontApp
+        let style = style(for: appID)
+        let cleaned = await cleaner.actor.clean(raw, style: style)
         guard !cleaned.isEmpty else { return show(.error(.nothingHeard)) }
         let cleanup = await cleaner.actor.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
         log.notice("cleanup: \(cleanup, privacy: .public)")
-        var field = await snapshot?.value
         // A Chromium browser shows its page's fields a couple of seconds after the first ask, so ask again.
         if field == nil { field = await Task.detached { FieldContext.snapshot() }.value }
         let smart = UserDefaults.standard.object(forKey: "smartSpacing") as? Bool ?? true
         let text = smart && field?.isSecure == false ? Refiner.join(cleaned, after: field?.before, isCommonWord: Self.isCommonWord) : cleaned
-        let record = DictationRecord(app: field?.bundleID ?? frontApp, rawTranscript: raw, refinedText: text.trimmingCharacters(in: .whitespaces))
+        var record = DictationRecord(app: field?.bundleID ?? appID, rawTranscript: raw, refinedText: text.trimmingCharacters(in: .whitespaces))
+        if style != .natural { record.style = style }
         store.add(record)
         lastTranscript = cleaned
 
@@ -756,6 +851,9 @@ final class AppModel {
             entry.heardAs.removeAll(where: Labeller.isWeakAlias)
             return entry
         }
+        let active = Set(entries.map { $0.word.lowercased() })
+        forgetSpeech(words: boostedWords.subtracting(active))
+        boostedWords = active
         Task { [recognizer, log] in
             do { try await recognizer.setVocabulary(entries) } catch {
                 log.error("vocabulary boosting unavailable: \(error.localizedDescription, privacy: .public)")

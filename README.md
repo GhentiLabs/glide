@@ -20,10 +20,31 @@ Glide cleans dictations with one of the Tern v1.0 models, picked in Settings. `T
 | --- | --- | --- |
 | [Tern E2B Compact](https://huggingface.co/Stelath/tern-e2b-compact-coreml) | 3.90 GB | The default |
 | [Tern E2B](https://huggingface.co/Stelath/tern-e2b-coreml) | 6.14 GB | The fp16 export Compact is made from |
-| [Tern 0.8B](https://huggingface.co/Stelath/tern-0.8b-coreml) | 1.55 GB | The default on Macs with 8 GB of memory, and the only one that trains on corrections |
+| [Tern 0.8B](https://huggingface.co/Stelath/tern-0.8b-coreml) | 1.55 GB | The default on Macs with 8 GB of memory |
 
 Each downloads over Wi-Fi only, into its own directory under Application Support. A model that's already there cleans until the picked
 one has loaded. The model from before Tern, with anything it learned, is left in place.
+
+In **Settings → Dictation → Writing style**, pick a running or previously used app and choose Formal or Casual. Choose Natural to
+remove its override. Tern receives the style the model trained with, without surrounding screen text. Styled dictations stay out
+of general cleanup training.
+
+## Personal training
+
+**Training → Train Now** evaluates speech and the selected cleanup model independently, including on battery. Automatic runs
+check for idle time on external power, five new corrections per model and three days since that model's last completed run.
+Learning from edits must be on. Both tasks reserve corrections and untouched dictations by transcript. Glide keeps a candidate
+only if it reduces word edits on reserved corrections without increasing errors on any untouched test dictation.
+
+- Speech replays saved dictation recordings against verbatim references. A local classifier compares the speech encoder's
+  features for reviewed or repeated mishearings. The trainer also tests small changes to playback speed and learns when a
+  more confident second pass helps. The speaker model used for meetings identifies the majority voice in the training
+  dictations. Other voices and clips under a second keep the usual recognizer. Meeting recordings never enter training.
+  The speech profile is encrypted with the recording key.
+- E2B and E2B Compact learn a small classifier on the last hidden state of their own Core ML model. Tern 0.8B uses MLX LoRA.
+  The downloaded weights stay intact. **Settings → Privacy → Delete Learning Data** also removes these personal adapters.
+
+## Core ML exports
 
 For a local integration test, set `GLIDE_TERN_DIRECTORY` to the downloaded model directory and run
 `TernEngineTests`. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
