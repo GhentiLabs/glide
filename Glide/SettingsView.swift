@@ -151,12 +151,12 @@ private struct CleanupSettings: View {
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .disabled(app.isTraining)
+                .disabled(app.personalization.isTraining)
                 Divider()
                 HStack(spacing: 14) {
-                    Text(app.isTraining ? "Training now. You can switch when it finishes." : app.cleanupModel.source).foregroundStyle(Tokens.muted)
+                    Text(app.personalization.isTraining ? "Training now. You can switch when it finishes." : app.dictation.cleanupModel.source).foregroundStyle(Tokens.muted)
                     Spacer(minLength: 0)
-                    Link("Model card", destination: app.cleanupModel.page).foregroundStyle(Tokens.tint)
+                    Link("Model card", destination: app.dictation.cleanupModel.page).foregroundStyle(Tokens.tint)
                 }
                 .font(Ghenti.font(12)).padding(.horizontal, 18).frame(height: 42)
             }
@@ -164,7 +164,7 @@ private struct CleanupSettings: View {
             .card(padding: 0)
         }
         // A finished download shows up when the model is ready.
-        .task(id: app.cleanupReady) { downloaded = Set(TernModel.allCases.filter(\.isDownloaded)) }
+        .task(id: app.dictation.cleanupReady) { downloaded = Set(TernModel.allCases.filter(\.isDownloaded)) }
     }
 }
 
@@ -174,11 +174,11 @@ private struct ModelOption: View {
     @Environment(AppModel.self) private var app
     @State private var hovering = false
 
-    private var picked: Bool { app.cleanupModel == model }
+    private var picked: Bool { app.dictation.cleanupModel == model }
     private var size: String { model.downloadSize.formatted(.byteCount(style: .file)) }
 
     var body: some View {
-        Button { if !picked { app.pickCleanup(model) } } label: {
+        Button { if !picked { app.dictation.pickCleanup(model) } } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     RadioMark(on: picked)
@@ -210,16 +210,16 @@ private struct ModelOption: View {
 
     private var statusText: String {
         guard picked else { return isDownloaded ? "Downloaded" : "Download \(size)" }
-        if app.cleanupReady { return "In use" }
-        return app.cleanupProblem ?? (app.cleanupProgress < 1 ? "Downloading, \(Int(app.cleanupProgress * 100))%" : "Getting ready")
+        if app.dictation.cleanupReady { return "In use" }
+        return app.dictation.cleanupProblem ?? (app.dictation.cleanupProgress < 1 ? "Downloading, \(Int(app.dictation.cleanupProgress * 100))%" : "Getting ready")
     }
 
     @ViewBuilder private var status: some View {
-        if picked, !app.cleanupReady, app.cleanupProblem == nil {
+        if picked, !app.dictation.cleanupReady, app.dictation.cleanupProblem == nil {
             HStack(spacing: 8) {
-                if app.cleanupProgress < 1 {
-                    ProgressView(value: app.cleanupProgress)
-                    Text(app.cleanupProgress, format: .percent.precision(.fractionLength(0))).monospacedDigit().fixedSize()
+                if app.dictation.cleanupProgress < 1 {
+                    ProgressView(value: app.dictation.cleanupProgress)
+                    Text(app.dictation.cleanupProgress, format: .percent.precision(.fractionLength(0))).monospacedDigit().fixedSize()
                 } else {
                     ProgressView().controlSize(.mini)
                     Text(statusText)
@@ -227,7 +227,7 @@ private struct ModelOption: View {
             }
             .foregroundStyle(Tokens.muted)
         } else if picked || isDownloaded {
-            Text(statusText).foregroundStyle(picked ? app.cleanupReady ? Tokens.tint : Ghenti.error : Tokens.muted)
+            Text(statusText).foregroundStyle(picked ? app.dictation.cleanupReady ? Tokens.tint : Ghenti.error : Tokens.muted)
         } else {
             Label(statusText, systemImage: "arrow.down.circle").foregroundStyle(Tokens.ink)
         }
@@ -258,7 +258,7 @@ extension TernModel {
         case .full: "Full precision. Can be slow with 16 GB or less."
         case .small: "Uses less memory. Gets more spoken numbers wrong."
         }
-        return self == AppModel.standardCleanup ? "Recommended for this Mac. " + detail : detail
+        return self == Dictation.standardCleanup ? "Recommended for this Mac. " + detail : detail
     }
 
     var source: String { self == .small ? "Tuned from Qwen3.5. Apache 2.0." : "Tuned from Google’s Gemma 4. Apache 2.0." }
@@ -286,24 +286,24 @@ private struct MicrophoneSettings: View {
 
     var body: some View {
         // A microphone that's been unplugged leaves Glide on the default one.
-        let picked = app.microphones.first { $0.id == app.microphoneID }?.id ?? ""
+        let picked = app.dictation.microphones.first { $0.id == app.dictation.microphoneID }?.id ?? ""
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle("Microphone")
             VStack(spacing: 0) {
                 HStack(spacing: 16) {
-                    LiveWave(bar: app.bar, live: app.micTesting, count: 32, height: 44).frame(maxWidth: .infinity, alignment: .leading)
-                    if app.hasMicrophone {
-                        Button(app.micTesting ? "Stop" : "Test") { app.micTesting ? app.stopMicTest() : app.startMicTest() }
-                            .buttonStyle(GlideButton(secondary: !app.micTesting))
+                    LiveWave(bar: app.bar, live: app.dictation.micTesting, count: 32, height: 44).frame(maxWidth: .infinity, alignment: .leading)
+                    if app.dictation.hasMicrophone {
+                        Button(app.dictation.micTesting ? "Stop" : "Test") { app.dictation.micTesting ? app.dictation.stopMicTest() : app.dictation.startMicTest() }
+                            .buttonStyle(GlideButton(secondary: !app.dictation.micTesting))
                     } else {
-                        Button("Allow", action: app.requestMicrophone).buttonStyle(GlideButton())
+                        Button("Allow", action: app.dictation.requestMicrophone).buttonStyle(GlideButton())
                     }
                 }
                 .padding(.horizontal, 18).frame(height: 76)
                 Divider()
                 VStack(spacing: 2) {
                     MicrophoneOption(name: "System default", detail: AudioRecorder.defaultName, symbol: "gearshape", picked: picked.isEmpty) { pick("") }
-                    ForEach(app.microphones) { microphone in
+                    ForEach(app.dictation.microphones) { microphone in
                         MicrophoneOption(name: microphone.name, symbol: microphone.symbol, picked: picked == microphone.id) { pick(microphone.id) }
                     }
                 }
@@ -315,18 +315,18 @@ private struct MicrophoneSettings: View {
         }
         .frame(maxWidth: .infinity)
         .task {
-            app.refreshMicrophones()
-            for await _ in AudioRecorder.changes { app.refreshMicrophones() }
+            app.dictation.refreshMicrophones()
+            for await _ in AudioRecorder.changes { app.dictation.refreshMicrophones() }
         }
         // Dictation waits while a test runs, so one must not outlast the page.
-        .onLeave(app.stopMicTest)
+        .onLeave(app.dictation.stopMicTest)
     }
 
     private func pick(_ id: String) {
-        app.microphoneID = id
-        guard app.micTesting else { return }
-        app.stopMicTest()
-        app.startMicTest()
+        app.dictation.microphoneID = id
+        guard app.dictation.micTesting else { return }
+        app.dictation.stopMicTest()
+        app.dictation.startMicTest()
     }
 }
 
@@ -403,7 +403,7 @@ private struct ShortcutSettings: View {
     }
 
     private func row(_ action: Shortcuts.Action) -> some View {
-        let shortcut = app.shortcuts[action]
+        let shortcut = app.dictation.shortcuts[action]
         let isPicking = picking == action
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
@@ -417,7 +417,7 @@ private struct ShortcutSettings: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             if !isPicking, shortcut != Shortcuts()[action] {
-                Button(action == .handsFree ? "Remove" : "Reset", systemImage: action == .handsFree ? "xmark" : "arrow.counterclockwise") { app.resetShortcut(action) }
+                Button(action == .handsFree ? "Remove" : "Reset", systemImage: action == .handsFree ? "xmark" : "arrow.counterclockwise") { app.dictation.resetShortcut(action) }
                     .labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Tokens.muted)
                     .help(action == .handsFree ? "Remove this shortcut" : "Go back to \(Shortcuts()[action]?.label ?? "")")
             }
@@ -431,8 +431,8 @@ private struct ShortcutSettings: View {
                 }
             }
             .buttonStyle(ShortcutField(active: isPicking))
-            .disabled(!app.hasAccessibility)
-            .help(app.hasAccessibility ? isPicking ? "Cancel" : "Change" : "Glide needs Accessibility first")
+            .disabled(!app.dictation.hasAccessibility)
+            .help(app.dictation.hasAccessibility ? isPicking ? "Cancel" : "Change" : "Glide needs Accessibility first")
             .accessibilityLabel(isPicking ? "Press the new shortcut for \(action.title)" : "Change \(action.title), \(shortcut?.label ?? "no shortcut")")
         }
     }
@@ -440,20 +440,20 @@ private struct ShortcutSettings: View {
     private func detail(_ action: Shortcuts.Action) -> String? {
         switch action {
         case .dictate: "Hold it while you speak"
-        case .handsFree: app.shortcuts.handsFree == nil ? "Double-tap \(app.shortcuts.dictate.label), press again to stop" : "Or double-tap \(app.shortcuts.dictate.label)"
+        case .handsFree: app.dictation.shortcuts.handsFree == nil ? "Double-tap \(app.dictation.shortcuts.dictate.label), press again to stop" : "Or double-tap \(app.dictation.shortcuts.dictate.label)"
         case .pasteLast, .cancel: nil
         }
     }
 
     private func pick(_ action: Shortcuts.Action) {
         stop()
-        guard app.pickShortcut({ press in pressed(press, for: action) }) else { return }
+        guard app.dictation.pickShortcut({ press in pressed(press, for: action) }) else { return }
         picking = action
     }
 
     private func stop() {
         guard picking != nil else { return }
-        app.pickShortcut(nil)
+        app.dictation.pickShortcut(nil)
         (picking, held, problem) = (nil, [], nil)
     }
 
@@ -468,7 +468,7 @@ private struct ShortcutSettings: View {
         case .shortcut(let shortcut):
             held = []
             do {
-                try app.setShortcut(action, to: shortcut)
+                try app.dictation.setShortcut(action, to: shortcut)
                 stop()
             } catch {
                 problem = switch error {
@@ -534,7 +534,7 @@ private struct StyleSettings: View {
 
     var body: some View {
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleIdentifier)
-        let ids = Set(app.store.records.compactMap(\.app) + running + Array(app.styles.keys)).subtracting([Bundle.main.bundleIdentifier ?? ""])
+        let ids = Set(app.store.records.compactMap(\.app) + running + Array(app.personalization.styles.keys)).subtracting([Bundle.main.bundleIdentifier ?? ""])
         let apps = ids.map { (id: $0, name: InstalledApp.find($0)?.name ?? $0) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         SettingsGroup(title: "Writing style") {
             SettingRow(title: "Style by app", detail: "Natural keeps your wording. Formal and Casual adjust the tone in the apps you choose.") {
@@ -544,15 +544,15 @@ private struct StyleSettings: View {
                     }
                 }
             }
-            ForEach(apps.filter { app.style(for: $0.id) != .natural }, id: \.id) { item in
+            ForEach(apps.filter { app.personalization.style(for: $0.id) != .natural }, id: \.id) { item in
                 SettingRow(title: item.name) { picker(item.id, name: item.name).labelsHidden() }
             }
         }
     }
 
     private func picker(_ id: String, name: String) -> some View {
-        Picker("Style for \(name)", selection: Binding(get: { app.style(for: id) }, set: { style in
-            app.styles[id] = style == .natural ? nil : style.rawValue
+        Picker("Style for \(name)", selection: Binding(get: { app.personalization.style(for: id) }, set: { style in
+            app.personalization.styles[id] = style == .natural ? nil : style.rawValue
         })) {
             ForEach(WritingStyle.allCases, id: \.self) { style in
                 Text(style.rawValue.capitalized).tag(style)
@@ -601,11 +601,11 @@ private struct LearningSettings: View {
                 Text("This can't be undone. Learned words are kept.")
             }
             SettingRow(title: "Learning data", detail: "Learned words, correction labels, recordings and personal models.") {
-                Button("Delete…", role: .destructive) { confirming = true }.buttonStyle(GlideButton(secondary: true)).disabled(app.isTraining)
+                Button("Delete…", role: .destructive) { confirming = true }.buttonStyle(GlideButton(secondary: true)).disabled(app.personalization.isTraining)
             }
             .confirmationDialog("Delete what Glide has learned?", isPresented: $confirming) {
                 Button("Delete Learning Data", role: .destructive) {
-                    app.deleteLearningData()
+                    app.personalization.deleteLearningData(dictation: app.dictation)
                 }
             } message: {
                 Text("Learned words, correction labels, recordings and personal models are removed. Your history text stays.")
@@ -727,12 +727,12 @@ private struct AppSettings: View {
             SwitchRow(title: "Offer to record when a call starts", isOn: $prompts)
             SettingRow(title: "Setup") { Button("Review…") { app.open("setup") }.buttonStyle(GlideButton(secondary: true)) }
             SettingRow(
-                title: app.modelFailed ? "Speech model failed to load" : "Speech model",
+                title: app.dictation.modelFailed ? "Speech model failed to load" : "Speech model",
                 detail: SpeechRecognizer.attribution + " CC BY 4.0."
             ) {
-                if app.modelFailed {
-                    Button("Try Again", action: app.retryModel).buttonStyle(GlideButton(secondary: true))
-                } else if let progress = app.modelProgress {
+                if app.dictation.modelFailed {
+                    Button("Try Again", action: app.dictation.retryModel).buttonStyle(GlideButton(secondary: true))
+                } else if let progress = app.dictation.modelProgress {
                     ProgressView(value: progress).frame(width: 120).accessibilityLabel("Loading")
                 } else {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([SpeechRecognizer.modelDirectory]) }

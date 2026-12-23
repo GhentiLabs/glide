@@ -8,7 +8,7 @@ import os
 private let log = Logger(subsystem: "com.ghentilabs.glide", category: "imports")
 
 /// Bringing in a file, a video or a podcast, to be transcribed by speaker as a meeting is.
-extension AppModel {
+extension MeetingController {
     /// yt-dlp, which fetches the sound of a video or podcast link, where Homebrew puts it.
     var downloader: URL? { Self.tool("yt-dlp") }
     var homebrew: URL? { Self.tool("brew") }

@@ -5,6 +5,8 @@ import Foundation
 import FieldContext
 import GlideCore
 import Overlay
+import Store
+import Observation
 import Recognizer
 import os
 
@@ -12,7 +14,33 @@ private let log = Logger(subsystem: "com.ghentilabs.glide", category: "meetings"
 
 /// Meetings: noticing a call, offering to record it, recording it or a room, and turning the audio into a transcript by
 /// speaker, with the people Glide knows by voice named.
-extension AppModel {
+@MainActor @Observable
+final class MeetingController {
+    let dictation: Dictation
+    let recognizer: SpeechRecognizer
+    let bar: BarModel
+    @ObservationIgnored var openMain: () -> Void = {}
+    let meetings = MeetingStore(directory: MeetingStore.defaultDirectory)
+    /// The call being recorded, and the app it is in; nil when none is.
+    var meetingPaused = false
+    @ObservationIgnored var meetingPanel: NSPanel?
+    @ObservationIgnored var zoomCall = ZoomCall()
+    var meeting: (meeting: Meeting, recorder: MeetingRecorder, app: String?)?
+    /// What has been said so far in the meeting being recorded. The finished transcript is made again from the whole recording.
+    var live: Meeting?
+    /// The meeting whose transcript is being made.
+    var transcribing: Set<UUID> = []
+    let voices = VoiceStore(url: VoiceStore.defaultURL)
+    /// Files and links whose audio is still being fetched.
+    var importing = 0
+    var installingDownloader = false
+
+    init(dictation: Dictation, bar: BarModel) {
+        self.dictation = dictation
+        self.recognizer = dictation.recognizer
+        self.bar = bar
+    }
+
     /// Checks every two seconds which call app has the microphone. Offers to record once per call, and stops a recording
     /// a few seconds after its app lets go of the microphone.
     func watchForCalls() async {
@@ -27,7 +55,7 @@ extension AppModel {
                 guard !meetingPaused, let app = meeting.app else { quiet = 0; continue }  // started by hand: stopped by hand
                 quiet = call?.prefix == app ? 0 : quiet + 1
                 if quiet >= 3 { quiet = 0; stopMeeting() }
-            } else if let call, call.prefix != offered, !paused {
+            } else if let call, call.prefix != offered, !dictation.paused {
                 offered = call.prefix
                 offerToRecord(call)
             } else if call == nil {
@@ -72,7 +100,7 @@ extension AppModel {
         while meeting?.meeting.id == record.id {
             try? await Task.sleep(for: .seconds(2))
             // The model is still loading: what's said meanwhile is read once it has.
-            if modelProgress != nil, !modelFailed { continue }
+            if dictation.modelProgress != nil, !dictation.modelFailed { continue }
             var sound = recorder.take()
             if record.title == nil {
                 (sound.mic, echo) = await Task.detached { [sound, echo] in
@@ -167,7 +195,7 @@ extension AppModel {
     /// Every meeting without a transcript, oldest first, including any a quit or crash left behind and any that arrive
     /// while another is being made. One that fails waits for the next launch.
     func transcribeWaitingMeetings() {
-        guard modelProgress == nil, transcribing.isEmpty, let first = waiting(besides: []) else { return }
+        guard dictation.modelProgress == nil, transcribing.isEmpty, let first = waiting(besides: []) else { return }
         transcribing = [first.id]
         Task {
             var tried = Set<UUID>()
@@ -317,6 +345,6 @@ extension AppModel {
 
     func openMeetings() {
         UserDefaults.standard.set("meetings", forKey: "mainSection")
-        open("main")
+        openMain()
     }
 }

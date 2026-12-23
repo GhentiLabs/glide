@@ -20,7 +20,7 @@ extension Labeller {
     /// enough corrections, and enough of them held out.
     public static func cleanupPairs(
         from records: [DictationRecord], isMisspelled: (String) -> Bool, fits: (String) -> Bool = { _ in true }
-    ) -> [(id: UUID, input: String, target: String, heldOut: Bool, corrected: Bool)] {
+    ) -> [CleanupPair] {
         let usable = records.filter {
             $0.excluded != true && $0.skipReason == nil && ($0.style ?? .natural) == .natural
                 && !transcript($0).isEmpty && fits(transcript($0)) && doubt($0, isMisspelled: isMisspelled) == nil
@@ -41,7 +41,7 @@ extension Labeller {
             .map { ($0, written($0.refinedText, for: $0)) }
         return (corrections + kept).sorted { $0.0.time < $1.0.time }.map { record, target in
             // Held out by what was heard, so typing in what was said later doesn't move it to the other side.
-            (record.id, transcript(record), target, isHeldOut(record.rawTranscript), corrected.contains(record.id))
+            CleanupPair(input: transcript(record), target: target, id: record.id, heldOut: isHeldOut(record.rawTranscript), corrected: corrected.contains(record.id))
         }
     }
 

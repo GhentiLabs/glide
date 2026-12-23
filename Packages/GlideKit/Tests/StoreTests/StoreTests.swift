@@ -20,6 +20,23 @@ import Testing
         #expect(audio.load(recent.id) == Data([1]))
     }
 
+    @Test func remoteChangesInvalidateTrainingWithoutEchoingToSync() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = Store(directory: dir)
+        var local: [UUID] = [], invalidated: [Set<UUID>] = []
+        store.onRecordsChange = { local += $0 + $1 }
+        store.onTrainingChange = { invalidated.append($0) }
+        var record = DictationRecord(app: nil, rawTranscript: "call home", refinedText: "Call home.")
+        store.add(record)
+        record.excluded = true
+        store.applyRemote(record)
+        store.removeRemote([record.id])
+        #expect(local == [record.id])
+        #expect(invalidated == [[record.id], [record.id], [record.id]])
+        #expect(store.records.isEmpty)
+    }
+
     @Test func acousticProfileIsPrivateAndRemovedWithRecordings() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

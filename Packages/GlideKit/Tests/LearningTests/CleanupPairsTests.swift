@@ -31,6 +31,18 @@ import Testing
         return (held.prefix(heldOut) + trained.prefix(count - heldOut)).enumerated().map { restored($1, at: $0) }
     }
 
+    @Test func trainNowAndAutomaticRunsRequireUntouchedControls() {
+        let corrections = Labeller.cleanupPairs(from: corrections(), isMisspelled: { _ in false })
+        #expect(TrainingPlan(speech: [], cleanup: corrections).cleanup.isEmpty)
+        let untouched = CleanupPair(input: "Hello", target: "Hello.", heldOut: true, corrected: false)
+        #expect(TrainingPlan(speech: [], cleanup: corrections + [untouched]).cleanup.count == 33)
+        #expect(!TrainingPlan.ready([], previous: [], last: nil, minimumNew: 1, automatic: false))
+        #expect(TrainingPlan.ready(["a"], previous: ["a"], last: .now, minimumNew: 1, automatic: false))
+        #expect(!TrainingPlan.ready(["a"], previous: ["a"], last: nil, minimumNew: 1, automatic: true))
+        #expect(!TrainingPlan.ready(["a"], previous: [], last: .now, minimumNew: 1, automatic: true))
+        #expect(TrainingPlan.ready(["a"], previous: [], last: .distantPast, minimumNew: 1, automatic: true))
+    }
+
     @Test func restoredWordsTeachTheCleanupModel() {
         #expect(restored("Thursday", at: 0).diff.map(\.kind) == [.restored, .formatting])
         let pairs = Labeller.cleanupPairs(from: corrections(), isMisspelled: { _ in false })

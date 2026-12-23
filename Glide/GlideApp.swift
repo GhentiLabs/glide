@@ -16,7 +16,7 @@ struct GlideApp: App {
         }
 
         Window("Glide", id: "main") {
-            MainWindow().environment(app).environment(updates)
+            MainWindow().environment(app).environment(app.calls).environment(updates)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultLaunchBehavior(.suppressed)
@@ -55,9 +55,9 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         Group {
-            if app.meeting != nil {
-                Image(systemName: app.meetingPaused ? "pause.circle.fill" : "mic.circle.fill")
-                    .accessibilityLabel(app.meetingPaused ? "Meeting paused" : "Recording meeting")
+            if app.calls.meeting != nil {
+                Image(systemName: app.calls.meetingPaused ? "pause.circle.fill" : "mic.circle.fill")
+                    .accessibilityLabel(app.calls.meetingPaused ? "Meeting paused" : "Recording meeting")
             } else {
                 Image(nsImage: Self.glyph)
             }
@@ -114,20 +114,20 @@ private struct MenuBarMenu: View {
     @Environment(Updates.self) private var updates
 
     var body: some View {
-        @Bindable var app = app
-        Text(app.status)
+        @Bindable var dictation = app.dictation
+        Text(app.dictation.status)
         Divider()
-        Picker("Microphone", selection: $app.microphoneID) {
+        Picker("Microphone", selection: $dictation.microphoneID) {
             Text("System Default").tag("")
-            ForEach(app.microphones) { Text($0.name).tag($0.id) }
+            ForEach(app.dictation.microphones) { Text($0.name).tag($0.id) }
         }
-        Toggle("Pause Glide", isOn: $app.paused)
-        if let meeting = app.meeting {
-            Button(app.meetingPaused ? "Resume Meeting" : "Pause Meeting") { app.toggleMeetingPause() }
-            Button(meeting.meeting.title == nil ? "Stop Recording the \(meeting.meeting.app) Call" : "Stop Recording the Meeting") { app.stopMeeting() }
+        Toggle("Pause Glide", isOn: $dictation.paused)
+        if let meeting = app.calls.meeting {
+            Button(app.calls.meetingPaused ? "Resume Meeting" : "Pause Meeting") { app.calls.toggleMeetingPause() }
+            Button(meeting.meeting.title == nil ? "Stop Recording the \(meeting.meeting.app) Call" : "Stop Recording the Meeting") { app.calls.stopMeeting() }
         } else {
-            Button("Record a Call") { app.startMeeting(nil) }
-            Button("Record in Person") { app.startMeeting(nil, room: true) }
+            Button("Record a Call") { app.calls.startMeeting(nil) }
+            Button("Record in Person") { app.calls.startMeeting(nil, room: true) }
         }
         Divider()
         if !app.isSetupDone { Button("Set Up Glide…") { app.open("setup") } }

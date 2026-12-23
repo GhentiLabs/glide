@@ -10,7 +10,7 @@ struct Correction: Identifiable {
 
     @MainActor static func all(in app: AppModel) -> [Correction] {
         app.store.records.filter { !$0.diff.isEmpty }.map { record in
-            Correction(record: record, doubt: Labeller.doubt(record) { !AppModel.isCommonWord($0) })
+            Correction(record: record, doubt: Labeller.doubt(record) { !Personalization.isCommonWord($0) })
         }
     }
 
@@ -62,7 +62,7 @@ struct CorrectionsView: View {
 
     var body: some View {
         // Worked out here, away from the list's own state, because checking the spelling of every fix takes a while.
-        let words = app.store.dictionary.compactMap { entry in Labeller.doubt(entry, isCommonWord: AppModel.isCommonWord).map { (entry, $0) } }
+        let words = app.store.dictionary.compactMap { entry in Labeller.doubt(entry, isCommonWord: Personalization.isCommonWord).map { (entry, $0) } }
         CorrectionList(all: Correction.all(in: app).filter { $0.matches(query) }, words: query.isEmpty ? words : [], scroll: scroll)
     }
 }
@@ -190,7 +190,7 @@ private struct CorrectionList: View {
 
     private func choose(_ cause: EditSpan.Cause, for change: Int, in item: Correction) {
         guard item.record.excluded != true else { return }
-        app.decide(item.id, change: change, cause)
+        app.personalization.decide(item.id, change: change, cause)
         if item.record.diff.indices.contains(change + 1) { self.change = change + 1 }
     }
 
@@ -198,11 +198,11 @@ private struct CorrectionList: View {
     private func approve(_ item: Correction, in shown: [Correction]) {
         let at = shown.firstIndex { $0.id == item.id } ?? 0
         let next = shown.indices.contains(at + 1) ? shown[at + 1].id : nil
-        app.confirm(item.id)
+        app.personalization.confirm(item.id)
         show(next)
     }
 
-    private func ignore(_ item: Correction) { app.setExcluded(item.id, item.record.excluded != true) }
+    private func ignore(_ item: Correction) { app.personalization.setExcluded(item.id, item.record.excluded != true) }
 }
 
 private struct FilterChip: View {
@@ -392,7 +392,7 @@ private struct OpenCorrection: View {
 
     private func save() {
         guard let draft, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        app.correct(record.id, to: draft)
+        app.personalization.correct(record.id, to: draft)
         self.draft = nil
     }
 }
@@ -497,7 +497,7 @@ private struct ChangeRow: View {
     private var effect: String {
         switch span.cause {
         case .misheard:
-            if let word = app.word(taughtBy: span) {
+            if let word = app.personalization.word(taughtBy: span) {
                 app.store.dictionary.contains { $0.word.caseInsensitiveCompare(word) == .orderedSame }
                     ? "“\(word)” is in your dictionary" : "Adds “\(word)” to your dictionary"
             } else {

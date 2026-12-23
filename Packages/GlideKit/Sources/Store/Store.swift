@@ -14,6 +14,8 @@ public final class Store {
     @ObservationIgnored public var onVocabularyChange: (([DictionaryEntry]) -> Void)?
     /// Called after records change or go away on this Mac, so sync can send them. Changes from sync don't call it.
     @ObservationIgnored public var onRecordsChange: ((_ changed: [UUID], _ deleted: [UUID]) -> Void)?
+    /// Local and synced mutations both invalidate training. Only local ones queue a sync upload.
+    @ObservationIgnored public var onTrainingChange: ((Set<UUID>) -> Void)?
     @ObservationIgnored private let recordsURL: URL
     @ObservationIgnored private let dictionaryURL: URL
 
@@ -33,8 +35,7 @@ public final class Store {
         var record = record
         record.modified = .now
         records.insert(record, at: 0)
-        save(records, to: recordsURL)
-        onRecordsChange?([record.id], [])
+        saveHistory([record.id])
     }
 
     /// What the edit tracker or the history editor settled on. An edit made in history outranks the tracker,
@@ -61,8 +62,7 @@ public final class Store {
         records[index].labellerVersion = labellerVersion
         if let fieldKind { records[index].fieldKind = fieldKind }
         records[index].modified = .now
-        save(records, to: recordsURL)
-        onRecordsChange?([id], [])
+        saveHistory([id])
     }
 
     /// "Not a Correction": the record stays in history and never trains anything.
@@ -70,8 +70,7 @@ public final class Store {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         records[index].excluded = excluded ? true : nil
         records[index].modified = .now
-        save(records, to: recordsURL)
-        onRecordsChange?([id], [])
+        saveHistory([id])
     }
 
     /// "Looks Right" on a doubted fix: it trains again, and what was unclear in it is settled.
@@ -99,15 +98,13 @@ public final class Store {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         change(&records[index])
         records[index].modified = .now
-        save(records, to: recordsURL)
-        onRecordsChange?([id], [])
+        saveHistory([id])
     }
 
     public func clearHistory() {
         let ids = records.map(\.id)
         records.removeAll()
-        save(records, to: recordsURL)
-        onRecordsChange?([], ids)
+        saveHistory([], deleted: ids)
     }
 
     /// A record from another device: inserted in time order, or replacing this Mac's copy.
@@ -117,13 +114,19 @@ public final class Store {
         } else {
             records.insert(record, at: records.firstIndex { $0.time < record.time } ?? records.endIndex)
         }
-        save(records, to: recordsURL)
+        saveHistory([record.id], remote: true)
     }
 
     /// Deleted on another device.
     public func removeRemote(_ ids: Set<UUID>) {
         records.removeAll { ids.contains($0.id) }
+        saveHistory([], deleted: Array(ids), remote: true)
+    }
+
+    private func saveHistory(_ changed: [UUID], deleted: [UUID] = [], remote: Bool = false) {
         save(records, to: recordsURL)
+        onTrainingChange?(Set(changed + deleted))
+        if !remote { onRecordsChange?(changed, deleted) }
     }
 
     public func upsert(_ entry: DictionaryEntry) {
@@ -152,6 +155,7 @@ public final class Store {
             records[i].labellerVersion = nil
         }
         save(records, to: recordsURL)
+        onTrainingChange?(Set(records.map(\.id)))
         remove(entries: Set(dictionary.map(\.id)))
     }
 

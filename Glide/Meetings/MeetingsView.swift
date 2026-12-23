@@ -14,8 +14,8 @@ struct MeetingsView: View {
     @State private var query = ""
 
     private var results: [Meeting] {
-        app.meetings.meetings.filter { meeting in
-            meeting.id != app.meeting?.meeting.id && (query.isEmpty || meeting.name.localizedCaseInsensitiveContains(query)
+        app.calls.meetings.meetings.filter { meeting in
+            meeting.id != app.calls.meeting?.meeting.id && (query.isEmpty || meeting.name.localizedCaseInsensitiveContains(query)
                 || meeting.speakers.contains { $0.localizedCaseInsensitiveContains(query) }
                 || meeting.lines.contains { $0.text.localizedCaseInsensitiveContains(query) })
         }
@@ -25,7 +25,7 @@ struct MeetingsView: View {
     @State private var askingForLink = false
 
     var body: some View {
-        if let id = selected, let meeting = app.meetings.meetings.first(where: { $0.id == id }) {
+        if let id = selected, let meeting = app.calls.meetings.meetings.first(where: { $0.id == id }) {
             MeetingDetail(meeting: meeting) { selected = nil }
         } else {
             ScrollView {
@@ -38,8 +38,8 @@ struct MeetingsView: View {
                             Button("Import from a link…", systemImage: "link") { askingForLink = true }
                             Divider()
                             Button("Meeting setup…", systemImage: "slider.horizontal.3") { showGuide = true }
-                            Button("Export local transcripts…", systemImage: "square.and.arrow.up") { app.exportMeetings() }
-                                .disabled(!app.meetings.meetings.contains { $0.transcribed != nil })
+                            Button("Export local transcripts…", systemImage: "square.and.arrow.up") { app.calls.exportMeetings() }
+                                .disabled(!app.calls.meetings.meetings.contains { $0.transcribed != nil })
                         } label: {
                             Image(systemName: "ellipsis")
                         }
@@ -47,13 +47,13 @@ struct MeetingsView: View {
                         .menuStyle(.button).buttonStyle(CircleButton()).menuIndicator(.hidden).fixedSize()
                         .accessibilityLabel("Meeting options").help("Meeting options")
                         Button("New meeting", systemImage: "plus") { showGuide = true }
-                            .buttonStyle(GlideButton()).disabled(app.meeting != nil)
+                            .buttonStyle(GlideButton()).disabled(app.calls.meeting != nil)
                     }
-                    if let current = app.meeting {
+                    if let current = app.calls.meeting {
                         VStack(spacing: 14) {
                             Text(current.meeting.name).font(.title3.weight(.semibold)).lineLimit(1)
                             MeetingControls()
-                            if app.meetingPaused {
+                            if app.calls.meetingPaused {
                                 Text("Audio capture is off until you resume.").font(.callout).foregroundStyle(.secondary)
                             }
                             Divider()
@@ -63,7 +63,7 @@ struct MeetingsView: View {
                     } else if !guideDone && !shared {
                         HStack {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(app.meetings.meetings.isEmpty ? "Your first meeting" : "Choose how to record").font(Ghenti.font(16, .semibold))
+                                Text(app.calls.meetings.meetings.isEmpty ? "Your first meeting" : "Choose how to record").font(Ghenti.font(16, .semibold))
                                 Text("See how Glide captures each speaker, then choose when to get a recording prompt.")
                                     .font(Ghenti.font(13)).foregroundStyle(Tokens.muted).fixedSize(horizontal: false, vertical: true)
                                 Button("Set up meetings") { showGuide = true }.buttonStyle(GlideButton()).padding(.top, 6)
@@ -77,7 +77,7 @@ struct MeetingsView: View {
                                 .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted).padding(8)
                         }
                     }
-                    if app.importing > 0 {
+                    if app.calls.importing > 0 {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text("Getting the audio…").foregroundStyle(.secondary)
@@ -107,11 +107,11 @@ struct MeetingsView: View {
                     showGuide = false
                     guideDone = true
                     shared = false
-                    app.startMeeting(nil, room: room)
+                    app.calls.startMeeting(nil, room: room)
                 }
             }
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.audio, .movie]) { picked in
-                if case .success(let file) = picked { app.importFile(file) }
+                if case .success(let file) = picked { app.calls.importFile(file) }
             }
             .sheet(isPresented: $askingForLink) { LinkSheet() }
         }
@@ -146,7 +146,7 @@ struct MeetingsView: View {
             }
             Label("Private until you share a transcript. Voiceprints stay on this Mac.", systemImage: "lock")
                 .font(Ghenti.font(12)).foregroundStyle(Tokens.muted)
-            if !app.voices.voices.isEmpty { KnownVoices() }
+            if !app.calls.voices.voices.isEmpty { KnownVoices() }
         }
     }
 }
@@ -160,16 +160,16 @@ private struct LinkSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import from a Link").font(.headline)
-            if app.downloader != nil {
+            if app.calls.downloader != nil {
                 TextField("Link to a video or podcast episode", text: $text).textFieldStyle(.roundedBorder).onSubmit(go)
                 Text("YouTube and most podcast pages work. Spotify's audio is protected and can't be fetched.")
                     .font(.callout).foregroundStyle(.secondary)
-            } else if app.homebrew != nil {
+            } else if app.calls.homebrew != nil {
                 Text("Links are fetched with yt-dlp, a free tool this Mac doesn't have yet.").foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    Button(app.installingDownloader ? "Installing…" : "Install with Homebrew") { app.installDownloader() }
-                        .disabled(app.installingDownloader)
-                    if app.installingDownloader { ProgressView().controlSize(.small) }
+                    Button(app.calls.installingDownloader ? "Installing…" : "Install with Homebrew") { app.calls.installDownloader() }
+                        .disabled(app.calls.installingDownloader)
+                    if app.calls.installingDownloader { ProgressView().controlSize(.small) }
                 }
             } else {
                 Text("Links are fetched with yt-dlp, a free tool that installs through Homebrew. Install Homebrew, then come back here.")
@@ -179,7 +179,7 @@ private struct LinkSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                Button("Import", action: go).keyboardShortcut(.defaultAction).disabled(app.downloader == nil || MediaLink.url(text) == nil)
+                Button("Import", action: go).keyboardShortcut(.defaultAction).disabled(app.calls.downloader == nil || MediaLink.url(text) == nil)
             }
         }
         .padding(20).frame(width: 440)
@@ -187,7 +187,7 @@ private struct LinkSheet: View {
 
     private func go() {
         guard let link = MediaLink.url(text) else { return }
-        app.importLink(link)
+        app.calls.importLink(link)
         dismiss()
     }
 }
@@ -200,12 +200,12 @@ private struct KnownVoices: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionTitle("Known Voices")
             Text("Names from you and Zoom stay on this Mac. Glide recognizes these voices in later meetings.").font(.callout).foregroundStyle(.secondary)
-            ForEach(app.voices.voices) { voice in
+            ForEach(app.calls.voices.voices) { voice in
                 HStack(spacing: 10) {
                     Image(systemName: "person.wave.2").foregroundStyle(.secondary)
                     Text(voice.name)
                     Spacer()
-                    Button("Forget") { app.voices.forget(voice.id) }.buttonStyle(.borderless)
+                    Button("Forget") { app.calls.voices.forget(voice.id) }.buttonStyle(.borderless)
                 }
             }
         }
@@ -219,14 +219,14 @@ private struct MeetingRow: View {
     let open: () -> Void
 
     private var state: String {
-        if meeting.transcribed == nil { return app.transcribing.contains(meeting.id) ? "Transcribing…" : "Waiting to transcribe" }
+        if meeting.transcribed == nil { return app.calls.transcribing.contains(meeting.id) ? "Transcribing…" : "Waiting to transcribe" }
         return Duration.seconds(meeting.duration).formatted(.time(pattern: .minuteSecond))
     }
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 12) {
-                if app.transcribing.contains(meeting.id) {
+                if app.calls.transcribing.contains(meeting.id) {
                     ProgressView().controlSize(.small).frame(width: 34)
                 } else {
                     Image(systemName: meeting.title == nil ? "phone" : meeting.app == "Import" ? "film" : "person.2")
@@ -268,7 +268,7 @@ private struct MeetingDetail: View {
     /// In a call the first speaker is the user's own microphone, which isn't theirs to rename.
     private var others: Range<Int> { (meeting.hasOwnTrack ? 1 : 0)..<meeting.speakers.count }
     private var hasAudio: Bool {
-        [MeetingRecorder.roomFile, MeetingRecorder.callFile, MeetingRecorder.micFile].contains { app.track($0, of: meeting.id) != nil }
+        [MeetingRecorder.roomFile, MeetingRecorder.callFile, MeetingRecorder.micFile].contains { app.calls.track($0, of: meeting.id) != nil }
     }
 
     var body: some View {
@@ -293,7 +293,7 @@ private struct MeetingDetail: View {
                                     ForEach(2...8, id: \.self) { Text("\($0) speakers").tag($0) }
                                 }
                                 .fixedSize()
-                                Button("Split Again") { app.redoSplit(meeting.id, speakers: count == 0 ? nil : count) }
+                                Button("Split Again") { app.calls.redoSplit(meeting.id, speakers: count == 0 ? nil : count) }
                             }
                             Text("For when two people came out as one. \(meeting.hasOwnTrack ? "Count the people on the call, without you. " : "")Glide may find a speaker more than you ask for: give two the same name to join them.")
                                 .font(.callout).foregroundStyle(.secondary)
@@ -342,7 +342,7 @@ private struct MeetingDetail: View {
                     .disabled(meeting.transcribed == nil || meeting.lines.isEmpty)
                     .help("Share with a Ghenti account")
                 Button("Delete…", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                    .disabled(meeting.transcribed == nil || app.transcribing.contains(meeting.id))
+                    .disabled(meeting.transcribed == nil || app.calls.transcribing.contains(meeting.id))
                     .help("Delete audio or meeting")
             }
             .labelStyle(.iconOnly).buttonBorderShape(.circle)
@@ -355,7 +355,7 @@ private struct MeetingDetail: View {
             if hasAudio {
                 Button("Delete Audio Only", role: .destructive) {
                     do {
-                        try FileManager.default.removeItem(at: app.meetings.audioFolder(meeting.id))
+                        try FileManager.default.removeItem(at: app.calls.meetings.audioFolder(meeting.id))
                         back()
                     } catch {
                         NSApp.presentError(error)
@@ -363,7 +363,7 @@ private struct MeetingDetail: View {
                 }
             }
             Button("Delete Meeting", role: .destructive) {
-                app.meetings.delete(meeting.id)
+                app.calls.meetings.delete(meeting.id)
                 back()
             }
         } message: {
@@ -387,7 +387,7 @@ private struct MeetingDetail: View {
             VStack(alignment: .leading, spacing: 5) {
                 Menu {
                     ForEach(meeting.speakers.indices.filter { $0 != line.speaker }, id: \.self) { speaker in
-                        Button(meeting.speakers[speaker]) { app.moveLine(number, in: meeting.id, to: speaker) }
+                        Button(meeting.speakers[speaker]) { app.calls.moveLine(number, in: meeting.id, to: speaker) }
                     }
                 } label: {
                     Text(name).font(.callout.weight(.semibold)).foregroundStyle(color)
@@ -417,9 +417,9 @@ private struct SpeakerName: View {
             Image(systemName: "person.wave.2").foregroundStyle(.secondary)
             TextField("Name", text: $name)
                 .textFieldStyle(.roundedBorder).frame(maxWidth: 240)
-                .onSubmit { app.nameSpeaker(index, in: meeting.id, name) }
+                .onSubmit { app.calls.nameSpeaker(index, in: meeting.id, name) }
             Menu {
-                ForEach(choices, id: \.self) { choice in Button(choice) { app.nameSpeaker(index, in: meeting.id, choice) } }
+                ForEach(choices, id: \.self) { choice in Button(choice) { app.calls.nameSpeaker(index, in: meeting.id, choice) } }
             } label: {
                 Image(systemName: "person.crop.circle.badge.questionmark")
             }
@@ -434,11 +434,11 @@ private struct SpeakerName: View {
 
     private var choices: [String] {
         let here = meeting.speakers.indices.filter { $0 != index }.map { meeting.speakers[$0] }
-        return here + app.voices.voices.map(\.name).filter { !here.contains($0) && $0 != meeting.speakers[index] }
+        return here + app.calls.voices.voices.map(\.name).filter { !here.contains($0) && $0 != meeting.speakers[index] }
     }
 }
 
-extension AppModel {
+extension MeetingController {
     func showMeetingPanel() {
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: MeetingPanel.size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -500,13 +500,13 @@ private struct MeetingPanel: View {
 
 /// What has been said so far, newest at the bottom.
 private struct LiveTranscript: View {
-    @Environment(AppModel.self) private var app
+    @Environment(MeetingController.self) private var calls
     @State private var position = ScrollPosition(edge: .bottom)
     /// Follows new lines until the user scrolls up to read, and again once they're back at the bottom.
     @State private var follows = true
 
     var body: some View {
-        let lines = app.live?.lines ?? [], speakers = app.live?.speakers ?? [], isCall = app.meeting?.meeting.title == nil
+        let lines = calls.live?.lines ?? [], speakers = calls.live?.speakers ?? [], isCall = calls.meeting?.meeting.title == nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if lines.isEmpty { Text("Listening…").foregroundStyle(Tokens.muted) }
@@ -542,15 +542,15 @@ private struct LiveTranscript: View {
 private struct MeetingControls: View {
     /// In the panel over a call, where the transcript opens and closes.
     var floats = false
-    @Environment(AppModel.self) private var app
+    @Environment(MeetingController.self) private var calls
     @AppStorage("showsLiveTranscript") private var showsTranscript = false
 
     var body: some View {
-        if let session = app.meeting {
-            let paused = app.meetingPaused
+        if let session = calls.meeting {
+            let paused = calls.meetingPaused
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 HStack(spacing: 12) {
-                    Button { app.openMeetings() } label: {
+                    Button { calls.openMeetings() } label: {
                         HStack(spacing: 6) {
                             Circle().fill(paused ? Color.orange : Color.red).frame(width: 8, height: 8)
                             Text(paused ? "Paused" : Duration.seconds(session.recorder.elapsed).formatted(.time(pattern: .minuteSecond)))
@@ -567,15 +567,15 @@ private struct MeetingControls: View {
                     Divider().frame(height: 16)
                     if floats {
                         Button(showsTranscript ? "Hide Transcript" : "Show Transcript", systemImage: "captions.bubble\(showsTranscript ? ".fill" : "")") {
-                            app.toggleLiveTranscript()
+                            calls.toggleLiveTranscript()
                         }
                         .help(showsTranscript ? "Hide the transcript" : "Show the transcript as it's made")
                     }
                     Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
-                        app.toggleMeetingPause()
+                        calls.toggleMeetingPause()
                     }
                     .help(paused ? "Resume recording" : "Pause recording")
-                    Button("Finish", systemImage: "stop.fill") { app.stopMeeting() }
+                    Button("Finish", systemImage: "stop.fill") { calls.stopMeeting() }
                         .help("Finish and transcribe")
                 }
                 .labelStyle(.iconOnly).buttonStyle(.plain)
@@ -719,10 +719,10 @@ private struct MeetingSetup: View {
                 HStack {
                     Label(room ? "One microphone for the room" : "Your microphone", systemImage: "mic")
                     Spacer()
-                    if app.hasMicrophone {
+                    if app.dictation.hasMicrophone {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Tokens.tint).accessibilityLabel("Allowed")
                     } else {
-                        Button("Allow") { app.requestMicrophone() }.buttonStyle(GlideButton())
+                        Button("Allow") { app.dictation.requestMicrophone() }.buttonStyle(GlideButton())
                     }
                 }
                 Divider()
@@ -735,7 +735,7 @@ private struct MeetingSetup: View {
                 Button("Done", action: done).keyboardShortcut(.cancelAction).buttonStyle(GlideButton(secondary: true))
                 Spacer()
                 Button("Start recording", systemImage: "record.circle") { record(room) }
-                    .buttonStyle(GlideButton()).disabled(!app.hasMicrophone || app.meeting != nil)
+                    .buttonStyle(GlideButton()).disabled(!app.dictation.hasMicrophone || app.calls.meeting != nil)
             }
         }
         .padding(24).frame(width: 444).font(Ghenti.font(14)).foregroundStyle(Tokens.ink)
