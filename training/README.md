@@ -2,7 +2,7 @@
 
 This folder covers model development and export. The [on-device training pipeline](../README.md#personal-training)
 runs in Swift in GlideKit. It uses Fluid Speech Pro for dictation and supports both the Gemma and Qwen Tern models.
-The original training runs below predate Tern.
+The earlier experiments below include the models that preceded Tern.
 
 Only public or synthetic data is used here. The user's own dictations never leave the Mac.
 
@@ -292,38 +292,42 @@ them whole, gave the same output and trained the same, but doubled every cleanup
 512 ms, p90 0.78 → 1.6 s, Dec 2026), so it isn't shipped. Training leaves out pairs too long to clean whole. MLX is used
 only for nightly training.
 
-## On-device training (design)
+## On-device personalization
 
-A nightly job on the user's Mac, never uploading anything, trains one small add-on per model from the day's
-dictations and corrections:
+The Mac app derives both kinds of training data from reviewed history. A stable hash of the original transcript reserves
+one quarter of transcripts for evaluation, keeping repeats together. `TrainingPlan` requires untouched controls for each
+task. User rewrites and additions do not teach cleanup. If the user confirmed what they actually said, the corrected
+transcript can be used as input. Explicitly styled examples stay out of the global cleanup adapter.
 
-- **Speech model**: LoRA (rank 16, 11M parameters) on the encoder's attention and feed-forward layers, over Fluid
-  Speech Pro's 8-bit MLX weights (751 MB). Training is the same GRPO as on the GPU: sample transcripts, score
-  them against the reference with 1 - WER, raise the log-probability of the better ones. It needs no TDT loss,
-  which parakeet-mlx doesn't have. `asr/mlx_probe.py` runs one step: on an M1 Pro (16 GB) a 15 s clip takes
-  about 2.5 s at 5.5 GB peak, so 200 clips is under 10 minutes, run while the Mac is idle and charging.
-- **Cleanup model**: once a day, when macOS finds the Mac idle (`NSBackgroundActivityScheduler`), `Cleaner/Trainer.swift`
-  trains a rank-8 LoRA add-on in every projection, in MLX Swift, on the transcript and the text the user kept
-  (`Labeller.cleanupPairs`). It trains over the very int8 weights the Neural Engine runs, read from the packages'
-  `weight.bin` through `train.json` (written by `coreml/export_train.py`), so nothing extra is downloaded, and it
-  predicts the same tokens as the Neural Engine. A fix that mixes cleanup with misheard words or rewrites teaches only its cleanup: the rest goes back to what was pasted. One transcript in four, picked by a hash of its text, is held out, so a dictation stays on the same side every night. A run needs 32 corrections, 8 of them held out and 10 it hasn't learned from yet, and always starts from the base model. Transcripts too long to clean are left out. The add-on goes into the LoRA slots of a
-  cloned copy of the packages, which is compiled and kept only if it lowers word edits on the held-out corrections and makes nothing worse among the held-out dictations left as they were and 24 built-in sentences (`Cleaner/Safety.swift`). The
-  compiled head never changes, so it is moved over rather than copied: Core ML keeps another 500 MB in the app's caches for
-  every copy it loads, even after that copy is deleted. On 20
-  made-up pairs from someone who never ends with punctuation, held-out edits went 13 → 1 in 118 s (5 epochs, lr 2e-5)
-  in a debug build on an M1 Pro, with free memory never below 25%. MLX's buffer cache is capped at 512 MB and the trainer
-  is freed before the tuned model compiles; uncapped, a run grew by gigabytes.
-- The two can't train as one network, since text passes between them, but they train from the same log, each
-  toward its own target. A new add-on is kept only if it beats the current one on the user's most recent held-out
-  dictations, as `rl_loop.sh` does; otherwise it's discarded. Add-ons are small files, so rolling back is free.
+**Speech.** `Recognizer/SpeechProfile.swift` learns from the majority speaker's recordings and compares candidates
+with the current profile on the same decoded audio. It uses acoustic examples and confidence-gated rate adjustments.
+The speech LoRA work in `asr/mlx_probe.py` remains a development experiment.
 
-Open questions:
+**Cleanup.** `Cleaner/Trainer.swift` initializes rank-8 A/B factors, computes answer-only cross entropy, differentiates
+the factors with MLX, updates them with Adam and writes scaled factors. Both model families start from the shipped
+base on every run. The active model remains available while the candidate trains.
 
-- The speech model's reference is what was said, not the cleaned text. The usable signal is words the user
-  replaced that the cleanup model didn't change (a misheard name, say); fillers and edits of style don't count.
-- The app has to run the recognizer where an add-on can be applied: MLX (Fluid ships an MLX build) takes one at
-  load time, while Core ML would need the add-on merged and the model reconverted after every update.
-- The app is Swift, so the nightly trainer would be ported to MLX Swift (it has autodiff and optimizers).
+- `QwenWeights.swift` reads the per-row int8 matrices and trainable slots from `train.json` and the small tensors from
+  `train.safetensors`. The recurrent forward pass covers both bodies. Its learning rate is 2e-5 and scale is 10.
+- `GemmaWeights.swift` runs the frozen prefix in Core ML once per example. The final five layers reuse the earlier
+  keys and values. MLX trains their query, output and MLP down projections with a learning rate of 2e-4 and scale 2.
+  Compact decodes its grouped palettes for training. Both formats use the matching full-vocabulary output weights.
+  The exported graph adds separate fp16 LoRA slots in body6, preserving the frozen matrices and compact palettes.
+
+When changing the pinned Gemma exports, regenerate the graphs and weight maps from the matching packages and commit
+them with the new pins. The files include tensor locations and the model graph. They do not include the large weights.
+
+```sh
+python training/coreml/export_gemma_train.py "$OUTPUT" "$COMPACT" Packages/GlideKit/Sources/Cleaner/Gemma
+```
+
+Run `TernEngineTests` with `GLIDE_TERN_DIRECTORY` set to each complete export. For Gemma, check the zero-update
+next-token predictions against Core ML. For all three exports, test learning, acceptance, persistence and reload.
+`Cleaner/Learning.swift` evaluates the staged Core ML candidate against the current decoder. A tie, a regression on
+any untouched control or a worsened safety sentence rejects it. Only accepted packages replace the model's
+`personal/` folder. Cleanup checks safety by words, allowing changes in punctuation and case.
+
+## Earlier development checks
 
 What has been checked on the Mac:
 

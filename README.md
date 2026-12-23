@@ -12,6 +12,17 @@ cd Packages/GlideKit && swift test          # module tests
 ./scripts/release.sh                        # notarized DMG + appcast, uploaded to a draft GitHub release
 ```
 
+## Source map
+
+- `Glide/AppModel.swift` wires the app together. `Glide/Dictation` owns the hotkey, capture, active models, insertion and history.
+  `Glide/Personalization` owns the dictionary, correction review, training schedule and run history.
+  `Glide/Meetings` handles calls, imports and sharing. `Glide/Ghenti` owns the account. Common views live in `Glide/Shared`.
+- `Packages/GlideKit` contains the Swift libraries, tests and `glide-bench`. `Learning` chooses the examples, `Recognizer`
+  handles speech and `Cleaner` runs Tern and the shared LoRA trainer.
+- `training/` contains the development datasets, recipes, evaluation fixtures and Core ML exporters. See its [guide](training/README.md).
+- `services/api/` is the [Go service](services/api/README.md) for encrypted sync, sharing and opt-in uploads.
+  On-device training runs without the service. Release and CI scripts live in `scripts/` and `.github/workflows/`.
+
 ## Tern cleanup
 
 Glide cleans dictations with one of the Tern v1.0 models, picked in Settings. `TernModel.swift` pins a revision and every file's hash.
@@ -32,22 +43,26 @@ of general cleanup training.
 ## Personal training
 
 **Training → Train Now** evaluates speech and the selected cleanup model independently, including on battery. Automatic runs
-check for idle time on external power, five new corrections per model and three days since that model's last completed run.
-Learning from edits must be on. Both tasks reserve corrections and untouched dictations by transcript. Glide keeps a candidate
-only if it reduces word edits on reserved corrections without increasing errors on any untouched test dictation.
+check for idle time on external power and wait three days after that model's last completed run. Speech needs five recorded
+corrections. Cleanup needs 32 corrections, at least eight reserved for testing. Automatic runs also need five new speech
+corrections or ten new cleanup corrections, respectively. Learning from edits must be on.
+
+Both tasks reserve corrections and untouched dictations by transcript. Glide keeps a candidate only if it reduces word edits
+on reserved corrections without increasing errors on any untouched test dictation. Cleanup also checks 24 fixed safety cases.
 
 - Speech replays saved dictation recordings against verbatim references. A local classifier compares the speech encoder's
   features for reviewed or repeated mishearings. The trainer also tests small changes to playback speed and learns when a
   more confident second pass helps. The speaker model used for meetings identifies the majority voice in the training
   dictations. Other voices and clips under a second keep the usual recognizer. Meeting recordings never enter training.
   The speech profile is encrypted with the recording key.
-- E2B and E2B Compact learn a small classifier on the last hidden state of their own Core ML model. Tern 0.8B uses MLX LoRA.
-  The downloaded weights stay intact. **Settings → Privacy → Delete Learning Data** also removes these personal adapters.
+- All three Tern models train rank-8 LoRA adapters with the same MLX optimizer. Gemma E2B and Compact adapt the last five
+  transformer layers. Qwen 0.8B uses the adapter slots throughout its two Core ML bodies. The downloaded weights stay intact.
+  **Settings → Privacy → Delete Learning Data** also removes these personal adapters.
 
 ## Core ML exports
 
-For a local integration test, set `GLIDE_TERN_DIRECTORY` to the downloaded model directory and run
-`TernEngineTests`. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
+For a local integration test, set `GLIDE_TERN_DIRECTORY` to a complete model directory in the test scheme and run
+`TernEngineTests`. The training test works on a temporary copy. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
 PyTorch 2.9 and coremltools 9.0. Run each part separately to limit conversion memory. The compact packer can
 also start from the [original fp16 export](https://huggingface.co/Stelath/tern-e2b-coreml/tree/8acece6db26dfa31f7fab49afddcc170fced50d5)
 as `$OUTPUT`. It processes one matrix at a time and keeps the embedding files packed at 4 bits.
