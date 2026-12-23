@@ -1,0 +1,598 @@
+{
+  "body": {
+    "digest": "8aeae1fc3f73140058cbec5d88eaa1be14092a83eeeea949d36300afc5692de8",
+    "gains": [
+      0.87109375,
+      0.828125,
+      0.87109375,
+      0.6953125,
+      0.1669921875
+    ],
+    "size": 649715968,
+    "weights": {
+      "layers_0_down_proj": {
+        "data": 88122688,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_0_gate_proj": {
+        "data": 12600448,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_0_input_layernorm": {
+        "data": 128,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_o_proj": {
+        "data": 6299520,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_0_per_layer_input_gate": {
+        "data": 125874624,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_0_per_layer_projection": {
+        "data": 126661696,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_0_post_attention_layernorm": {
+        "data": 12594176,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_post_feedforward_layernorm": {
+        "data": 125871488,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_post_per_layer_input_norm": {
+        "data": 127448192,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_pre_feedforward_layernorm": {
+        "data": 12597312,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_q_norm": {
+        "data": 6298944,
+        "shape": [
+          256
+        ]
+      },
+      "layers_0_q_proj": {
+        "data": 3264,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_0_up_proj": {
+        "data": 50373888,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_1_down_proj": {
+        "data": 215541376,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_1_gate_proj": {
+        "data": 140043776,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_1_input_layernorm": {
+        "data": 127451328,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_o_proj": {
+        "data": 133745984,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_1_per_layer_input_gate": {
+        "data": 253293312,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_1_per_layer_projection": {
+        "data": 254079808,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_1_post_attention_layernorm": {
+        "data": 140037504,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_post_feedforward_layernorm": {
+        "data": 253290176,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_post_per_layer_input_norm": {
+        "data": 254866304,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_pre_feedforward_layernorm": {
+        "data": 140040640,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_q_norm": {
+        "data": 6298944,
+        "shape": [
+          256
+        ]
+      },
+      "layers_1_q_proj": {
+        "data": 127454464,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_1_up_proj": {
+        "data": 177792576,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_2_down_proj": {
+        "data": 342959488,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_2_gate_proj": {
+        "data": 267461888,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_2_input_layernorm": {
+        "data": 254869440,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_o_proj": {
+        "data": 261164096,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_2_per_layer_input_gate": {
+        "data": 380711424,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_2_per_layer_projection": {
+        "data": 381497920,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_2_post_attention_layernorm": {
+        "data": 267455616,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_post_feedforward_layernorm": {
+        "data": 380708288,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_post_per_layer_input_norm": {
+        "data": 382284416,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_pre_feedforward_layernorm": {
+        "data": 267458752,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_q_norm": {
+        "data": 6298944,
+        "shape": [
+          256
+        ]
+      },
+      "layers_2_q_proj": {
+        "data": 254872576,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_2_up_proj": {
+        "data": 305210688,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_3_down_proj": {
+        "data": 470377600,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_3_gate_proj": {
+        "data": 394880000,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_3_input_layernorm": {
+        "data": 382287552,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_o_proj": {
+        "data": 388582208,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_3_per_layer_input_gate": {
+        "data": 508129536,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_3_per_layer_projection": {
+        "data": 508916032,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_3_post_attention_layernorm": {
+        "data": 394873728,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_post_feedforward_layernorm": {
+        "data": 508126400,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_post_per_layer_input_norm": {
+        "data": 509702528,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_pre_feedforward_layernorm": {
+        "data": 394876864,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_q_norm": {
+        "data": 6298944,
+        "shape": [
+          256
+        ]
+      },
+      "layers_3_q_proj": {
+        "data": 382290688,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_3_up_proj": {
+        "data": 432628800,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_4_down_proj": {
+        "data": 610387968,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_4_gate_proj": {
+        "data": 534890368,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_4_input_layernorm": {
+        "data": 509705664,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_o_proj": {
+        "data": 522301120,
+        "shape": [
+          1536,
+          4096
+        ]
+      },
+      "layers_4_per_layer_input_gate": {
+        "data": 648139904,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_4_per_layer_projection": {
+        "data": 648926400,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_4_post_attention_layernorm": {
+        "data": 534884096,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_post_feedforward_layernorm": {
+        "data": 648136768,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_post_per_layer_input_norm": {
+        "data": 649712896,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_pre_feedforward_layernorm": {
+        "data": 534887232,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_q_norm": {
+        "data": 522300032,
+        "shape": [
+          512
+        ]
+      },
+      "layers_4_q_proj": {
+        "data": 509708800,
+        "shape": [
+          4096,
+          1536
+        ]
+      },
+      "layers_4_up_proj": {
+        "data": 572639168,
+        "shape": [
+          12288,
+          1536
+        ]
+      }
+    }
+  },
+  "heads": [
+    {
+      "digest": "1d995260bfd5afd43449472e27a3fa5ef1645112b75cb5986246adf0058ae807",
+      "gains": [],
+      "size": 402689728,
+      "weights": {
+        "gain": {
+          "data": 128,
+          "shape": [
+            1536
+          ]
+        },
+        "parts_0": {
+          "data": 3264,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_1": {
+          "data": 50367808,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_2": {
+          "data": 100699520,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_3": {
+          "data": 151031232,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_4": {
+          "data": 201362944,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_5": {
+          "data": 251694656,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_6": {
+          "data": 302026368,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_7": {
+          "data": 352358080,
+          "shape": [
+            16384,
+            1536
+          ]
+        }
+      }
+    },
+    {
+      "digest": "e8c9c59d79ae9e918715cca11babe681c03220166a87de06ad005bc0538fad85",
+      "gains": [],
+      "size": 402689728,
+      "weights": {
+        "gain": {
+          "data": 128,
+          "shape": [
+            1536
+          ]
+        },
+        "parts_0": {
+          "data": 3264,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_1": {
+          "data": 50367808,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_2": {
+          "data": 100699520,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_3": {
+          "data": 151031232,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_4": {
+          "data": 201362944,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_5": {
+          "data": 251694656,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_6": {
+          "data": 302026368,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_7": {
+          "data": 352358080,
+          "shape": [
+            16384,
+            1536
+          ]
+        }
+      }
+    }
+  ],
+  "rank": 8,
+  "slots": [
+    "layers_0_q_proj",
+    "layers_0_o_proj",
+    "layers_0_down_proj",
+    "layers_1_q_proj",
+    "layers_1_o_proj",
+    "layers_1_down_proj",
+    "layers_2_q_proj",
+    "layers_2_o_proj",
+    "layers_2_down_proj",
+    "layers_3_q_proj",
+    "layers_3_o_proj",
+    "layers_3_down_proj",
+    "layers_4_q_proj",
+    "layers_4_o_proj",
+    "layers_4_down_proj"
+  ]
+}

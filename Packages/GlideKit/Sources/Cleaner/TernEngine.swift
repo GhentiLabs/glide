@@ -6,9 +6,7 @@ import Tokenizers
 final class TernEngine: CleanupDecoder {
     static let K = 16, maxTokens = 512
     static let eos: Set<Int32> = [1, 106, 50]
-    static let adapterName = "personal-head.json"
-    var adapter = TernAdapter()
-    var collect: ((Int, Int32, [Float]) -> Void)?
+    let turnEnd: Int32 = 106
     let tokenizer: any Tokenizer
     private let tokensTable: Data
     private let layerTable: Data
@@ -30,7 +28,9 @@ final class TernEngine: CleanupDecoder {
         layerTable = try Data(contentsOf: directory.appendingPathComponent("layers.bin"), options: .alwaysMapped)
         var models: [MLModel] = []
         for name in ["project"] + (0..<7).map({ "body\($0)" }) + ["head0", "head1"] {
-            let file = try await NeuralEngine.compiled(name, in: directory)
+            let personal = directory.appendingPathComponent("personal")
+            let usePersonal = name == "body6" && FileManager.default.fileExists(atPath: personal.path)
+            let file = try await NeuralEngine.compiled(name, in: usePersonal ? personal : directory)
             models.append(try await MLModel.load(contentsOf: file, configuration: config))
         }
         projection = models[0]
@@ -38,8 +38,29 @@ final class TernEngine: CleanupDecoder {
         states = blocks.prefix(3).map { $0.makeState() }
         heads = Array(models.suffix(2))
         _ = try run(opening, at: 0, cacheOnly: true)
-        if let data = try? Data(contentsOf: directory.appendingPathComponent(Self.adapterName)),
-           let saved = try? JSONDecoder().decode(TernAdapter.self, from: data) { adapter = saved }
+    }
+
+    func trainingWeights(in directory: URL) throws -> any LoRABackend {
+        try GemmaWeights(directory: directory, engine: self)
+    }
+
+    func candidate(in directory: URL, staging: URL, isolation: isolated (any Actor)?) async throws -> any CleanupDecoder {
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuAndNeuralEngine
+        let file = try await NeuralEngine.compiled("body6", in: staging)
+        return TernEngine(base: self, finalBlock: try await MLModel.load(contentsOf: file, configuration: config))
+    }
+
+    /// Only body6 changes. Its inputs are read-only and both decoders run on the same Cleaner actor.
+    private init(base: TernEngine, finalBlock: MLModel) {
+        tokenizer = base.tokenizer
+        tokensTable = base.tokensTable
+        layerTable = base.layerTable
+        projection = base.projection
+        blocks = Array(base.blocks.dropLast()) + [finalBlock]
+        states = base.states
+        heads = base.heads
+        opening = base.opening
     }
 
     func promptIDs(_ text: String) throws -> [Int32] {
@@ -91,6 +112,11 @@ final class TernEngine: CleanupDecoder {
     }
 
     func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32] {
+        try forward(chunk, positions: positions, cacheOnly: cacheOnly)
+    }
+
+    func forward(_ chunk: [Int32], positions: [Int], cacheOnly: Bool,
+                 capture: (([String: MLMultiArray]) throws -> Void)? = nil) throws -> [Int32] {
         try autoreleasepool {
             let k = Self.K
             func output(_ y: any MLFeatureProvider, _ name: String) throws -> MLMultiArray {
@@ -125,6 +151,10 @@ final class TernEngine: CleanupDecoder {
                 }
                 features["extra"] = part
                 features["x"] = x
+                if index == 6, let capture {
+                    try capture(features)
+                    return []
+                }
                 let input = try MLDictionaryFeatureProvider(dictionary: features)
                 let y = try index < 3 ? block.prediction(from: input, using: states[index]) : block.prediction(from: input)
                 x = try output(y, "h")
@@ -152,16 +182,6 @@ final class TernEngine: CleanupDecoder {
                 }
             }
             guard ids.allSatisfy({ 0 <= $0 && $0 < 262144 }) else { throw Invalid.output("indices") }
-            if collect != nil || !adapter.decisions.isEmpty {
-                let stride = x.strides[0].intValue
-                x.withUnsafeBufferPointer(ofType: Float16.self) { values in
-                    for row in ids.indices where collect != nil || adapter.decisions[ids[row]] != nil {
-                        let hidden = values[(row * stride)..<(row * stride + 1536)].map(Float.init)
-                        collect?(positions[row], ids[row], hidden)
-                        ids[row] = adapter.predict(ids[row], hidden: hidden)
-                    }
-                }
-            }
             return ids
         }
     }

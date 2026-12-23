@@ -2,9 +2,15 @@ import CoreML
 import Foundation
 import GlideCore
 import Testing
+import MLX
 @testable import Cleaner
 
 @Suite(.serialized) struct TernEngineTests {
+    static var gemmaInstalled: Bool {
+        guard let path = ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] else { return false }
+        return FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).appendingPathComponent("layers.bin").path)
+    }
+
     @Test func packedRowsRespectOrderScalesAndBiases() throws {
         var table = Data(count: 262144 * 36)
         table[0] = 0x11
@@ -55,30 +61,51 @@ import Testing
         #expect(await cleaner.clean("can you send me the invoice tomorrow") == "Can you send me the invoice tomorrow?")
     }
 
+    @Test(.enabled(if: TernEngineTests.gemmaInstalled))
+    func gemmaZeroAdapterMatchesTheNeuralEngine() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
+        let url = URL(fileURLWithPath: path)
+        let engine = try await TernEngine(directory: url)
+        let model = try engine.trainingWeights(in: url)
+        let trainer = Trainer(model)
+        defer { Trainer.releaseMemory() }
+        let input = "um can you send the updated invoice to the office before we leave for the airport tomorrow"
+        let text = try #require(try engine.generate(input, speculate: false))
+        let target = engine.tokens(text) + [engine.turnEnd]
+        let example = try model.example(prompt: engine.promptIDs(input), answer: target)
+        let ids = argMax(example.logits(trainer.lora), axis: -1).asArray(Int32.self)
+        #expect(ids == target)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] != nil))
-    func learnsPunctuationOnGemmaAndReloadsIt() async throws {
+    func learnsPunctuationAndReloadsIt() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)
         defer { try? FileManager.default.removeItem(at: copy) }
-        let model: TernModel = TernModel.compact.hub.isInstalled(at: copy) ? .compact : .full
-        try #require(model.hub.isInstalled(at: copy))
+        let model = try #require(TernModel.allCases.first { $0.hub.isInstalled(at: copy) })
         let cleaner = Cleaner(hub: model.hub, directory: copy, standIns: [])
         try await cleaner.prepare { _ in }
         let pairs = LearningTests.sentences.enumerated().map { i, sentence in
             Cleaner.Pair(input: "um " + sentence.lowercased().dropLast(), target: String(sentence.dropLast()), heldOut: i % 5 == 0)
         }
         let report = try await cleaner.learn(from: pairs, shouldStop: { nil }).get()
+        print("\(model.rawValue) held-out edits \(report.before) → \(report.after), safety regressions \(report.broken ?? 0), losses \(report.epochLosses), held-out \(report.heldOutLossBefore) → \(report.heldOutLossAfter)")
         #expect(report.kept)
-        let reloaded = try await TernEngine(directory: copy)
-        #expect(!reloaded.adapter.decisions.isEmpty)
+        let reloaded = Cleaner(hub: model.hub, directory: copy, standIns: [])
+        try await reloaded.prepare { _ in }
+        #expect(report.epochLosses.last! < report.epochLosses.first!)
+        #expect(report.heldOutLossAfter < report.heldOutLossBefore)
+        let body = model == .small ? "body0.mlpackage" : "body6.mlpackage"
+        #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("personal/" + body).path))
         let sample = "um tell sam the build is green"
-        let output = try #require(try reloaded.generate(sample))
+        let output = await reloaded.clean(sample)
+        #expect(output.localizedCaseInsensitiveContains("build"))
         #expect(!output.hasSuffix("."))
         #expect(await cleaner.clean(sample) == output)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] != nil))
+    @Test(.enabled(if: TernEngineTests.gemmaInstalled))
     func unrelatedDictationsDoNotChangeAnEarlierAnswer() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
         let engine = try await TernEngine(directory: URL(fileURLWithPath: path))
@@ -90,7 +117,7 @@ import Testing
         #expect(try !engine.fits(String(repeating: "word ", count: 1000)))
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] != nil))
+    @Test(.enabled(if: TernEngineTests.gemmaInstalled))
     func speculativeOpeningOnlyAcceptsVerifiedTokens() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
         let engine = try await TernEngine(directory: URL(fileURLWithPath: path))
@@ -102,23 +129,11 @@ import Testing
     }
 }
 
-@Suite struct TernAdapterTests {
+@Suite struct WritingStyleTests {
     @Test func styleIsOnlyPartOfThePrompt() {
         #expect(WritingStyle.natural.turn("um send that") == "um send that")
         #expect(WritingStyle.formal.turn("um send that") == "<style>formal</style>\num send that")
         #expect(WritingStyle.casual.turn("hey") == "<style>casual</style>\nhey")
         #expect(Cleaner.checked("<style>formal</style>\nhello", for: "hello") == "hello")
-    }
-
-    @Test func requiresDistinctExamplesAndProtectsNearbyCounterexamples() throws {
-        let first = TernAdapter.Sample(predicted: 3, target: 106, hidden: [1, 0], input: "one")
-        let second = TernAdapter.Sample(predicted: 3, target: 106, hidden: [1, 0.2], input: "two")
-        let negative = TernAdapter.Sample(predicted: 3, target: 3, hidden: [1, 0.25], input: "three")
-        #expect(TernAdapter.fit([first, first]).decisions.isEmpty)
-        let fitted = TernAdapter.fit([first, second, negative])
-        let loaded = try JSONDecoder().decode(TernAdapter.self, from: JSONEncoder().encode(fitted))
-        #expect(loaded.predict(3, hidden: [1, 0.1]) == 106)
-        #expect(loaded.predict(3, hidden: negative.hidden) == 3)
-        #expect(loaded.predict(4, hidden: first.hidden) == 4)
     }
 }

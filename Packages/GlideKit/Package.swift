@@ -37,7 +37,7 @@ let package = Package(
             "GlideCore",
             .product(name: "MLX", package: "mlx-swift"),
             .product(name: "Tokenizers", package: "swift-transformers"),
-        ]),
+        ], resources: [.copy("Gemma")]),
         .target(name: "Store", dependencies: ["GlideCore"]),
         .target(name: "FieldContext", dependencies: ["GlideCore"]),
         .target(name: "EditTracker", dependencies: ["GlideCore"]),

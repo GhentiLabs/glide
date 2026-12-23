@@ -53,6 +53,14 @@ final class NeuralEngine: CleanupDecoder {
         cached = snapshot(Self.all)
     }
 
+    let turnEnd: Int32 = 248_046
+
+    func trainingWeights(in directory: URL) throws -> any LoRABackend { try QwenWeights(directory: directory) }
+
+    func candidate(in directory: URL, staging: URL, isolation: isolated (any Actor)?) async throws -> any CleanupDecoder {
+        try await NeuralEngine(directory: directory, head: head, training: staging)
+    }
+
     func resetPrompt() { restore(cached) }
 
     func rollback() -> (() -> Void)? {
@@ -187,6 +195,9 @@ protocol CleanupDecoder: AnyObject {
     static var eos: Set<Int32> { get }
     var tokenizer: any Tokenizer { get }
     var prefix: Int { get }
+    var turnEnd: Int32 { get }
+    func trainingWeights(in directory: URL) throws -> any LoRABackend
+    func candidate(in directory: URL, staging: URL, isolation: isolated (any Actor)?) async throws -> any CleanupDecoder
     func promptIDs(_ text: String) throws -> [Int32]
     func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32]
     func openingDraft(_ text: String) -> [Int32]?

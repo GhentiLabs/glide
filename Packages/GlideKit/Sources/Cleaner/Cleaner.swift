@@ -60,7 +60,7 @@ public actor Cleaner {
 
     public func clearAdapters() throws {
         for model in TernModel.allCases {
-            let url = model.directory.appendingPathComponent(model == .small ? "personal" : TernEngine.adapterName)
+            let url = model.directory.appendingPathComponent("personal")
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         }
         engine = nil

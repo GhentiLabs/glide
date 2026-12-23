@@ -31,7 +31,7 @@ import Testing
         let q = MLXRandom.normal([T, H, D]) / 3, k = MLXRandom.normal([T, H, D])
         let kn = k * rsqrt((k * k).sum(axis: -1, keepDims: true))
         let v = MLXRandom.normal([T, H, D]), logDecay = -MLXRandom.uniform(low: 0, high: 2, [T, H]), beta = MLXRandom.uniform(low: 0, high: 1, [T, H])
-        let got = Trainer.chunkedDelta(q, kn, v, logDecay, beta).asArray(Float.self)
+        let got = QwenWeights.chunkedDelta(q, kn, v, logDecay, beta).asArray(Float.self)
         let nest3 = { (a: MLXArray) in (0..<T).map { t in (0..<H).map { h in a[t, h].asArray(Float.self) } } }
         let nest2 = { (a: MLXArray) in (0..<T).map { t in a[t].asArray(Float.self) } }
         let want = Self.sequential(nest3(q), nest3(kn), nest3(v), nest2(logDecay), nest2(beta)).flatMap { $0.flatMap { $0 } }
@@ -46,13 +46,14 @@ struct TrainerTests {
     /// Teacher-forced on a cleanup the Neural Engine produced, the trainer predicts the same next tokens.
     @Test func predictsWhatTheNeuralEngineDoes() async throws {
         let engine = try await NeuralEngine(directory: Cleaner.modelDirectory)
-        let trainer = try Trainer(directory: Cleaner.modelDirectory)
+        let backend = try QwenWeights(directory: Cleaner.modelDirectory)
+        let trainer = Trainer(backend)
         let input = "okay so the plan for next week is we finish the onboarding flow then uh we start on the billing page"
         let output = try #require(try engine.generate(input))
         let prompt = try engine.promptIDs(input), answer = engine.tokens(output) + [248_046]
         let ids = prompt + answer
-        let h = trainer.hidden(Array(ids.dropLast()), trainer.lora)[(prompt.count - 1)...]
-        let predicted = argMax(matmul(h.asType(.float16), trainer.embed.T), axis: -1).asArray(Int32.self)
+        let h = backend.hidden(Array(ids.dropLast()), trainer.lora)[(prompt.count - 1)...]
+        let predicted = argMax(matmul(h.asType(.float16), backend.embed.T), axis: -1).asArray(Int32.self)
         let agree = zip(predicted, answer).filter { $0 == $1 }.count
         print("trainer agrees on \(agree) of \(answer.count) tokens")
         #expect(agree == answer.count)
@@ -113,7 +114,7 @@ struct TrainerTests {
         blob.append(d.withUnsafeBytes { Data($0) })
         let scaleOffset = blob.count
         blob.append(scale.withUnsafeBytes { Data($0) })
-        let w = Trainer.frozen(blob, .init(shape: [rows, columns], weight: 64, scale: scaleOffset, loraA: 0, loraB: 0))
+        let w = QwenWeights.frozen(blob, .init(shape: [rows, columns], weight: 64, scale: scaleOffset, loraA: 0, loraB: 0))
         let got = dequantized(w.q, scales: w.scales, biases: w.biases, groupSize: 64, bits: 8, dtype: .float32).asArray(Float.self)
         let want = d.indices.map { Float(d[$0]) * Float(scale[$0 / columns]) }
         #expect(zip(got, want).allSatisfy { abs($0 - $1) <= 1e-5 * max(1, abs($1)) })
