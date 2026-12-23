@@ -14,19 +14,22 @@ cd Packages/GlideKit && swift test          # module tests
 
 ## Tern E2B cleanup
 
-Glide uses [Tern E2B](https://huggingface.co/Stelath/tern-e2b-coreml) via `Cleaner.tern()`. The first download is
-6.14 GB. The pinned revision has a separate directory under Application Support. An existing Qwen model and its
+Glide uses [Tern E2B Compact](https://huggingface.co/Stelath/tern-e2b-compact-coreml) via `Cleaner.tern()`.
+The first download is 3.90 GB. The pinned revision has a separate directory under Application Support. An existing Qwen model and its
 personal adapter are left in place. Dictionary learning continues, but the Qwen-only nightly weight trainer is
 disabled on the Tern path. Use `Cleaner()` in AppModel to return to the previous model and trainer.
 
 For a local integration test, set `GLIDE_TERN_DIRECTORY` to the downloaded model directory and run
 `TernEngineTests`. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
-PyTorch 2.9 and coremltools 9. Run each part separately to limit conversion memory.
+PyTorch 2.9 and coremltools 9.0. Run each part separately to limit conversion memory. The compact packer can
+also start from the [original fp16 export](https://huggingface.co/Stelath/tern-e2b-coreml/tree/8acece6db26dfa31f7fab49afddcc170fced50d5)
+as `$OUTPUT`. It processes one matrix at a time and keeps the embedding files packed at 4 bits.
 
 ```sh
 for part in tables project body{0..6} head{0..1}; do
   python training/coreml/gemma.py "$BASE" "$ADAPTER" "$OUTPUT" "$part" || exit 1
 done
+python training/coreml/compact.py "$OUTPUT" "$COMPACT"
 ```
 
 ## Releasing

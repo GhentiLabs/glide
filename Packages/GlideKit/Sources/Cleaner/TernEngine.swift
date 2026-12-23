@@ -34,7 +34,7 @@ final class TernEngine: CleanupDecoder {
         blocks = Array(models[1...7])
         states = blocks.prefix(3).map { $0.makeState() }
         heads = Array(models.suffix(2))
-        _ = try run(opening, at: 0)
+        _ = try run(opening, at: 0, cacheOnly: true)
     }
 
     func promptIDs(_ text: String) throws -> [Int32] {
@@ -44,6 +44,16 @@ final class TernEngine: CleanupDecoder {
     // The prompt stays at the front. Causal masking hides stale positions until the next write.
     func resetPrompt() {}
     func rollback() -> (() -> Void)? { nil }
+
+    func openingDraft(_ text: String) -> [Int32]? {
+        let clean = Cleaner.removingHesitations(text)
+        guard let first = clean.first else { return [] }
+        var guess = first.uppercased() + clean.dropFirst()
+        if guess.last?.isPunctuation == false {
+            guess += guess.contains(/^(Can|Could|Do|Does|Is|Are|Will|Would|What|Where|How|When|Why)\s/) ? "?" : "."
+        }
+        return Array(tokens(guess).prefix { !Self.eos.contains($0) })
+    }
 
     enum Invalid: Error { case tokenizer, table, output(String) }
 
@@ -55,8 +65,9 @@ final class TernEngine: CleanupDecoder {
         let array = try MLMultiArray(shape: [NSNumber(value: K), NSNumber(value: width)], dataType: .float16)
         data.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
             array.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, _ in
-                for i in 0..<K {
-                    let offset = (i < ids.count ? Int(ids[i]) : 0) * stride
+                values.baseAddress!.advanced(by: ids.count * width).update(repeating: 0, count: (K - ids.count) * width)
+                for (i, id) in ids.enumerated() {
+                    let offset = Int(id) * stride
                     for g in 0..<(width / 64) {
                         let p = offset + width / 2 + g * 2
                         let scale = src.loadUnaligned(fromByteOffset: p, as: Float16.self)
@@ -74,7 +85,7 @@ final class TernEngine: CleanupDecoder {
         return array
     }
 
-    func step(_ chunk: [Int32], positions: [Int]) throws -> [Int32] {
+    func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32] {
         try autoreleasepool {
             let k = Self.K
             func output(_ y: any MLFeatureProvider, _ name: String) throws -> MLMultiArray {
@@ -85,7 +96,7 @@ final class TernEngine: CleanupDecoder {
             let raw = try Self.rows(chunk, in: layerTable, width: 8960)
             let projected = try projection.prediction(from: MLDictionaryFeatureProvider(dictionary: ["x": x, "extra": raw]))
             let extra = try output(projected, "h")
-            let local = NeuralEngine.inputs(positions: positions, active: chunk.count, K: k, max: Self.maxTokens, ropeDim: 256, theta: 10000)
+            let local = NeuralEngine.inputs(positions: positions, active: chunk.count, K: k, max: Self.maxTokens, ropeDim: 0)
             var features = ["mask": try NeuralEngine.half(local.mask, [k, Self.maxTokens])]
             for (name, width, theta) in [("", 128, 10000.0), ("g", 256, 1_000_000.0)] {
                 let angles = positions.flatMap { pos in
@@ -113,6 +124,8 @@ final class TernEngine: CleanupDecoder {
                 let y = try index < 3 ? block.prediction(from: input, using: states[index]) : block.prediction(from: input)
                 x = try output(y, "h")
                 if index == 2 {
+                    // Later blocks only read the KV pairs written by the first three.
+                    if cacheOnly { return [] }
                     features.removeValue(forKey: "write")
                     for name in ["ks","vs","kg","vg"] { features[name] = try output(y, name) }
                 }

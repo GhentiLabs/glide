@@ -3,9 +3,11 @@ import Foundation
 import Testing
 @testable import Cleaner
 
-@Suite struct TernEngineTests {
+@Suite(.serialized) struct TernEngineTests {
     @Test func packedRowsRespectOrderScalesAndBiases() throws {
         var table = Data(count: 262144 * 36)
+        table[0] = 0x11
+        table[33] = 0x3C  // row zero has scale 1 and is distinct from unused positions
         table[36] = 0xA3
         table[69] = 0x38  // fp16 scale 0.5
         table[71] = 0xBC  // fp16 bias -1
@@ -13,7 +15,8 @@ import Testing
         #expect(rows[0].floatValue == 0.5)
         #expect(rows[1].floatValue == 4)
         #expect(rows[2].floatValue == -1)
-        #expect(rows[64].floatValue == 0)
+        #expect(rows[64].floatValue == 1)
+        #expect(rows[128].floatValue == 0)
         #expect(throws: TernEngine.Invalid.self) { try TernEngine.rows([-1], in: table, width: 64) }
         #expect(throws: TernEngine.Invalid.self) { try TernEngine.rows([0], in: Data(), width: 64) }
     }
@@ -36,5 +39,16 @@ import Testing
         _ = try engine.generate("The elevator leaves at noon.")
         #expect(try engine.generate(text) == first)
         #expect(try !engine.fits(String(repeating: "word ", count: 1000)))
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] != nil))
+    func speculativeOpeningOnlyAcceptsVerifiedTokens() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
+        let engine = try await TernEngine(directory: URL(fileURLWithPath: path))
+        for text in ["Yes.", "send it to Tom no wait Sarah",
+                     "um can you send the updated invoice to the office before we leave for the airport tomorrow"] {
+            let greedy = try #require(try engine.generate(text, speculate: false))
+            #expect(try engine.generate(text) == greedy)
+        }
     }
 }

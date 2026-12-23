@@ -46,7 +46,7 @@ final class NeuralEngine: CleanupDecoder {
         // The system prompt and the user turn's opening run once; every dictation starts from their state.
         let a = try promptIDs("a"), b = try promptIDs("b")
         prefix = zip(a, b).prefix { $0 == $1 }.count
-        _ = try run(Array(a[..<prefix]), at: 0)
+        _ = try run(Array(a[..<prefix]), at: 0, cacheOnly: true)
         cached = snapshot(Self.all)
     }
 
@@ -64,7 +64,7 @@ final class NeuralEngine: CleanupDecoder {
         ).map(Int32.init)
     }
 
-    func step(_ chunk: [Int32], positions: [Int]) throws -> [Int32] {
+    func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32] {
         let K = Self.K, n = chunk.count, rowBytes = Self.width * 2
         let x = try MLMultiArray(shape: [K, Self.width].map { NSNumber(value: $0) }, dataType: .float16)
         x.withUnsafeMutableBytes { out, _ in
@@ -89,6 +89,7 @@ final class NeuralEngine: CleanupDecoder {
                 .featureValue(for: "h")?.multiArrayValue else { throw EngineError.output("h") }
             h = next
         }
+        if cacheOnly { return [] }
         guard let next = try head.prediction(from: MLDictionaryFeatureProvider(dictionary: ["h": MLFeatureValue(multiArray: h)]))
             .featureValue(for: "next")?.multiArrayValue else { throw EngineError.output("next") }
         return (0..<n).map { next[[0, NSNumber(value: $0)]].int32Value }
@@ -184,22 +185,34 @@ protocol CleanupDecoder: AnyObject {
     var tokenizer: any Tokenizer { get }
     var prefix: Int { get }
     func promptIDs(_ text: String) throws -> [Int32]
-    func step(_ chunk: [Int32], positions: [Int]) throws -> [Int32]
+    func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32]
+    func openingDraft(_ text: String) -> [Int32]?
     func resetPrompt()
     func rollback() -> (() -> Void)?
 }
 
 extension CleanupDecoder {
+    // Recurrent state cannot roll back just the unconfirmed tail of a prompt.
+    func openingDraft(_ text: String) -> [Int32]? { nil }
+
     /// Greedy cleanup of `text`, nil when the prompt and the longest allowed reply don't fit in the cache.
     func generate(_ text: String, speculate: Bool = true) throws -> String? {
         let ids = try promptIDs(text)
-        let draft = tokens(text)
-        let budget = Self.budget(draft.count)
+        let raw = tokens(text)
+        let budget = Self.budget(raw.count)
         guard ids.count + budget + Self.K <= Self.maxTokens else { return nil }
         resetPrompt()
-        var next = try run(Array(ids[prefix...]), at: prefix).last!
+        // Fill spare positions in the prompt's last block with guesses. Accept only the model's own predictions.
+        let proposal = speculate ? openingDraft(text) : nil
+        let suffix = Array(ids[prefix...])
+        let spare = (Self.K - suffix.count % Self.K) % Self.K
+        let guesses = (proposal ?? []).prefix(spare)
+        let predictions = try run(suffix + guesses, at: prefix).suffix(guesses.count + 1)
+        var out = zip(guesses, predictions).prefix { $0 == $1 }.map { $0.0 }
+        var next = predictions[predictions.startIndex + out.count]
+        var pos = ids.count + out.count
+        let draft = proposal ?? raw
         let keys = draft.map(key)
-        var out: [Int32] = [], pos = ids.count
         while !Self.eos.contains(next), out.count < budget {
             out.append(next)
             // Guess that the reply continues like the transcript does after the longest recent run of output found in it,
@@ -248,13 +261,13 @@ extension CleanupDecoder {
         String(tokenizer.decode(tokens: [Int(token)], skipSpecialTokens: false).lowercased().filter { $0.isLetter || $0.isNumber })
     }
 
-    /// Feeds `tokens` at positions `start...`, K at a time; the greedy next token after each.
-    func run(_ tokens: [Int32], at start: Int) throws -> [Int32] {
+    /// Only the final block needs predictions. Earlier blocks just fill the cache.
+    func run(_ tokens: [Int32], at start: Int, cacheOnly: Bool = false) throws -> [Int32] {
         var out: [Int32] = []
         for i in stride(from: 0, to: tokens.count, by: Self.K) {
             let chunk = Array(tokens[i..<min(i + Self.K, tokens.count)])
             let positions = chunk.indices.map { start + i + $0 } + Array(repeating: start + i + chunk.count - 1, count: Self.K - chunk.count)
-            out += try step(chunk, positions: positions)
+            out = try step(chunk, positions: positions, cacheOnly: cacheOnly || i + Self.K < tokens.count)
         }
         return out
     }
