@@ -76,8 +76,15 @@ final class AppModel {
     private(set) var isTraining = false
     /// Why the last Train Now did nothing.
     private(set) var trainingNote: String?
-    /// The cleanup model has loaded, so it can clean and train.
+    /// The cleanup model Settings has picked.
+    /// shortcut: Macs with 8 GB start on the small one, as the others take 2.3 GB or more and haven't been tried on one. Drop this once they have.
+    private(set) var cleanupModel = UserDefaults.standard.string(forKey: "cleanupModel").flatMap(TernModel.init)
+        ?? (ProcessInfo.processInfo.physicalMemory > 8 << 30 ? .compact : .small)
+    /// It has loaded, so it can clean and train.
     private(set) var cleanupReady = false
+    /// How much of the cleanup model has downloaded, if it had to be.
+    private(set) var cleanupProgress = 1.0
+    private(set) var cleanupProblem: String?
     /// The first-run hotkey check: the key works, but nothing is transcribed.
     var listenOnly = false
     /// Set by the menu bar label, which SwiftUI renders at launch.
@@ -86,7 +93,9 @@ final class AppModel {
     @ObservationIgnored private lazy var barPanel = BarPanel(model: bar)
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored let recognizer = SpeechRecognizer()
-    @ObservationIgnored private let cleaner = Cleaner()
+    /// What cleans now, and which model it is. While another one is picked and gets ready, this one carries on.
+    @ObservationIgnored private lazy var cleaner = (model: cleanupModel, actor: Cleaner(cleanupModel))
+    @ObservationIgnored private var cleanupLoad: Task<Void, Never>?
     /// Lets macOS pick an idle time each day to tune the cleanup model on the user's corrections.
     @ObservationIgnored private let nightly = NSBackgroundActivityScheduler(identifier: "com.ghentilabs.glide.cleanup-learning")
     @ObservationIgnored private let cues = Cues()
@@ -171,12 +180,45 @@ final class AppModel {
             modelFailed = true
             return
         }
-        // Dictation works without it: text goes out as transcribed until it loads.
-        do {
-            try await cleaner.prepare { _ in }
-            cleanupReady = true
-        } catch {
-            log.error("cleanup model load failed: \(error.localizedDescription, privacy: .public)")
+        loadCleanup()
+    }
+
+    func pickCleanup(_ model: TernModel) {
+        cleanupModel = model
+        UserDefaults.standard.set(model.rawValue, forKey: "cleanupModel")
+        loadCleanup()
+    }
+
+    /// Dictation works without it: text goes out as transcribed, or as the model before it cleans it, until it loads.
+    private func loadCleanup() {
+        cleanupLoad?.cancel()
+        (cleanupReady, cleanupProgress, cleanupProblem) = (false, 1, nil)
+        cleanupLoad = Task { await loadCleanup(cleanupModel) }
+    }
+
+    private func loadCleanup(_ model: TernModel) async {
+        let next = cleaner.model == model ? cleaner : (model: model, actor: Cleaner(model))
+        while !cleanupReady {
+            do {
+                try await next.actor.prepare(standIn: !cleaner.actor.isLoaded) { [weak self] fraction in
+                    Task { @MainActor in if self?.cleanupModel == model { self?.cleanupProgress = fraction } }
+                }
+                // Another one was picked meanwhile.
+                guard !Task.isCancelled else { return }
+                cleaner = next
+                cleanupReady = true
+            } catch {
+                guard !Task.isCancelled else { return }
+                log.error("cleanup model load failed: \(error.localizedDescription, privacy: .public)")
+                // Files already finished are kept, so trying again is cheap. A model that arrived but won't load stays that way.
+                switch error {
+                case let error as Cleaner.NoRoom: cleanupProblem = "Needs \(error.needed.formatted(.byteCount(style: .file))) free"
+                case is URLError, HubModel.DownloadError.badResponse: cleanupProblem = "Will try again on Wi-Fi"
+                default: return cleanupProblem = "Failed to load"
+                }
+                guard (try? await Task.sleep(for: .seconds(600))) != nil else { return }
+                cleanupProblem = nil
+            }
         }
     }
 
@@ -205,8 +247,11 @@ final class AppModel {
         return source as String == kIOPSACPowerValue
     }
 
+    /// The model before Tern kept its own list. What it learned is new to this one.
+    private static let trainedCorrections = "ternTrainedCorrections"
+
     private func learnCleanup(automatic: Bool = false) async {
-        guard !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
+        guard cleanupModel.trains, !isTraining, cleanupReady, UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
         if automatic {
             let last = trainingRuns.first { $0.report != nil }?.start ?? .distantPast
             guard Self.externalPower, meeting == nil, transcribing.isEmpty, Date.now.timeIntervalSince(last) >= 3 * 86400 else { return }
@@ -214,12 +259,12 @@ final class AppModel {
         isTraining = true
         defer { isTraining = false }
         trainingNote = nil
-        let fitting = await cleaner.fitting(store.records.map(\.rawTranscript))
+        let fitting = await cleaner.actor.fitting(store.records.map(\.rawTranscript))
         let examples = Labeller.cleanupPairs(from: store.records, isMisspelled: { !Self.isCommonWord($0) }, fits: fitting.contains)
         guard !examples.isEmpty else { return }
         // The same corrections would only give the same result.
         let corrections = examples.filter(\.corrected).map { Labeller.fingerprint($0.id, target: $0.target) }
-        let learned = Set(UserDefaults.standard.stringArray(forKey: "trainedCorrections") ?? [])
+        let learned = Set(UserDefaults.standard.stringArray(forKey: Self.trainedCorrections) ?? [])
         let fresh = corrections.filter { !learned.contains(String($0)) }.count
         guard fresh > 0 else {
             if !automatic { trainingNote = "No new corrections since the last run." }
@@ -228,7 +273,7 @@ final class AppModel {
         guard !automatic || fresh >= Labeller.minimumCorrections else { return }
         let start = Date.now
         nonisolated(unsafe) let nightly = nightly  // shouldDefer may be read from any thread
-        let result = await cleaner.learn(from: examples.map { .init(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut) }) {
+        let result = await cleaner.actor.learn(from: examples.map { .init(input: $0.input, target: $0.target, id: $0.id, heldOut: $0.heldOut) }) {
             Cleaner.stopReason(automatic: automatic, externalPower: { Self.externalPower }, shouldDefer: { nightly.shouldDefer })
         }
         let report = try? result.get()
@@ -237,7 +282,7 @@ final class AppModel {
         trainingRuns.insert(TrainingRun(start: start, seconds: Date.now.timeIntervalSince(start), report: report, stop: stop), at: 0)
         UserDefaults.standard.set(try? JSONEncoder().encode(Array(trainingRuns.prefix(90))), forKey: "trainingRuns")
         guard let report else { return log.notice("cleanup learning stopped: \(stop?.rawValue ?? "", privacy: .public)") }
-        UserDefaults.standard.set(corrections.map(String.init), forKey: "trainedCorrections")
+        UserDefaults.standard.set(corrections.map(String.init), forKey: Self.trainedCorrections)
         store.markHardToLearn(report.hardToLearn)
         log.notice("""
             cleanup learning: \(report.trained) pairs, held-out edits \(report.before) → \(report.after), \
@@ -387,9 +432,9 @@ final class AppModel {
             log.notice("recognizer returned no text")
             return show(.error(.nothingHeard))
         }
-        let cleaned = await cleaner.clean(raw)
+        let cleaned = await cleaner.actor.clean(raw)
         guard !cleaned.isEmpty else { return show(.error(.nothingHeard)) }
-        let cleanup = await cleaner.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
+        let cleanup = await cleaner.actor.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
         log.notice("cleanup: \(cleanup, privacy: .public)")
         var field = await snapshot?.value
         // A Chromium browser shows its page's fields a couple of seconds after the first ask, so ask again.

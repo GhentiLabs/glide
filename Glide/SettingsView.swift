@@ -1,4 +1,5 @@
 import AppKit
+import Cleaner
 import Recognizer
 import ServiceManagement
 import GlideCore
@@ -284,6 +285,37 @@ private struct AppSettings: View {
                         .buttonStyle(GlideButton(secondary: true))
                 }
             }
+            SettingRow(title: "Cleanup model", detail: app.cleanupModel.detail) {
+                HStack(spacing: 12) {
+                    if !app.cleanupReady {
+                        Text(app.cleanupProblem ?? (app.cleanupProgress < 1 ? "Downloading, \(Int(app.cleanupProgress * 100))%" : "Getting ready"))
+                            .monospacedDigit().foregroundStyle(Tokens.muted)
+                    }
+                    Picker("Cleanup model", selection: Binding { app.cleanupModel } set: { app.pickCleanup($0) }) {
+                        ForEach(TernModel.allCases, id: \.self) { Text("\($0.name), \($0.downloadSize.formatted(.byteCount(style: .file)))").tag($0) }
+                    }
+                    .labelsHidden()
+                    .disabled(app.isTraining)
+                }
+            }
+        }
+    }
+}
+
+private extension TernModel {
+    var name: String {
+        switch self {
+        case .compact: "Tern E2B Compact"
+        case .full: "Tern E2B"
+        case .small: "Tern 0.8B"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .compact: "Tern v1.0, tuned from Google’s Gemma 4. Takes 2.3 GB of memory. Apache 2.0."
+        case .full: "Tern v1.0, tuned from Google’s Gemma 4. Takes 4.6 GB of memory, and can be slow on Macs with 16 GB or less. Apache 2.0."
+        case .small: "Tern v1.0, tuned from Qwen3.5. Can train on your corrections. Gets more numbers wrong when they’re said as words. Apache 2.0."
         }
     }
 }

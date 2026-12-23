@@ -47,7 +47,8 @@ public struct HubModel: Sendable {
     }
 
     /// Downloads into a staging folder, keeping files already verified there, and moves it into place only when complete.
-    public func download(to directory: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+    /// `onlyOnWiFi` fails instead of using a phone's hotspot or a network in Low Data Mode.
+    public func download(to directory: URL, onlyOnWiFi: Bool = false, progress: @escaping @Sendable (Double) -> Void) async throws {
         let fm = FileManager.default
         let staging = directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".partial")
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -59,9 +60,11 @@ public struct HubModel: Sendable {
                 done += file.size
                 continue
             }
-            let url = URL(string: "https://huggingface.co/\(repo)/resolve/\(revision)/\(file.path)")!
+            var request = URLRequest(url: URL(string: "https://huggingface.co/\(repo)/resolve/\(revision)/\(file.path)")!)
+            request.allowsExpensiveNetworkAccess = !onlyOnWiFi
+            request.allowsConstrainedNetworkAccess = !onlyOnWiFi
             let base = done
-            let fetched = try await Self.fetch(url, name: file.path) { progress((Double(base) + Double($0)) / total) }
+            let fetched = try await Self.fetch(request, name: file.path) { progress((Double(base) + Double($0)) / total) }
             guard try Self.matches(fetched, file) else {
                 try? fm.removeItem(at: fetched)
                 throw DownloadError.checksum(file.path)
@@ -98,11 +101,11 @@ public struct HubModel: Sendable {
     }
 
     /// One file to a temporary location, reporting bytes received.
-    private static func fetch(_ url: URL, name: String, received: @escaping @Sendable (Int64) -> Void) async throws -> URL {
+    private static func fetch(_ request: URLRequest, name: String, received: @escaping @Sendable (Int64) -> Void) async throws -> URL {
         let box = TaskBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-                let task = URLSession.shared.downloadTask(with: url) { temp, response, error in
+                let task = URLSession.shared.downloadTask(with: request) { temp, response, error in
                     if let error { return continuation.resume(throwing: error) }
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard let temp, status == 200 else { return continuation.resume(throwing: DownloadError.badResponse(name, status)) }

@@ -5,7 +5,7 @@ import Tokenizers
 /// The cleanup model as three Core ML programs (training/coreml/convert.py): two halves of 12 layers on the Neural Engine,
 /// which keep the attention cache and the linear-attention state, and the greedy head on the GPU. The embedding is a row
 /// read from `embed.bin`. Each call takes K tokens; greedy decoding checks the transcript's own tokens as guesses, K at a time.
-final class NeuralEngine {
+final class NeuralEngine: CleanupDecoder {
     /// shortcut: 512 positions fit about 95 words with their reply; Cleaner cleans longer dictations a few sentences at a time.
     /// A model converted with 2048 doubled every cleanup's latency on the M1 Pro (Dec 2026), so reconvert only if that changes.
     static let K = 16, maxTokens = 512, width = 1024
@@ -19,8 +19,8 @@ final class NeuralEngine {
     let head: MLModel
     private let states: [MLState]
     private let embed: Data
-    private let tokenizer: any Tokenizer
-    private var prefix = 0
+    let tokenizer: any Tokenizer
+    var prefix = 0
     private var cached: [[String: Data]] = []
 
     /// `head` reuses one already loaded: training never changes it, and Core ML keeps another 500 MB for every copy it loads.
@@ -46,59 +46,16 @@ final class NeuralEngine {
         // The system prompt and the user turn's opening run once; every dictation starts from their state.
         let a = try promptIDs("a"), b = try promptIDs("b")
         prefix = zip(a, b).prefix { $0 == $1 }.count
-        _ = try run(Array(a[..<prefix]), at: 0)
+        _ = try run(Array(a[..<prefix]), at: 0, cacheOnly: true)
         cached = snapshot(Self.all)
     }
 
-    /// Greedy cleanup of `text`, nil when the prompt and the longest allowed reply don't fit in the cache.
-    func generate(_ text: String, speculate: Bool = true) throws -> String? {
-        let ids = try promptIDs(text)
-        let draft = tokens(text)
-        let budget = Self.budget(draft.count)
-        guard ids.count + budget + Self.K <= Self.maxTokens else { return nil }
-        restore(cached)
-        var next = try run(Array(ids[prefix...]), at: prefix).last!
-        let keys = draft.map(key)
-        var out: [Int32] = [], pos = ids.count
-        while !Self.eos.contains(next), out.count < budget {
-            out.append(next)
-            // Guess that the reply continues like the transcript does after the longest recent run of output found in it,
-            // compared without case or punctuation, so "Um," matches "um".
-            var guess: [Int32] = []
-            if speculate {
-                let tail = out.suffix(4).map(key)
-                for back in stride(from: tail.count, to: 0, by: -1) where keys.count >= back {
-                    let want = Array(tail.suffix(back))
-                    if let hit = (0...(keys.count - back)).first(where: { Array(keys[$0..<($0 + back)]) == want }) {
-                        guess = Array(draft[(hit + back)..<min(hit + back + Self.K - 1, draft.count)])
-                        break
-                    }
-                }
-            }
-            let feed = [next] + guess
-            let saved = guess.isEmpty ? [] : snapshot(Self.linear)
-            var predicted = try run(feed, at: pos)
-            var agreed = 0
-            while agreed < guess.count, predicted[agreed] == guess[agreed] { agreed += 1 }
-            if agreed < guess.count {
-                restore(saved)
-                predicted = try run(Array(feed[...agreed]), at: pos)
-            }
-            out += guess[..<agreed]
-            pos += agreed + 1
-            next = predicted[agreed]
-        }
-        return tokenizer.decode(tokens: out.filter { !Self.eos.contains($0) }.map(Int.init), skipSpecialTokens: false)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    func resetPrompt() { restore(cached) }
 
-    /// Whether the prompt and the longest allowed reply to `text` fit in the cache.
-    func fits(_ text: String) throws -> Bool {
-        try promptIDs(text).count + Self.budget(tokens(text).count) + Self.K <= Self.maxTokens
+    func rollback() -> (() -> Void)? {
+        let saved = snapshot(Self.linear)
+        return { self.restore(saved) }
     }
-
-    /// Room for numbers and punctuation, never for an essay.
-    static func budget(_ draft: Int) -> Int { 2 * draft + 50 }
 
     func promptIDs(_ text: String) throws -> [Int32] {
         try tokenizer.applyChatTemplate(
@@ -107,26 +64,7 @@ final class NeuralEngine {
         ).map(Int32.init)
     }
 
-    func tokens(_ text: String) -> [Int32] {
-        tokenizer.encode(text: text, addSpecialTokens: false).map(Int32.init)
-    }
-
-    private func key(_ token: Int32) -> String {
-        String(tokenizer.decode(tokens: [Int(token)], skipSpecialTokens: false).lowercased().filter { $0.isLetter || $0.isNumber })
-    }
-
-    /// Feeds `tokens` at positions `start...`, K at a time; the greedy next token after each.
-    func run(_ tokens: [Int32], at start: Int) throws -> [Int32] {
-        var out: [Int32] = []
-        for i in stride(from: 0, to: tokens.count, by: Self.K) {
-            let chunk = Array(tokens[i..<min(i + Self.K, tokens.count)])
-            let positions = chunk.indices.map { start + i + $0 } + Array(repeating: start + i + chunk.count - 1, count: Self.K - chunk.count)
-            out += try step(chunk, positions: positions)
-        }
-        return out
-    }
-
-    private func step(_ chunk: [Int32], positions: [Int]) throws -> [Int32] {
+    func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32] {
         let K = Self.K, n = chunk.count, rowBytes = Self.width * 2
         let x = try MLMultiArray(shape: [K, Self.width].map { NSNumber(value: $0) }, dataType: .float16)
         x.withUnsafeMutableBytes { out, _ in
@@ -151,6 +89,7 @@ final class NeuralEngine {
                 .featureValue(for: "h")?.multiArrayValue else { throw EngineError.output("h") }
             h = next
         }
+        if cacheOnly { return [] }
         guard let next = try head.prediction(from: MLDictionaryFeatureProvider(dictionary: ["h": MLFeatureValue(multiArray: h)]))
             .featureValue(for: "next")?.multiArrayValue else { throw EngineError.output("next") }
         return (0..<n).map { next[[0, NSNumber(value: $0)]].int32Value }
@@ -196,7 +135,7 @@ final class NeuralEngine {
         return i
     }
 
-    private static func half(_ values: [Float], _ shape: [Int]) throws -> MLMultiArray {
+    static func half(_ values: [Float], _ shape: [Int]) throws -> MLMultiArray {
         let array = try MLMultiArray(shape: shape.map { NSNumber(value: $0) }, dataType: .float16)
         array.withUnsafeMutableBufferPointer(ofType: Float16.self) { out, _ in
             for (j, v) in values.enumerated() { out[j] = Float16(v) }
@@ -205,7 +144,7 @@ final class NeuralEngine {
     }
 
     /// Compiles a downloaded package once and keeps the result next to it.
-    private static func compiled(_ name: String, in directory: URL) async throws -> URL {
+    static func compiled(_ name: String, in directory: URL) async throws -> URL {
         let target = directory.appendingPathComponent("compiled/\(name).mlmodelc")
         defer {
             let source = directory.appendingPathComponent("\(name).mlpackage/Data/com.apple.CoreML/weights/weight.bin")
@@ -236,4 +175,100 @@ final class NeuralEngine {
     }
 
     enum EngineError: Error { case output(String) }
+}
+
+/// A guess can be overwritten in Gemma's KV cache. Qwen also has recurrent state to roll back.
+protocol CleanupDecoder: AnyObject {
+    static var K: Int { get }
+    static var maxTokens: Int { get }
+    static var eos: Set<Int32> { get }
+    var tokenizer: any Tokenizer { get }
+    var prefix: Int { get }
+    func promptIDs(_ text: String) throws -> [Int32]
+    func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32]
+    func openingDraft(_ text: String) -> [Int32]?
+    func resetPrompt()
+    func rollback() -> (() -> Void)?
+}
+
+extension CleanupDecoder {
+    // Recurrent state cannot roll back just the unconfirmed tail of a prompt.
+    func openingDraft(_ text: String) -> [Int32]? { nil }
+
+    /// Greedy cleanup of `text`, nil when the prompt and the longest allowed reply don't fit in the cache.
+    func generate(_ text: String, speculate: Bool = true) throws -> String? {
+        let ids = try promptIDs(text)
+        let raw = tokens(text)
+        let budget = Self.budget(raw.count)
+        guard ids.count + budget + Self.K <= Self.maxTokens else { return nil }
+        resetPrompt()
+        // Fill spare positions in the prompt's last block with guesses. Accept only the model's own predictions.
+        let proposal = speculate ? openingDraft(text) : nil
+        let suffix = Array(ids[prefix...])
+        let spare = (Self.K - suffix.count % Self.K) % Self.K
+        let guesses = (proposal ?? []).prefix(spare)
+        let predictions = try run(suffix + guesses, at: prefix).suffix(guesses.count + 1)
+        var out = zip(guesses, predictions).prefix { $0 == $1 }.map { $0.0 }
+        var next = predictions[predictions.startIndex + out.count]
+        var pos = ids.count + out.count
+        let draft = proposal ?? raw
+        let keys = draft.map(key)
+        while !Self.eos.contains(next), out.count < budget {
+            out.append(next)
+            // Guess that the reply continues like the transcript does after the longest recent run of output found in it,
+            // compared without case or punctuation, so "Um," matches "um".
+            var guess: [Int32] = []
+            if speculate {
+                let tail = out.suffix(4).map(key)
+                for back in stride(from: tail.count, to: 0, by: -1) where keys.count >= back {
+                    let want = Array(tail.suffix(back))
+                    if let hit = (0...(keys.count - back)).first(where: { Array(keys[$0..<($0 + back)]) == want }) {
+                        guess = Array(draft[(hit + back)..<min(hit + back + Self.K - 1, draft.count)])
+                        break
+                    }
+                }
+            }
+            let feed = [next] + guess
+            let undo = guess.isEmpty ? nil : rollback()
+            var predicted = try run(feed, at: pos)
+            var agreed = 0
+            while agreed < guess.count, predicted[agreed] == guess[agreed] { agreed += 1 }
+            if agreed < guess.count, let undo {
+                undo()
+                predicted = try run(Array(feed[...agreed]), at: pos)
+            }
+            out += guess[..<agreed]
+            pos += agreed + 1
+            next = predicted[agreed]
+        }
+        return tokenizer.decode(tokens: out.filter { !Self.eos.contains($0) }.map(Int.init), skipSpecialTokens: false)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether the prompt and the longest allowed reply to `text` fit in the cache.
+    func fits(_ text: String) throws -> Bool {
+        try promptIDs(text).count + Self.budget(tokens(text).count) + Self.K <= Self.maxTokens
+    }
+
+    /// Room for numbers and punctuation, never for an essay.
+    static func budget(_ draft: Int) -> Int { 2 * draft + 50 }
+
+    func tokens(_ text: String) -> [Int32] {
+        tokenizer.encode(text: text, addSpecialTokens: false).map(Int32.init)
+    }
+
+    private func key(_ token: Int32) -> String {
+        String(tokenizer.decode(tokens: [Int(token)], skipSpecialTokens: false).lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    /// Only the final block needs predictions. Earlier blocks just fill the cache.
+    func run(_ tokens: [Int32], at start: Int, cacheOnly: Bool = false) throws -> [Int32] {
+        var out: [Int32] = []
+        for i in stride(from: 0, to: tokens.count, by: Self.K) {
+            let chunk = Array(tokens[i..<min(i + Self.K, tokens.count)])
+            let positions = chunk.indices.map { start + i + $0 } + Array(repeating: start + i + chunk.count - 1, count: Self.K - chunk.count)
+            out = try step(chunk, positions: positions, cacheOnly: cacheOnly || i + Self.K < tokens.count)
+        }
+        return out
+    }
 }

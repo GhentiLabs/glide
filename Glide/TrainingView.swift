@@ -30,28 +30,35 @@ struct TrainingView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
                     PageHeading(title: "Training", subtitle: "Personalize dictation on this Mac.")
-                    headline
+                    if app.cleanupModel.trains { headline }
                 }
-                facts(examples: examples)
+                if app.cleanupModel.trains {
+                    facts(examples: examples)
+                } else {
+                    Text("Only Tern 0.8B trains on your corrections. You can pick it in Settings. Glide learns the words you teach it with every model.")
+                        .font(.callout).foregroundStyle(Tokens.muted)
+                }
                 if waiting > 0 { ReviewCard(count: waiting) }
                 RunCharts(runs: app.trainingRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
-                        if let note = app.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
-                        Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
-                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
-                            .popover(isPresented: $showSchedule, arrowEdge: .top) {
-                                Text("Glide trains by itself on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days.")
-                                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: 260, alignment: .leading).padding(16)
-                            }
-                        Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
-                            .buttonStyle(GlideButton())
-                            .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
-                            .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
+                        if app.cleanupModel.trains {
+                            if let note = app.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
+                            Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
+                                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
+                                .popover(isPresented: $showSchedule, arrowEdge: .top) {
+                                    Text("Glide trains by itself on external power after \(Labeller.minimumCorrections) new corrections, at most once every three days.")
+                                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                        .frame(width: 260, alignment: .leading).padding(16)
+                                }
+                            Button(app.isTraining ? "Training…" : "Train Now", action: app.trainNow)
+                                .buttonStyle(GlideButton())
+                                .disabled(!learn || app.isTraining || !app.cleanupReady || examples == 0)
+                                .help(examples == 0 ? "Training starts after \(Labeller.minimumCorrections) fixes to punctuation, fillers or formatting." : "Starts training even on battery. It uses the GPU for a few minutes.")
+                        }
                     }
                     if app.trainingRuns.isEmpty {
-                        EmptyNote(examples == 0
+                        EmptyNote(!app.cleanupModel.trains ? "No previous training runs." : examples == 0
                             ? "Training starts after you fix punctuation, fillers or formatting in \(Labeller.minimumCorrections) dictations."
                             : "Automatic training waits for idle time on external power.")
                     } else {
