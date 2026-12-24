@@ -223,6 +223,33 @@ def choice_pairs(texts: Texts, rng: random.Random):
                    " AND ".join(sorted({lic, lic2})), "good", None)
 
 
+def spoken_edit_pairs():
+    """Pair a mid-paragraph restart with an apology or a literal cue. Keep the surrounding facts identical."""
+    names = sorted(name.title() for name in NAMES)
+    rng = random.Random(317)
+    for who in names:
+        for other in names:
+            if who == other:
+                continue
+            item = rng.choice(["outline", "invoice", "schedule", "brief", "proposal", "layout", "estimate"])
+            old, new = rng.sample(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], 2)
+            start = rng.choice([f"We looked over the {item} together yesterday. ",
+                                f"I think the {item} is almost ready to go, but we should check one thing first. "])
+            end = f" Keep both versions until {other} confirms the reference number is {rng.randrange(1000, 9999)}."
+            wrong, right = rng.choice([(f"Please send it to {who}", f"Please send it to {other}"),
+                                       (f"The deadline is {old}", f"The deadline is {new}"),
+                                       (f"We meet on {old}", f"We meet on {new}")])
+            cue = rng.choice([". Or sorry, ", ", oh sorry, ", ". Or, sorry, "])
+            repeat = right[0].lower() + right[1:]
+            yield start + wrong + cue + repeat + "." + end, start + right + "." + end, "synthetic", "synthetic", "restart", None
+            keep = rng.choice([f"Oh sorry, {who}, I missed your call on {old}.",
+                               f'{who} wrote, “Oh sorry, I forgot to attach the {item}.”',
+                               f'{who} called the {item} “ready for review”.',
+                               f"Did {who} say quote unquote before the title?"])
+            text = start + keep + end
+            yield text, text, "synthetic", "synthetic", "good", None
+
+
 def long_pairs(rows: list[dict], rng: random.Random):
     """Several pairs said in one go. Written text rarely gives runs this long, and a model that never saw one repeats itself."""
     rows = [r for r in rows if r["kind"] in ("rules", "good")]
@@ -319,6 +346,7 @@ def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng
     parts = [rule_pairs(texts, rng), choice_pairs(texts, rng), human_pairs(), teacher_pairs(texts, rewrites, rng), misheard_pairs(texts, heard, rng) if heard else []]
     rows = [dict.fromkeys(keys) | dict(zip(keys, r)) for part in parts for r in part]
     rows += [dict.fromkeys(keys) | dict(zip(keys, r)) for r in long_pairs(rows, rng)]
+    rows += [dict.fromkeys(keys) | dict(zip(keys, r)) for r in spoken_edit_pairs()]
     terms = sorted({w for r in rows for w in r["words"] or []})
     held = {json.loads(line)["input"] for line in (Path(__file__).parent / "cleanup/testset.jsonl").open()}
     rows = [r for r in rows if r["input"] not in held]
@@ -341,6 +369,13 @@ def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng
 
 
 def selftest():
+    cues = list(spoken_edit_pairs())
+    assert len({r[0] for r in cues}) == len(cues)
+    for repair, keep in zip(cues[::2], cues[1::2]):
+        heard, wanted = repair[:2]
+        assert "sorry" in heard and "sorry" not in wanted
+        assert keep[0] == keep[1] and heard.partition(". ")[0] == wanted.partition(". ")[0]
+        assert len({s.split(" Keep both versions ")[1] for s in (heard, wanted, keep[0])}) == 1
     text = "Short one. This one has enough words in it. x = foo(); is code here.\nIt was, you know, fine. A new run starts here."
     assert sentences(text) == [["Short one.", "This one has enough words in it."], ["A new run starts here."]]
     base = {"lang": "en", "parent_id": None, "deleted": False, "detoxify": None}

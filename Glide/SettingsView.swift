@@ -563,11 +563,13 @@ private struct StyleSettings: View {
 private struct TextSettings: View {
     @AppStorage("duckAudio") private var duck = true
     @AppStorage("smartSpacing") private var smartSpacing = true
+    @AppStorage("spokenQuotes") private var spokenQuotes = false
     @AppStorage("soundsEnabled") private var sounds = true
 
     var body: some View {
         SettingsGroup(title: "Text and sound") {
             SwitchRow(title: "Fit text to the cursor", detail: "Adds a space and matches capitals to the text already there.", isOn: $smartSpacing)
+            SwitchRow(title: "Spoken quotation marks", detail: "Say “quote unquote” before a short phrase at the end of a sentence to put it in quotes.", isOn: $spokenQuotes)
             SwitchRow(title: "Lower other audio while dictating", isOn: $duck)
             SwitchRow(title: "Play sounds", isOn: $sounds)
         }

@@ -43,7 +43,7 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
 
 ## Cleanup recipe
 
-**Test set.** `cleanup/testset.jsonl` has 425 made-up dictations with the text they should become: fillers, repeats, restarts without
+**Test set.** `cleanup/testset.jsonl` has 430 made-up dictations with the text they should become: fillers, repeats, restarts without
 a cue ("we should, the meeting is on Friday"), a wrong word right before the right one ("a carpet a carpenter"), words broken off and
 said again ("on the t on the table"), sentences cut in two by a pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
 "like", deliberate repeats, questions and requests, either/or questions, "never mind" and "the problem is" that are meant), the casual, formal and prompt styles, and dictations
@@ -116,6 +116,13 @@ nearby text the target ignores.
 
 **Prompt.** The system prompt is unchanged. A style, known words that sound like something in the transcript, and nearby text go at the front of the user's message (`user_turn` in
 `cleanup/common.py`), after the part the app caches, so a plain cleanup costs what it did.
+
+**Spoken edits.** `build_cleanup.py` includes paired synthetic paragraphs with a restart across a pause and
+an example that should survive intact. They cover genuine apologies, literal discussion of “quote unquote”
+and already quoted phrases. Follow-up details and numbers must survive in both cases. The separate
+`spoken_restart` and `spoken_literal` test cases check this without changing the older categories.
+Check the exact-match column for quote punctuation. The optional conversion of spoken quotation marks
+runs in the app before inference and is tested in `CleanerTests`.
 
 **Training.** `cleanup/sft.py`, one epoch, with an extra penalty on the words of the message that the answer leaves out
 ([Mind the Pause](https://arxiv.org/abs/2605.12242)). There is no RL step: it added nothing (below), and its script is in the history before

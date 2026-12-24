@@ -39,6 +39,14 @@ one has loaded. The model from before Tern, with anything it learned, is left in
 In **Settings → Dictation → Writing style**, pick a running or previously used app and choose Formal or Casual. Choose Natural to
 remove its override. Tern receives the style in the prompt, without surrounding screen text.
 
+Glide recognizes narrow spoken restarts such as “The box goes to Sam. Or sorry, the box goes to Lee.”
+It keeps the replacement when the speaker repeats the lead-in. Ordinary apologies stay in the text.
+
+**Settings → Dictation → Text and sound → Spoken quotation marks** is off by default. Enable it to put a short
+sentence-final phrase in quotes when you say “quote unquote” just before it. For example, “They called it quote
+unquote ready for review” becomes “They called it ‘ready for review’.” If Tern drops words or the new quotes,
+Glide keeps the wording from before model cleanup.
+
 ## Contextual spellings
 
 With **Learn from my edits** enabled, Glide looks for repeated word and phrase corrections in separate dictations.

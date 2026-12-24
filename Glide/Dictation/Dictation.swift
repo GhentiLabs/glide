@@ -355,7 +355,7 @@ final class Dictation {
         var field = await snapshot?.value
         let appID = field?.bundleID ?? frontApp
         let style = personalization.style(for: appID)
-        let cleaned = await cleaner.actor.clean(raw, style: style)
+        let cleaned = await cleaner.actor.clean(raw, style: style, spokenQuotes: UserDefaults.standard.bool(forKey: "spokenQuotes"))
         guard !cleaned.isEmpty else { return show(.error(.nothingHeard)) }
         let cleanup = await cleaner.actor.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
         log.notice("cleanup: \(cleanup, privacy: .public)")

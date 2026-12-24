@@ -86,11 +86,13 @@ public actor Cleaner {
     }
 
     /// `text` cleaned up, or `text` as it is. A dictation too long for the model's cache is cleaned a few sentences at a time.
-    public func clean(_ text: String, style: WritingStyle = .natural) async -> String {
+    public func clean(_ transcript: String, style: WritingStyle = .natural, spokenQuotes: Bool = false) async -> String {
+        let text = Self.spokenEdits(transcript, spokenQuotes: spokenQuotes)
         let chunks = engine.map { engine in Self.chunks(text, fitting: { (try? engine.fits($0, style: style)) == true }) } ?? [text]
-        return chunks.compactMap { chunk in
+        let output = chunks.compactMap { chunk in
             Self.checked(try? self.engine?.generate(chunk, style: style), for: chunk)
         }.joined(separator: " ")
+        return Self.checkedEdits(output, prepared: text, original: transcript)
     }
 
     static func checked(_ generate: @autoclosure () throws -> String?, for chunk: String) rethrows -> String? {
