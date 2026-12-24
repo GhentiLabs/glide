@@ -340,14 +340,14 @@ final class Dictation {
             return show(.error(.microphoneDenied))
         }
         show(.transcribing)
-        let raw: String
+        let recognized: String
         do {
-            let transcript = try await recognizer.transcribe(samples, profile: personalization.speechProfile)
-            raw = personalization.applySpellings(to: transcript.trimmingCharacters(in: .whitespacesAndNewlines))
+            recognized = try await recognizer.transcribe(samples, profile: personalization.speechProfile)
         } catch {
             log.error("recognition failed: \(error.localizedDescription, privacy: .public)")
             return show(.error(.recognitionFailed(error.localizedDescription)))
         }
+        let raw = personalization.applySpellings(to: recognized.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !raw.isEmpty else {
             log.notice("recognizer returned no text")
             return show(.error(.nothingHeard))
@@ -363,13 +363,15 @@ final class Dictation {
         if field == nil { field = await Task.detached { FieldContext.snapshot() }.value }
         let smart = UserDefaults.standard.object(forKey: "smartSpacing") as? Bool ?? true
         let text = smart && field?.isSecure == false ? Refiner.join(cleaned, after: field?.before, isCommonWord: Personalization.isCommonWord) : cleaned
-        var record = DictationRecord(app: field?.bundleID ?? appID, rawTranscript: raw, refinedText: text.trimmingCharacters(in: .whitespaces))
+        // A browser that hides its fields still turns on secure input for a password one.
+        let secure = field?.isSecure == true || (field?.value == nil && IsSecureEventInputEnabled())
+        var record = DictationRecord(app: field?.bundleID ?? appID, recognizerTranscript: secure ? nil : recognized,
+                                     rawTranscript: raw, refinedText: text.trimmingCharacters(in: .whitespaces))
         if style != .natural { record.style = style }
         store.add(record)
         lastTranscript = cleaned
 
-        // A browser that hides its fields still turns on secure input for a password one.
-        if field?.isSecure == true || (field?.value == nil && IsSecureEventInputEnabled()) {
+        if secure {
             skip(record.id, .passwordField)
             bar.show(Toast(
                 symbol: "lock", title: "Glide doesn't type into password fields",

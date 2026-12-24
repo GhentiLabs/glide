@@ -10,6 +10,15 @@ import Testing
         return record
     }
 
+    @Test func recognitionDiagnosticsStayOutOfTrainingUploads() throws {
+        let record = DictationRecord(app: nil, recognizerTranscript: "recognizer-only wording",
+                                     rawTranscript: "use the model", refinedText: "Use the model.")
+        let item = TrainingItem(anonymizing: record)
+        #expect(item.rawTranscript == record.rawTranscript)
+        let packet = String(decoding: try item.framed(audio: nil), as: UTF8.self)
+        #expect(!packet.contains("recognizerTranscript") && !packet.contains("recognizer-only"))
+    }
+
     @Test func contactDetailsAndNumbersAreReplaced() throws {
         let item = TrainingItem(anonymizing: record(
             "email me at jordan.lee@example.org or call 415-555-0172, account 4111 1111 1111 1111, see https://example.org/plans"))

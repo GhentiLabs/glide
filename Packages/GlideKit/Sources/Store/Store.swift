@@ -110,7 +110,10 @@ public final class Store {
     /// A record from another device: inserted in time order, or replacing this Mac's copy.
     public func applyRemote(_ record: DictationRecord) {
         if let index = records.firstIndex(where: { $0.id == record.id }) {
-            records[index] = record
+            // Older clients omit the recognizer output when syncing an edit.
+            var incoming = record
+            incoming.recognizerTranscript = records[index].recognizerTranscript ?? record.recognizerTranscript
+            records[index] = incoming
         } else {
             records.insert(record, at: records.firstIndex { $0.time < record.time } ?? records.endIndex)
         }

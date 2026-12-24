@@ -69,6 +69,37 @@ import Testing
         #expect(Store(directory: dir).records.isEmpty && Store(directory: dir).dictionary.isEmpty)
     }
 
+    @Test func recognitionSurvivesEditsAlongsideLegacyHistory() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let legacy = #"[{"id":"3A8E3CA1-5737-4095-918A-1486AA7FA90D","time":0,"rawTranscript":"old","refinedText":"Old.","diff":[],"verdict":"untouched"}]"#
+        try Data(legacy.utf8).write(to: dir.appendingPathComponent("history.json"))
+        let store = Store(directory: dir)
+        let original = "  um try Quinn models\n"
+        let record = DictationRecord(app: nil, recognizerTranscript: original, rawTranscript: "um try Qwen models",
+                                     refinedText: "Try Qwen models.")
+        store.add(record)
+        store.setFinal(record.id, text: "Try another model.", source: .history, diff: [], labellerVersion: 1)
+        let history = Store(directory: dir).records
+        #expect(history.count == 2)
+        let saved = try #require(history.first)
+        #expect(saved.recognizerTranscript == original)
+        #expect(saved.rawTranscript == "um try Qwen models")
+        #expect(saved.refinedText == "Try Qwen models.")
+        #expect(saved.finalText == "Try another model.")
+        #expect(["quinn", "um try Qwen", "models.", "another"].allSatisfy(saved.matchesTranscript))
+        #expect(!saved.matchesTranscript("unrelated"))
+        #expect(history.last?.recognizerTranscript == nil && history.last?.rawTranscript == "old")
+
+        let olderClient = DictationRecord(id: record.id, time: record.time, app: nil, rawTranscript: record.rawTranscript,
+                                          refinedText: record.refinedText, finalText: "Try a new version.", verdict: .edited)
+        store.applyRemote(olderClient)
+        let updated = try #require(Store(directory: dir).records.first)
+        #expect(updated.finalText == olderClient.finalText)
+        #expect(updated.recognizerTranscript == original)
+    }
+
     @Test func correctionReplacesTheFinalTextAndSurvivesRelaunch() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -40,7 +40,7 @@ struct Correction: Identifiable {
     }
 
     func matches(_ query: String) -> Bool {
-        query.isEmpty || [record.refinedText, record.finalText ?? ""].contains { $0.localizedCaseInsensitiveContains(query) }
+        record.matchesTranscript(query)
     }
 }
 
@@ -332,6 +332,7 @@ private struct OpenCorrection: View {
             }
             Text(record.time, format: .dateTime.weekday().month().day().hour().minute())
             Spacer()
+            TranscriptStagesButton(record: record)
             Button("Close", systemImage: "chevron.up", action: close).labelStyle(.iconOnly).buttonStyle(.borderless)
         }
         .font(Ghenti.font(12)).foregroundStyle(Tokens.muted)

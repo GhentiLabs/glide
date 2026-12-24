@@ -17,9 +17,7 @@ struct HomeView: View {
     }
 
     private var entries: [Entry] {
-        let matching = query.isEmpty ? app.store.records : app.store.records.filter {
-            ($0.finalText ?? $0.refinedText).localizedCaseInsensitiveContains(query)
-        }
+        let matching = query.isEmpty ? app.store.records : app.store.records.filter { $0.matchesTranscript(query) }
         var result: [Entry] = []
         for record in matching {
             let sameDay = result.last.map { Calendar.current.isDate($0.record.time, inSameDayAs: record.time) } ?? false
@@ -225,6 +223,7 @@ private struct HistoryRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 10) {
+                    TranscriptStagesButton(record: record)
                     Button("Edit", systemImage: "pencil") {
                         draft = text
                         editing = true

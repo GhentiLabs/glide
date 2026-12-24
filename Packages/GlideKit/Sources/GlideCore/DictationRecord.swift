@@ -8,7 +8,9 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var app: String?
     /// Nil on earlier records and when the default prompt was used.
     public var style: WritingStyle?
-    /// Exactly what the recognizer returned.
+    /// The recognizer's exact return value, before trimming or contextual spelling. Missing on older records.
+    public package(set) var recognizerTranscript: String?
+    /// Input to cleanup after contextual spelling. Existing labels and training references use this stage.
     public var rawTranscript: String
     /// After the rules layer; what was pasted.
     public var refinedText: String
@@ -35,18 +37,27 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var modified: Date?
 
     public init(
-        id: UUID = UUID(), time: Date = .now, app: String?, rawTranscript: String, refinedText: String,
+        id: UUID = UUID(), time: Date = .now, app: String?, recognizerTranscript: String? = nil,
+        rawTranscript: String, refinedText: String,
         finalText: String? = nil, diff: [EditSpan] = [], verdict: Verdict = .pending, skipReason: SkipReason? = nil
     ) {
         self.id = id
         self.time = time
         self.app = app
+        self.recognizerTranscript = recognizerTranscript
         self.rawTranscript = rawTranscript
         self.refinedText = refinedText
         self.finalText = finalText
         self.diff = diff
         self.verdict = verdict
         self.skipReason = skipReason
+    }
+
+    /// A name may only occur in the recognizer output before Glide corrects it.
+    public func matchesTranscript(_ query: String) -> Bool {
+        query.isEmpty || [finalText, refinedText, rawTranscript, recognizerTranscript].contains {
+            $0?.localizedCaseInsensitiveContains(query) == true
+        }
     }
 }
 

@@ -16,12 +16,26 @@ cd Packages/GlideKit && swift test          # module tests
 
 - `Glide/AppModel.swift` wires the app together. `Glide/Dictation` owns the hotkey, capture, active models, insertion and history.
   `Glide/Personalization` owns the dictionary, correction review, voice profile and run history.
-  `Glide/Meetings` handles calls, imports and sharing. `Glide/Ghenti` owns the account. Common views live in `Glide/Shared`.
+  `Glide/Meetings` handles calls, imports and sharing. `Glide/Ghenti` owns the account.
+  Settings live in `Glide/Settings`, and common views live in `Glide/Shared`.
 - `Packages/GlideKit` contains the Swift libraries, tests and `glide-bench`. `Learning` chooses the examples, `Recognizer`
   handles speech and `Cleaner` runs Tern for inference.
 - `training/` contains the development datasets, recipes, evaluation fixtures and Core ML exporters. See its [guide](training/README.md).
 - `services/api/` is the [Go service](services/api/README.md) for encrypted sync, sharing and opt-in uploads.
   On-device training runs without the service. Release and CI scripts live in `scripts/` and `.github/workflows/`.
+
+## Inspecting a dictation
+
+In History or an open correction, choose **Compare transcript stages** to see what changed. Search matches
+every saved stage, so you can find a misheard name by its original spelling.
+
+- `recognizerTranscript` is exactly what the speech recognizer returned, including vocabulary and voice-profile
+  adjustments. Older records and secure-field attempts have no separate recognizer snapshot.
+- `rawTranscript` is the input to cleanup, after trimming and contextual spelling. The comparison shows the
+  spelling stage when it changed the text. Existing correction labels and training references use this field.
+- `refinedText` is Glide’s output after cleanup and cursor formatting. `finalText` holds a subsequent edit, if any.
+
+The recognizer snapshot travels with encrypted history when sync is on. Optional training uploads omit the new field.
 
 ## Tern cleanup
 
