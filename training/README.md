@@ -1,7 +1,7 @@
 # Glide training
 
 This folder covers model development and export. The [on-device training pipeline](../README.md#personal-training)
-runs in Swift in GlideKit. It uses Fluid Speech Pro for dictation and supports both the Gemma and Qwen Tern models.
+runs in Swift in GlideKit. It adapts speech recognition only. The app uses Gemma and Qwen for cleanup inference.
 The earlier experiments below include the models that preceded Tern.
 
 Only public or synthetic data is used here. The user's own dictations never leave the Mac.
@@ -289,23 +289,30 @@ embedding) and compiles them on the Mac. On the made-up test sentences it gives 
 and without guesses. Dictations whose prompt and longest allowed reply pass 512 positions (about 95 words) are cleaned
 a few whole sentences at a time. A conversion with MAX 2048 handled
 them whole, gave the same output and trained the same, but doubled every cleanup's latency on the M1 Pro (median 245 →
-512 ms, p90 0.78 → 1.6 s, Dec 2026), so it isn't shipped. Training leaves out pairs too long to clean whole. MLX is used
-only for nightly training.
+512 ms, p90 0.78 → 1.6 s, Dec 2026), so it isn't shipped.
 
 ## On-device personalization
 
-The Mac app derives both kinds of training data from reviewed history. A stable hash of the original transcript reserves
-one quarter of transcripts for evaluation, keeping repeats together. `TrainingPlan` requires untouched controls for each
-task. User rewrites and additions do not teach cleanup. If the user confirmed what they actually said, the corrected
-transcript can be used as input. Explicitly styled examples stay out of the global cleanup adapter.
+`Learning/SpeechPairs.swift` projects misheard spans onto the raw transcript. Reviewed fixes can teach directly.
+Automatic labels require an active dictionary term and support from another training recording. A stable hash of
+the raw transcript reserves about one quarter of corrected transcripts for testing and keeps repeats together.
+Untouched recordings are controls only. The sample includes recent dictations and older uses of ambiguous words.
 
-**Speech.** `Recognizer/SpeechProfile.swift` learns from the majority speaker's recordings and compares candidates
-with the current profile on the same decoded audio. It uses acoustic examples and confidence-gated rate adjustments.
-The speech LoRA work in `asr/mlx_probe.py` remains a development experiment.
+`Recognizer/SpeechProfile.swift` uses the majority speaker's corrected recordings to fit acoustic examples and
+a confidence threshold for speed changes. Common words need matching context before a learned name can replace them.
+The encoder stays frozen. Speech LoRA in `asr/mlx_probe.py` remains a development experiment.
 
-**Cleanup.** `Cleaner/Trainer.swift` initializes rank-8 A/B factors, computes answer-only cross entropy, differentiates
-the factors with MLX, updates them with Adam and writes scaled factors. Both model families start from the shipped
-base on every run. The active model remains available while the candidate trains.
+The current and candidate profiles use the same dictionary and audio. Only fewer missed words in the corrected
+spans can earn an update. An increase in total word edits or loss of a previously matched reference word on any
+test recording vetoes the candidate. Run diagnostics store recording IDs and counts. Formatting changes are separate.
+
+## Offline rewriter tests
+
+The shared LoRA trainer lives in `Packages/GlideKit/Tests/CleanerTests/Training`. The app neither links it nor loads
+personal rewriter adapters. The integration tests use temporary copies of the requested models.
+
+`Trainer.swift` initializes rank-8 A/B factors, computes answer-only cross entropy, differentiates the factors with
+MLX, updates them with Adam and writes scaled factors. Both model families start from the shipped base on every run.
 
 - `QwenWeights.swift` reads the per-row int8 matrices and trainable slots from `train.json` and the small tensors from
   `train.safetensors`. The recurrent forward pass covers both bodies. Its learning rate is 2e-5 and scale is 10.
@@ -318,13 +325,13 @@ When changing the pinned Gemma exports, regenerate the graphs and weight maps fr
 them with the new pins. The files include tensor locations and the model graph. They do not include the large weights.
 
 ```sh
-python training/coreml/export_gemma_train.py "$OUTPUT" "$COMPACT" Packages/GlideKit/Sources/Cleaner/Gemma
+python training/coreml/export_gemma_train.py "$OUTPUT" "$COMPACT" Packages/GlideKit/Tests/CleanerTests/Training/Gemma
 ```
 
 Run `TernEngineTests` with `GLIDE_TERN_DIRECTORY` set to each complete export. For Gemma, check the zero-update
 next-token predictions against Core ML. For all three exports, test learning, acceptance, persistence and reload.
-`Cleaner/Learning.swift` evaluates the staged Core ML candidate against the current decoder. A tie, a regression on
-any untouched control or a worsened safety sentence rejects it. Only accepted packages replace the model's
+The test helper `Training/Learning.swift` evaluates the staged Core ML candidate against the current decoder. A tie, a regression on
+any untouched control or a worsened safety sentence rejects it. Only accepted packages replace the test copy's
 `personal/` folder. Cleanup checks safety by words, allowing changes in punctuation and case.
 
 ## Earlier development checks

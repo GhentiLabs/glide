@@ -273,7 +273,7 @@ public enum Labeller {
         words(heard).allSatisfy { functionWords.contains(plain($0)) } || phoneticKey(heard).count < minKey
     }
 
-    private static let functionWords: Set<String> = [
+    static let functionWords: Set<String> = [
         "i", "me", "my", "you", "your", "we", "us", "our", "he", "him", "his", "she", "her", "they", "them", "their", "there",
         "it", "its", "itd", "itll", "this", "that", "thats", "these", "those", "is", "was", "are", "were", "be", "been", "am",
         "a", "an", "the", "and", "or", "but", "so", "to", "of", "in", "on", "at", "for", "with", "do", "does", "did", "have",

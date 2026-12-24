@@ -25,7 +25,7 @@ Hold a key, speak, release, and the text appears where the cursor is. Glide runs
 
 ## Positioning
 
-Dictation that learns you, on your Mac. Corrections update a personal dictionary at once and train a small on-device adapter overnight. Audio and text stay on the machine. (inferred: v2.0 ships with no account, no cloud providers and no telemetry.)
+Dictation that learns you, on your Mac. Corrections update a personal dictionary at once and help train a local speech profile. Audio and text stay on the machine. (inferred: v2.0 ships with no account, no cloud providers and no telemetry.)
 
 ## Operating Context
 
@@ -39,7 +39,7 @@ Dictation that learns you, on your Mac. Corrections update a personal dictionary
 - Reads the focused text field through Accessibility for context; never reads or dictates into password fields.
 - Inserts by simulated paste and restores the clipboard.
 - Watches the field after insertion and stores the whole word-level diff of every edit, however large (confirmed). Each changed span is labelled on its own, by listening to the recording again when one is kept; only misheard spans train the recognizer.
-- Recognizer: Fluid Speech Pro (a Parakeet TDT 0.6B v3 post-train by FluidVoice) on Core ML (confirmed 2026-11-25; replaced stock Parakeet v3). Learning: dictionary and decode-time biasing first, nightly LoRA adapter with a regression gate later, a small edit model after that.
+- Recognizer: Fluid Speech Pro (a Parakeet TDT 0.6B v3 post-train by FluidVoice) on Core ML (confirmed 2026-11-25; replaced stock Parakeet v3). Glide checks the speech profile against held-out corrections and untouched dictations. The rewriter uses its shipped weights.
 - Cached audio is sensitive: encrypted at rest, retention-capped, with a clear-all control.
 - Source specs: "Voice Dictation Overlay: Clean-Room Functional Spec" and "Self-improving local dictation: STT models and on-device personalization".
 - Undecided: minimum macOS version; whether cloud recognizers return as an option; whether command mode ships before the edit model.

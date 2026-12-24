@@ -82,7 +82,7 @@ public struct EditSpan: Codable, Sendable, Equatable {
     public enum Cause: CaseIterable, Sendable {
         /// The recognizer wrote something they didn't say. Teaches the dictionary.
         case misheard
-        /// They said it, and Glide should have written it this way. Teaches cleanup.
+        /// A writing correction, excluded from speech training.
         case cleanup
         /// They changed their mind. Teaches nothing.
         case mine

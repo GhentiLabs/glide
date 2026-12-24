@@ -1,3 +1,4 @@
+@testable import Cleaner
 /// Made-up dictations every add-on is checked on, so one that learned to drop, change or answer things is never kept.
 extension Cleaner {
     static let safety: [Pair] = [

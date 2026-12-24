@@ -1,4 +1,3 @@
-import Accelerate
 import CoreML
 import FluidAudio
 import Foundation
@@ -12,7 +11,8 @@ public struct SpeechProfile: Codable, Sendable {
         let heard: [String]
         let word: String
         let vector: [Float]
-        var radius: Float
+        let radius: Float
+        var context: SpeechPair.Context?
     }
 
     struct Retry: Codable, Sendable {
@@ -24,21 +24,32 @@ public struct SpeechProfile: Codable, Sendable {
         let rate: Float
         let margin: Float
         let saved: Int
-        let corrected: Bool
     }
 
     // shortcut: search two nearby rates, widen only after testing on more speakers.
     static let rates: [Float] = [0.96, 1.04]
     var retry: Retry?
 
+    /// Compute each position independently. A float ramp drifts past the last sample on long clips.
+    static func resample(_ samples: [Float], rate: Float) -> [Float] {
+        guard samples.count > 1, rates.contains(rate) else { return samples }
+        let count = Int(Double(samples.count - 1) / Double(rate))
+        return (0..<count).map { i in
+            let position = Double(i) * Double(rate)
+            let left = Int(position)
+            let fraction = Float(position - Double(left))
+            return samples[left] + fraction * (samples[left + 1] - samples[left])
+        }
+    }
+
     /// Fit a speaker-wide rate and confidence threshold on training audio only. Require
-    /// at least two wins and no regressions at that threshold, including untouched speech.
+    /// at least two wins on corrected words and no losses elsewhere in those recordings.
     static func bestRetry(_ trials: [Trial]) -> Retry? {
         var best: Retry?, gain = 0
         for rate in rates {
             let runs = trials.filter { $0.rate == rate }
             let floor = runs.filter { $0.saved < 0 }.map(\.margin).max() ?? 0
-            let wins = runs.filter { $0.corrected && $0.saved > 0 && $0.margin > floor }
+            let wins = runs.filter { $0.saved > 0 && $0.margin > floor }
             let saved = wins.reduce(0) { $0 + $1.saved }
             guard wins.count >= 2, saved > gain, let margin = wins.map(\.margin).min() else { continue }
             best = Retry(rate: rate, margin: margin)
@@ -83,11 +94,16 @@ public struct SpeechProfile: Codable, Sendable {
         let vector: [Float]
     }
 
-    mutating func protect(_ observations: [Observation]) {
-        for observation in observations {
-            for i in examples.indices where examples[i].heard == observation.heard {
-                let distance = Voices.distance(examples[i].vector, observation.vector)
-                examples[i].radius = min(examples[i].radius, distance * 0.8)
+    mutating func learn(_ pair: SpeechPair, from observations: [Observation]) {
+        guard pair.corrected, !pair.heldOut else { return }
+        for (alias, group) in Dictionary(grouping: pair.fixes, by: \.heard) {
+            let matches = observations.filter { $0.heard == alias }
+            // Repeated aliases are safe only when every occurrence was corrected to the same word.
+            guard matches.count == group.count, let word = group.first?.word, group.allSatisfy({ $0.word == word }) else { continue }
+            for (match, fix) in zip(matches, group) {
+                if let context = fix.context, context.before == nil && context.after == nil { continue }
+                // shortcut: cap cosine distance for sparse examples, recalibrate on more reviewed recordings.
+                examples.append(.init(id: pair.id, heard: alias, word: word, vector: match.vector, radius: 0.35, context: fix.context))
             }
         }
     }
@@ -96,9 +112,18 @@ public struct SpeechProfile: Codable, Sendable {
         guard !observations.isEmpty else { return text }
         let words = text.ranges(of: /\S+/)
         var result = text, end = words.count
+        func neighbor(_ index: Int) -> String? {
+            guard words.indices.contains(index) else { return nil }
+            return text[words[index]].lowercased().filter { $0.isLetter || $0.isNumber }
+        }
         for item in observations.sorted(by: { $0.range.upperBound > $1.range.upperBound }) {
             guard !item.range.isEmpty, item.range.lowerBound >= 0, item.range.upperBound <= end else { continue }
-            let matches = examples.filter { $0.heard == item.heard && Voices.distance(item.vector, $0.vector) < $0.radius }
+            let matches = examples.filter { example in
+                guard example.heard == item.heard, Voices.distance(item.vector, example.vector) < example.radius else { return false }
+                guard let context = example.context else { return true }
+                return (context.before != nil && context.before == neighbor(item.range.lowerBound - 1))
+                    || (context.after != nil && context.after == neighbor(item.range.upperBound))
+            }
             guard let best = matches.first, matches.allSatisfy({ $0.word == best.word }) else { continue }
             let range = words[item.range.lowerBound].lowerBound..<words[item.range.upperBound - 1].upperBound
             guard let start = text[range].firstIndex(where: { $0.isLetter || $0.isNumber }),
@@ -122,67 +147,57 @@ extension SpeechRecognizer {
     public func train(_ pairs: [SpeechPair], current: SpeechProfile,
                       samples: @Sendable (UUID) -> [Float]?, checkStop: @Sendable () throws -> Void) async throws -> Training {
         let version = vocabularyVersion
-        var candidate = SpeechProfile(), validation = Validation(), trained = 0
+        var candidate = SpeechProfile(), trained: [UUID] = []
         var trials: [SpeechProfile.Trial] = []
         var voices: [UUID: [Float]] = [:]
-        for pair in pairs where !pair.heldOut {
+        for pair in pairs where pair.corrected && !pair.heldOut {
             try checkStop()
             guard let audio = samples(pair.id) else { continue }
             let voice = try await voiceprint(audio)
             if !voice.isEmpty { voices[pair.id] = voice }
         }
-        guard let speaker = SpeechProfile.mainVoice(pairs.compactMap { voices[$0.id] }) else { throw TrainingError.noSpeaker }
+        let training = pairs.filter { $0.corrected && !$0.heldOut }
+        guard let speaker = SpeechProfile.mainVoice(training.compactMap { voices[$0.id] }) else { throw TrainingError.noSpeaker }
         candidate.speaker = speaker
-        let train = pairs.filter { !$0.heldOut && candidate.recognizes(voices[$0.id] ?? []) }
-        let fixes = train.flatMap { Set($0.fixes) }
-        var aliases = Set<[String]>()
-        var corrected = 0
-        for pair in train.filter(\.corrected) + train.filter({ !$0.corrected }) {
+        for pair in training where candidate.recognizes(voices[pair.id] ?? []) {
             try checkStop()
             guard let recording = samples(pair.id) else { continue }
             let (text, timings) = try await dictation(recording)
-            let wanted = pair.corrected ? Set(pair.fixes.map(\.heard)) : aliases
-            let observations = try observe(recording, text: text, timings: timings, aliases: wanted)
-            if pair.corrected { corrected += 1 } else { candidate.protect(observations) }
-            for fix in pair.fixes {
-                let hits = observations.filter { $0.heard == fix.heard }
-                guard hits.count == 1, let hit = hits.first,
-                      fix.reviewed || fixes.filter({ $0.heard == fix.heard && $0.word == fix.word }).count >= 2 else { continue }
-                // shortcut: cap cosine distance for sparse examples, recalibrate on more reviewed recordings.
-                candidate.examples.append(.init(id: pair.id, heard: fix.heard, word: fix.word, vector: hit.vector, radius: 0.35))
-                aliases.insert(fix.heard)
-            }
-            let reference = normalizedWords(pair.target)
-            let before = wordEditDistance(reference, normalizedWords(text))
+            let raw = buildWordTimings(from: timings).map(\.word).joined(separator: " ")
+            let observations = try observe(recording, text: raw, timings: timings, aliases: Set(pair.fixes.map(\.heard)))
+            candidate.learn(pair, from: observations)
+            let before = pair.errors(in: text)
             for rate in SpeechProfile.rates {
                 try checkStop()
                 if let retry = try await alternative(recording, text, timings, rate: rate) {
-                    let saved = before - wordEditDistance(reference, normalizedWords(retry.text))
-                    trials.append(.init(rate: rate, margin: retry.margin, saved: saved, corrected: pair.corrected))
+                    let after = pair.errors(in: retry.text)
+                    let saved = after.regresses(from: before) ? -1 : before.missed - after.missed
+                    trials.append(.init(rate: rate, margin: retry.margin, saved: saved))
                 }
             }
-            trained += 1
+            trained.append(pair.id)
         }
         candidate.retry = SpeechProfile.bestRetry(trials)
-        aliases.formUnion(current.examples.map(\.heard))
-        var testedSpeaker = false
+        let aliases = Set((candidate.examples + current.examples).map(\.heard))
+        var validation = Validation(trainingIDs: trained)
+        var testedSpeaker = false, testedCorrection = false
         for pair in pairs where pair.heldOut {
             try checkStop()
             guard let recording = samples(pair.id) else { continue }
             let (text, timings) = try await dictation(recording)
             let observations = try observe(recording, text: text, timings: timings, aliases: aliases)
-            let reference = normalizedWords(pair.target)
             let voice = try await voiceprint(recording)
-            if !pair.corrected && candidate.recognizes(voice) { testedSpeaker = true }
+            if candidate.recognizes(voice) {
+                if pair.corrected { testedCorrection = true } else { testedSpeaker = true }
+            }
             let before = current.recognizes(voice) ? try await personalized(recording, text, timings, observations, current) : text
             let after = candidate.recognizes(voice) ? try await personalized(recording, text, timings, observations, candidate) : text
-            validation.score(corrected: pair.corrected, before: wordEditDistance(reference, normalizedWords(before)),
-                             after: wordEditDistance(reference, normalizedWords(after)))
+            validation.score(pair, before: before, after: after)
         }
         try checkStop()
         guard version == vocabularyVersion else { throw TrainingError.vocabularyChanged }
-        guard corrected > 0, validation.corrected > 0, testedSpeaker else { throw TrainingError.noSpeaker }
-        return Training(candidate: candidate, trained: trained, validation: validation)
+        guard !trained.isEmpty, testedCorrection, testedSpeaker else { throw TrainingError.noSpeaker }
+        return Training(candidate: candidate, trained: trained.count, validation: validation)
     }
 
     public enum TrainingError: Error { case noSpeaker, vocabularyChanged }
@@ -227,10 +242,7 @@ extension SpeechRecognizer {
     private func alternative(_ samples: [Float], _ text: String, _ timings: [TokenTiming], rate: Float) async throws -> (text: String, margin: Float)? {
         guard timings.contains(where: { $0.confidence < Listening.doubtful }), samples.count > 1,
               SpeechProfile.rates.contains(rate) else { return nil }
-        let count = Int(Float(samples.count - 1) / rate)
-        let positions = vDSP.ramp(withInitialValue: Float(0), increment: rate, count: count)
-        var shifted = [Float](repeating: 0, count: count)
-        vDSP_vlint(samples, positions, 1, &shifted, 1, vDSP_Length(count), vDSP_Length(samples.count))
+        let shifted = SpeechProfile.resample(samples, rate: rate)
         let (other, tokens) = try await dictation(shifted)
         guard !tokens.isEmpty, !other.isEmpty else { return nil }
         func confidence(_ tokens: [TokenTiming]) -> Float { tokens.reduce(0) { $0 + $1.confidence } / Float(tokens.count) }

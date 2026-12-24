@@ -2,6 +2,8 @@ import Foundation
 import GlideCore
 
 extension Labeller {
+    static let teaches: Set<EditSpan.Kind> = [.cleanup, .formatting, .restored]
+
     /// Why a fix may be bad data for training.
     public enum Doubt: Sendable, Equatable {
         /// A word the fix put in isn't spelled right: a typo, or the field was read before the user finished typing.

@@ -60,8 +60,8 @@ final class AppModel {
         Telemetry.start()
         Telemetry.event("app_launched")
         personalization.scheduleLearning { [weak self] in
-            guard let self, calls.meeting == nil, calls.transcribing.isEmpty, !dictation.recording else { return }
-            await personalization.train(dictation: dictation, automatic: true)
+            guard let self, calls.meeting == nil, calls.transcribing.isEmpty, dictation.modelProgress == nil, !dictation.recording else { return }
+            await personalization.train(automatic: true)
         }
         Task { await calls.watchForCalls() }
         await dictation.launch()

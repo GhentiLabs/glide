@@ -1,56 +1,53 @@
 import Charts
-import Cleaner
 import GlideCore
 import Learning
 import SwiftUI
 
-/// How the cleanup model tunes itself to you: where and when it trains, on what, and whether each run helped.
+/// Speech-only training and the recordings that determine whether an update is kept.
 struct TrainingView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("learnFromEdits") private var learn = true
     @State private var showSchedule = false
-    @State private var plan = TrainingPlan(speech: [], cleanup: [])
 
     var body: some View {
         let isMisspelled = { !Personalization.isCommonWord($0) }
-        let speech = plan.speech.filter(\.corrected).count
-        let cleanup = plan.cleanup.filter(\.corrected).count
+        let plan = app.personalization.plan
         let waiting = app.store.records.filter { Labeller.doubt($0, isMisspelled: isMisspelled) != nil }.count
             + app.store.dictionary.filter { Labeller.doubt($0, isCommonWord: Personalization.isCommonWord) != nil }.count
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
-                    PageHeading(title: "Training", subtitle: "Personalize dictation on this Mac.")
+                    PageHeading(title: "Training", subtitle: "Improve speech recognition on this Mac.")
                     headline
                 }
-                facts(speech: speech, cleanup: cleanup)
-                if speech == 0 || cleanup == 0 {
-                    Text("Speech needs \(Labeller.minimumSpeechCorrections) recorded corrections. Cleanup needs \(Labeller.minimumCorrections) corrections, including \(Labeller.minimumHeldOut) for testing. Both need untouched examples.")
+                facts(plan: plan)
+                if !plan.eligible {
+                    Text("Training needs at least \(Labeller.minimumSpeechCorrections) recorded speech corrections, including one reserved for testing, and untouched recordings for comparison.")
                         .font(.callout).foregroundStyle(Tokens.muted)
                 }
                 if waiting > 0 { ReviewCard(count: waiting) }
-                RunCharts(runs: app.personalization.trainingRuns)
+                RunCharts(runs: app.personalization.speechRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
                         Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
                             .popover(isPresented: $showSchedule, arrowEdge: .top) {
-                                Text("Glide checks each model on external power after \(Labeller.minimumSpeechCorrections) new speech corrections or \(Labeller.minimumNew) new cleanup corrections, at most once every three days. It keeps a change only if it reduces errors on reserved corrections without making any untouched test worse.")
+                                Text("Glide trains on external power after \(Labeller.minimumSpeechCorrections) new speech corrections, at most once every three days. Only corrected words teach the speech profile. Untouched recordings check for regressions.")
                                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                                     .frame(width: 280, alignment: .leading).padding(16)
                             }
-                        Button(app.personalization.isTraining ? "Training…" : "Train Now", action: { Task { await app.personalization.train(dictation: app.dictation) } })
+                        Button(app.personalization.isTraining ? "Training…" : "Train Now", action: { Task { await app.personalization.train() } })
                             .buttonStyle(GlideButton())
-                            .disabled(!learn || app.personalization.isTraining || ((speech == 0 || app.dictation.modelProgress != nil) && (cleanup == 0 || !app.dictation.cleanupReady)))
-                            .help("Train eligible models on this Mac, even on battery.")
+                            .disabled(!learn || app.personalization.isTraining || !plan.eligible || app.dictation.modelProgress != nil)
+                            .help("Train your speech profile now, even on battery.")
                     }
                     if let note = app.personalization.trainingNote { Text(note).font(Ghenti.font(12)).foregroundStyle(Tokens.muted) }
-                    if app.personalization.trainingRuns.isEmpty {
-                        EmptyNote("No previous training runs.")
+                    if app.personalization.speechRuns.isEmpty {
+                        EmptyNote("No previous speech training runs.")
                     } else {
                         // Group older stops with no recorded cause.
-                        let shown = app.personalization.trainingRuns.filter { $0.report != nil || $0.stop != nil || $0.id == app.personalization.trainingRuns.first?.id }
-                        let stopped = app.personalization.trainingRuns.count - shown.count
+                        let shown = app.personalization.speechRuns.filter { $0.report != nil || $0.stop != nil || $0.id == app.personalization.speechRuns.first?.id }
+                        let stopped = app.personalization.speechRuns.count - shown.count
                         VStack(spacing: 0) {
                             ForEach(shown) { run in
                                 RunRow(run: run)
@@ -71,10 +68,6 @@ struct TrainingView: View {
             .frame(maxWidth: Tokens.contentWidth)
             .frame(maxWidth: .infinity)
         }
-        .task(id: "\(app.personalization.revision)-\(app.dictation.modelProgress == nil)-\(app.dictation.cleanupReady)-\(app.dictation.cleanupModel.rawValue)") {
-            let next = await app.personalization.plan(for: app.dictation)
-            if !Task.isCancelled { plan = next }
-        }
         .onDisappear { app.player.stop() }
     }
 
@@ -86,7 +79,7 @@ struct TrainingView: View {
             } else if app.personalization.isTraining {
                 Text("Training now")
                 ProgressView().controlSize(.small)
-            } else if let last = app.personalization.trainingRuns.first(where: { $0.report != nil }) {
+            } else if let last = app.personalization.speechRuns.first(where: { $0.report != nil }) {
                 Text("Last trained \(last.start, format: .relative(presentation: .named))")
             } else {
                 Text("Not trained yet")
@@ -96,13 +89,13 @@ struct TrainingView: View {
         .lineLimit(1)
     }
 
-    private func facts(speech: Int, cleanup: Int) -> some View {
-        let finished = app.personalization.trainingRuns.filter { $0.report != nil }
-        let lastKept = app.personalization.trainingRuns.first { $0.report?.kept == true }
+    private func facts(plan: TrainingPlan) -> some View {
+        let finished = app.personalization.speechRuns.filter { $0.report != nil }
+        let lastKept = app.personalization.speechRuns.first { $0.report?.kept == true }
         let gain = lastKept?.report.map(\.gain)
         return HStack(spacing: 0) {
-            StatTile(title: "Speech", value: speech.formatted(), unit: "corrections")
-            StatTile(title: "Tern " + app.dictation.cleanupModel.name, value: cleanup.formatted(), unit: "corrections")
+            StatTile(title: "Speech", value: plan.corrections.formatted(), unit: "corrections")
+            StatTile(title: "Untouched", value: plan.controls.formatted(), unit: "test clips")
             StatTile(title: "Runs kept", value: finished.filter { $0.report?.kept == true }.count.formatted(),
                      unit: "of \(finished.count)")
             StatTile(title: "Last gain", value: gain.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "–",
@@ -184,7 +177,7 @@ struct WordReviewRow: View {
     }
 }
 
-/// Each finished run's gain, and how much it had to learn from, oldest on the left.
+/// Each finished run's gain, oldest on the left.
 private struct RunCharts: View {
     let runs: [TrainingRun]
 
@@ -192,8 +185,8 @@ private struct RunCharts: View {
         let finished = runs.reversed().compactMap { run in run.report.map { (start: run.start, report: $0) } }
         if let last = finished.last?.report {
             VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 28) {
-                chart("Gain per run") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Gain per run").font(.subheadline).foregroundStyle(.secondary)
                     Chart(finished, id: \.start) { run in
                         BarMark(x: .value("Run", run.start), y: .value("Gain", run.report.gain), width: 12)
                             .foregroundStyle(run.report.kept ? Tokens.tintGraphic : Color.secondary.opacity(0.35))
@@ -208,98 +201,53 @@ private struct RunCharts: View {
                             AxisValueLabel { if let v = value.as(Double.self) { Text(v, format: .percent.precision(.fractionLength(0))) } }
                         }
                     }
+                    .frame(height: 140).padding(.top, 10)
                 }
-                if !last.epochLosses.isEmpty {
-                    chart("Loss, last run") { LearningCurve(report: last) }
-                }
-            }
-            Divider()
-            Text(last.diagnosis).font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .contain)
+                Divider()
+                Text(last.diagnosis).font(.callout).foregroundStyle(.secondary)
             }
             .card(padding: 18)
         }
     }
-
-    private func chart(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            content().frame(height: 140).padding(.top, 10)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-    }
-}
-
-/// Training loss by epoch, and the held-out loss before and after. Both falling is a run that worked.
-private struct LearningCurve: View {
-    let report: TrainingReport
-
-    private struct Point: Identifiable {
-        let series: String
-        let epoch: Int
-        let loss: Float
-        var id: String { "\(series)\(epoch)" }
-    }
-
-    var body: some View {
-        let training = report.epochLosses.enumerated().map { Point(series: "Training", epoch: $0.offset + 1, loss: $0.element) }
-        let heldOut = [Point(series: "Held out", epoch: 0, loss: report.heldOutLossBefore),
-                       Point(series: "Held out", epoch: report.epochLosses.count, loss: report.heldOutLossAfter)]
-        Chart(training + heldOut) { point in
-            LineMark(x: .value("Epoch", point.epoch), y: .value("Loss", point.loss))
-                .foregroundStyle(by: .value("Series", point.series))
-                .lineStyle(point.series == "Held out" ? StrokeStyle(lineWidth: 2, dash: [4, 3]) : StrokeStyle(lineWidth: 2))
-            PointMark(x: .value("Epoch", point.epoch), y: .value("Loss", point.loss))
-                .foregroundStyle(by: .value("Series", point.series)).symbolSize(18)
-        }
-        .chartForegroundStyleScale(["Training": Tokens.tintGraphic, "Held out": Color.secondary])
-        .chartXAxis { AxisMarks(values: Array(0...report.epochLosses.count)) { AxisValueLabel(centered: false) } }
-        .chartXScale(domain: 0...report.epochLosses.count, range: .plotDimension(padding: 8))
-        .chartYScale(domain: .automatic(includesZero: false))
-        .chartXAxisLabel("Epoch", alignment: .center)
-        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) }
-        .chartLegend(position: .top, alignment: .trailing)
-        .help("Training is loss on the examples it learned from. Held out is loss on dictations it never saw, before and after.")
-    }
 }
 
 extension TrainingReport {
-    /// What the losses say about the run, worst problem first.
     var diagnosis: String {
-        if let broken, broken > 0 {
-            return "Glide kept the previous model because \(broken) safety examples got worse."
+        if let validation, validation.regressions > 0 {
+            return "The previous profile stayed in place because a previously untouched recording got worse."
         }
-        if let validation {
-            if validation.regressions > 0 {
-                return "Glide kept the previous model. The candidate made \(validation.regressions) untouched dictations worse."
-            }
-            if after == before { return "The candidate tied the current model on reserved corrections. Nothing changed." }
-            if !kept { return "The candidate made more errors on reserved corrections. Nothing changed." }
-            return "Glide kept this change. It saved \(before - after) word edits on reserved corrections and passed the untouched checks."
+        if let count = validation?.speech?.collateral, count > 0 {
+            return "Glide rejected this profile because it lost words on a corrected recording."
         }
-        // shortcut: fixed thresholds from a handful of runs, retune once there are real nights to look at.
-        guard let first = epochLosses.first, let last = epochLosses.last else { return "" }
-        if last > first * 0.9 {
-            return "Training loss barely fell, so it found no pattern to learn. Your fixes may disagree with each other."
-        }
-        if heldOutLossAfter >= heldOutLossBefore {
-            return "It learned your examples but did worse on dictations it hadn't seen, so it memorized them. More fixes will help."
-        }
-        if !kept {
-            return "It got closer on dictations it hadn't seen, but not enough yet to change what it writes."
-        }
-        return "It learned your fixes and they carried over to dictations it hadn't seen."
+        if after == before { return "The candidate tied the current profile on reserved corrections. Nothing changed." }
+        if !kept { return "The candidate missed more corrected words. Nothing changed." }
+        return "Glide kept this profile. It missed fewer corrected words and passed the regression checks."
     }
 }
 
 private struct RunRow: View {
     let run: TrainingRun
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(run.title) · \(run.start.formatted(.dateTime.weekday(.wide).month().day().hour().minute()))")
+                Text(run.start.formatted(.dateTime.weekday(.wide).month().day().hour().minute()))
                 Text(detail).font(.caption).foregroundStyle(.secondary)
+                if let ids = run.report?.validation?.speech?.regressed, !ids.isEmpty {
+                    let records = app.store.records.filter { ids.contains($0.id) && app.audio.has($0.id) }
+                    if !records.isEmpty {
+                        DisclosureGroup("Review recordings (\(records.count))") {
+                            ForEach(records) { record in
+                                Button(record.time.formatted(), systemImage: app.player.playing == record.id ? "stop.fill" : "play.fill") {
+                                    app.player.toggle(record)
+                                }.buttonStyle(.borderless)
+                            }
+                        }.font(.caption)
+                    }
+                }
             }
             Spacer()
             Text(outcome)
@@ -309,7 +257,7 @@ private struct RunRow: View {
                 .background(Capsule().fill(run.report?.kept == true ? AnyShapeStyle(Tokens.tint.opacity(0.12)) : AnyShapeStyle(.primary.opacity(0.06))))
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private var outcome: String {
@@ -332,12 +280,11 @@ private struct RunRow: View {
             return "\(reason), so nothing changed. \(minutes)"
         }
         if let check = report.validation {
-            let safety = report.broken.map { " \($0) safety regressions." } ?? ""
-            return "Trained on \(report.trained). Tested on \(check.corrected) corrections, \(check.before) → \(check.after) word edits. "
-                + "\(check.regressions) of \(check.untouched) untouched got worse.\(safety) \(minutes)"
+            let units = check.speech == nil ? "word edits" : "missed words"
+            let formatting = check.speech.map { " \($0.formatting) formatting-only changes." } ?? ""
+            return "Trained on \(report.trained). Tested on \(check.corrected) corrections, \(check.before) → \(check.after) \(units). "
+                + "\(check.regressions) of \(check.untouched) untouched got worse.\(formatting) \(minutes)"
         }
-        let loss = { (x: Float) in x.formatted(.number.precision(.fractionLength(2))) }
-        return "Trained on \(report.trained), tested on \(report.heldOut). Fixes \(report.before) → \(report.after), "
-            + "held-out loss \(loss(report.heldOutLossBefore)) → \(loss(report.heldOutLossAfter)). \(minutes)"
+        return "Trained on \(report.trained), tested on \(report.heldOut). Fixes \(report.before) → \(report.after). \(minutes)"
     }
 }

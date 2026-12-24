@@ -1,6 +1,6 @@
 """Generate weight maps and Core ML graphs with rank-8 LoRA slots for the pinned Gemma exports.
 
-python training/coreml/export_gemma_train.py <full> <compact> Packages/GlideKit/Sources/Cleaner/Gemma
+python training/coreml/export_gemma_train.py <full> <compact> Packages/GlideKit/Tests/CleanerTests/Training/Gemma
 Only the graph and offsets ship in the app. The frozen tensors stay in the downloaded packages.
 """
 import hashlib

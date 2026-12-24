@@ -6,7 +6,6 @@ import Tokenizers
 final class TernEngine: CleanupDecoder {
     static let K = 16, maxTokens = 512
     static let eos: Set<Int32> = [1, 106, 50]
-    let turnEnd: Int32 = 106
     let tokenizer: any Tokenizer
     private let tokensTable: Data
     private let layerTable: Data
@@ -28,9 +27,7 @@ final class TernEngine: CleanupDecoder {
         layerTable = try Data(contentsOf: directory.appendingPathComponent("layers.bin"), options: .alwaysMapped)
         var models: [MLModel] = []
         for name in ["project"] + (0..<7).map({ "body\($0)" }) + ["head0", "head1"] {
-            let personal = directory.appendingPathComponent("personal")
-            let usePersonal = name == "body6" && FileManager.default.fileExists(atPath: personal.path)
-            let file = try await NeuralEngine.compiled(name, in: usePersonal ? personal : directory)
+            let file = try await NeuralEngine.compiled(name, in: directory)
             models.append(try await MLModel.load(contentsOf: file, configuration: config))
         }
         projection = models[0]
@@ -40,19 +37,8 @@ final class TernEngine: CleanupDecoder {
         _ = try run(opening, at: 0, cacheOnly: true)
     }
 
-    func trainingWeights(in directory: URL) throws -> any LoRABackend {
-        try GemmaWeights(directory: directory, engine: self)
-    }
-
-    func candidate(in directory: URL, staging: URL, isolation: isolated (any Actor)?) async throws -> any CleanupDecoder {
-        let config = MLModelConfiguration()
-        config.computeUnits = .cpuAndNeuralEngine
-        let file = try await NeuralEngine.compiled("body6", in: staging)
-        return TernEngine(base: self, finalBlock: try await MLModel.load(contentsOf: file, configuration: config))
-    }
-
     /// Only body6 changes. Its inputs are read-only and both decoders run on the same Cleaner actor.
-    private init(base: TernEngine, finalBlock: MLModel) {
+    init(base: TernEngine, finalBlock: MLModel) {
         tokenizer = base.tokenizer
         tokensTable = base.tokensTable
         layerTable = base.layerTable

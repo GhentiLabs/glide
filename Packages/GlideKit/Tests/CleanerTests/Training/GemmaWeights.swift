@@ -1,3 +1,4 @@
+@testable import Cleaner
 import CoreML
 import CryptoKit
 import Foundation

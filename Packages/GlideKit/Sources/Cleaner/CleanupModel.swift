@@ -1,7 +1,6 @@
 import GlideCore
 
-/// Glide's cleanup model for Core ML: two 8-bit halves for the Neural Engine, the fp16 head and the embedding, 1.5 GB,
-/// plus where the nightly trainer finds the weights and LoRA slots in the halves (train.json, train.safetensors).
+/// The legacy Qwen export includes the 8-bit bodies, fp16 head, embedding and offline training metadata.
 /// Every file is checked against the hash recorded here before it is used.
 enum CleanupModel {
     static let model = HubModel(

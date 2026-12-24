@@ -65,7 +65,7 @@ final class Dictation {
     static let standardCleanup: TernModel = ProcessInfo.processInfo.physicalMemory > 8 << 30 ? .compact : .small
     /// The cleanup model Settings has picked.
     private(set) var cleanupModel = UserDefaults.standard.string(forKey: "cleanupModel").flatMap(TernModel.init) ?? standardCleanup
-    /// It has loaded, so it can clean and train.
+    /// It has loaded and can clean dictation.
     private(set) var cleanupReady = false
     /// How much of the cleanup model has downloaded, if it had to be.
     private(set) var cleanupProgress = 1.0
@@ -77,7 +77,7 @@ final class Dictation {
     /// Whether a key press may start the microphone itself, without waiting for a busy main thread.
     @ObservationIgnored private let armed = OSAllocatedUnfairLock(initialState: false)
     /// What cleans now, and which model it is. While another one is picked and gets ready, this one carries on.
-    @ObservationIgnored private(set) lazy var cleaner = (model: cleanupModel, actor: Cleaner(cleanupModel))
+    @ObservationIgnored private lazy var cleaner = (model: cleanupModel, actor: Cleaner(cleanupModel))
     @ObservationIgnored private var cleanupLoad: Task<Void, Never>?
     @ObservationIgnored private let cues = Cues()
     @ObservationIgnored private let guide = PermissionGuide()
@@ -146,7 +146,7 @@ final class Dictation {
     }
 
     /// Dictation works without it: text goes out as transcribed, or as the model before it cleans it, until it loads.
-    func loadCleanup() {
+    private func loadCleanup() {
         cleanupLoad?.cancel()
         (cleanupReady, cleanupProgress, cleanupProblem) = (false, 1, nil)
         cleanupLoad = Task { await loadCleanup(cleanupModel) }

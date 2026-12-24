@@ -15,8 +15,6 @@ import Testing
         #expect(reloaded.applying(to: text, observations: [close]) == "Install “PyTorch,” please.")
         let far = SpeechProfile.Observation(range: close.range, heard: close.heard, vector: [0, 1])
         #expect(profile.applying(to: text, observations: [far]) == text)
-        profile.protect([close])
-        #expect(profile.applying(to: text, observations: [close]) == text)
         profile.forget(["pytorch"])
         #expect(profile.count == 0)
     }
@@ -40,19 +38,56 @@ import Testing
         #expect(!profile.recognizes([]))
     }
 
+    @Test func retryPositionsDoNotDriftOnLongRecordings() throws {
+        let samples = (0..<960_000).map(Float.init)
+        for rate in SpeechProfile.rates {
+            let result = SpeechProfile.resample(samples, rate: rate)
+            let last = try #require(result.last)
+            #expect(abs(last - Float(Double(result.count - 1) * Double(rate))) < 0.1)
+            #expect(last < Float(samples.count - 1))
+        }
+        #expect(SpeechProfile.resample([], rate: 0.96).isEmpty)
+        #expect(SpeechProfile.resample([1], rate: 1.04) == [1])
+    }
+
     @Test func speakerRateNeedsRepeatedWinsAboveAnyRegression() {
         var samples: [SpeechProfile.Trial] = [
-            .init(rate: 1.04, margin: 0.01, saved: 2, corrected: true),
-            .init(rate: 1.04, margin: 0.02, saved: 1, corrected: true),
-            .init(rate: 1.04, margin: 0.015, saved: -1, corrected: false),
-            .init(rate: 0.96, margin: 0.01, saved: 1, corrected: true),
-            .init(rate: 0.96, margin: 0.02, saved: 1, corrected: false)
+            .init(rate: 1.04, margin: 0.01, saved: 2),
+            .init(rate: 1.04, margin: 0.02, saved: 1),
+            .init(rate: 1.04, margin: 0.015, saved: -1),
+            .init(rate: 0.96, margin: 0.01, saved: 1)
         ]
         #expect(SpeechProfile.bestRetry(samples) == nil)
-        samples.append(.init(rate: 0.96, margin: 0.03, saved: 1, corrected: true))
+        samples.append(.init(rate: 0.96, margin: 0.03, saved: 1))
         let chosen = SpeechProfile.bestRetry(samples)
         #expect(chosen?.rate == 0.96)
         #expect(chosen?.margin == 0.01)
+    }
+
+    @Test func repeatedSpansTeachOnlyWhenUnambiguous() {
+        let fix = SpeechPair.Fix(heard: close.heard, word: "PyTorch", reviewed: true, range: 1..<2)
+        let pair = SpeechPair(id: id, target: "Use PyTorch", fixes: [fix], heldOut: false)
+        var profile = SpeechProfile()
+        profile.learn(pair, from: [close, close])
+        #expect(profile.count == 0)
+        profile.learn(SpeechPair(id: id, target: pair.target, fixes: [fix], heldOut: true), from: [close])
+        #expect(profile.count == 0)
+        profile.learn(SpeechPair(id: id, target: "pie torch", fixes: [], heldOut: false), from: [close])
+        #expect(profile.count == 0)
+        profile.learn(pair, from: [close])
+        #expect(profile.count == 1)
+    }
+
+    @Test func commonWordNeedsContextEvenWhenTheAudioMatches() {
+        let fix = SpeechPair.Fix(heard: ["turn"], word: "Tern", reviewed: true, range: 1..<2,
+                                 context: .init(before: nil, after: "model"))
+        let pair = SpeechPair(id: id, target: "the Tern model", fixes: [fix], heldOut: false)
+        let observation = SpeechProfile.Observation(range: 1..<2, heard: ["turn"], vector: [1, 0])
+        var profile = SpeechProfile()
+        profile.learn(pair, from: [observation])
+        #expect(profile.applying(to: "the turn model.", observations: [observation]) == "the Tern model.")
+        #expect(profile.applying(to: "please turn left.", observations: [observation]) == "please turn left.")
+        #expect(profile.applying(to: "your turn", observations: [observation]) == "your turn")
     }
 
     @Test func gainsCannotPayForRegressions() {

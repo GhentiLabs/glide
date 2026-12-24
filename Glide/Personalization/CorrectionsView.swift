@@ -503,7 +503,7 @@ private struct ChangeRow: View {
             } else {
                 "Glide already knows this word"
             }
-        case .cleanup: "Teaches Glide to write it this way"
+        case .cleanup: "Saved as a writing edit. Excluded from speech training."
         case .mine: "Teaches nothing"
         case nil: "Which was it?"
         }

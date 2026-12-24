@@ -18,7 +18,7 @@ cd Packages/GlideKit && swift test          # module tests
   `Glide/Personalization` owns the dictionary, correction review, training schedule and run history.
   `Glide/Meetings` handles calls, imports and sharing. `Glide/Ghenti` owns the account. Common views live in `Glide/Shared`.
 - `Packages/GlideKit` contains the Swift libraries, tests and `glide-bench`. `Learning` chooses the examples, `Recognizer`
-  handles speech and `Cleaner` runs Tern and the shared LoRA trainer.
+  handles speech and `Cleaner` runs Tern for inference.
 - `training/` contains the development datasets, recipes, evaluation fixtures and Core ML exporters. See its [guide](training/README.md).
 - `services/api/` is the [Go service](services/api/README.md) for encrypted sync, sharing and opt-in uploads.
   On-device training runs without the service. Release and CI scripts live in `scripts/` and `.github/workflows/`.
@@ -37,32 +37,29 @@ Each downloads over Wi-Fi only, into its own directory under Application Support
 one has loaded. The model from before Tern, with anything it learned, is left in place.
 
 In **Settings → Dictation → Writing style**, pick a running or previously used app and choose Formal or Casual. Choose Natural to
-remove its override. Tern receives the style the model trained with, without surrounding screen text. Styled dictations stay out
-of general cleanup training.
+remove its override. Tern receives the style in the prompt, without surrounding screen text.
 
 ## Personal training
 
-**Training → Train Now** evaluates speech and the selected cleanup model independently, including on battery. Automatic runs
-check for idle time on external power and wait three days after that model's last completed run. Speech needs five recorded
-corrections. Cleanup needs 32 corrections, at least eight reserved for testing. Automatic runs also need five new speech
-corrections or ten new cleanup corrections, respectively. Learning from edits must be on.
+**Training → Train Now** fits a speech profile on this Mac, even on battery. Both manual and automatic training
+require **Learn from my edits**, at least five recorded speech corrections, a held-out correction and untouched audio.
+Automatic runs also wait for idle time on external power, five new corrections and three days since the last completed run.
 
-Both tasks reserve corrections and untouched dictations by transcript. Glide keeps a candidate only if it reduces word edits
-on reserved corrections without increasing errors on any untouched test dictation. Cleanup also checks 24 fixed safety cases.
-
-- Speech replays saved dictation recordings against verbatim references. A local classifier compares the speech encoder's
-  features for reviewed or repeated mishearings. The trainer also tests small changes to playback speed and learns when a
-  more confident second pass helps. The speaker model used for meetings identifies the majority voice in the training
-  dictations. Other voices and clips under a second keep the usual recognizer. Meeting recordings never enter training.
-  The speech profile is encrypted with the recording key.
-- All three Tern models train rank-8 LoRA adapters with the same MLX optimizer. Gemma E2B and Compact adapt the last five
-  transformer layers. Qwen 0.8B uses the adapter slots throughout its two Core ML bodies. The downloaded weights stay intact.
-  **Settings → Privacy → Delete Learning Data** also removes these personal adapters.
+- Only reviewed mishearings or corroborated dictionary corrections teach the profile. Glide aligns the corrected words
+  with the raw transcript and leaves writing edits out. A stable split reserves about one transcript in four for testing.
+- Fluid Speech Pro's weights stay fixed. The profile compares acoustic features of misheard words, checks nearby words
+  for ambiguous names and can retry uncertain speech at a slightly different speed. Only the majority speaker in the
+  training recordings gets these changes. Meetings never enter training.
+- Glide replays both profiles with the same dictionary. A candidate must miss fewer corrected words on held-out audio.
+  A regression on any tested recording vetoes the update. Untouched dictations only check for regressions.
+  Case and punctuation changes count separately. The Training page can replay regressions while recordings are retained.
+- Glide encrypts the speech profile with the recording key. The app uses the shipped Tern models for cleanup and ignores
+  old personal rewriter adapters. **Settings → Privacy → Delete Learning Data** also removes those adapters.
 
 ## Core ML exports
 
 For a local integration test, set `GLIDE_TERN_DIRECTORY` to a complete model directory in the test scheme and run
-`TernEngineTests`. The training test works on a temporary copy. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
+`TernEngineTests`. The offline LoRA test works on a temporary copy. To reproduce the export, use the pinned MLX base and the adapter folder from the model card,
 PyTorch 2.9 and coremltools 9.0. Run each part separately to limit conversion memory. The compact packer can
 also start from the [original fp16 export](https://huggingface.co/Stelath/tern-e2b-coreml/tree/8acece6db26dfa31f7fab49afddcc170fced50d5)
 as `$OUTPUT`. It processes one matrix at a time and keeps the embedding files packed at 4 bits.

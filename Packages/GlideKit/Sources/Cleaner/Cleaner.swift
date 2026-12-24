@@ -13,7 +13,7 @@ public actor Cleaner {
     var engine: (any CleanupDecoder)?
     /// Its own model has loaded, not one standing in for it.
     var isReady = false
-    /// True while a nightly add-on trains, so two never run at once.
+    /// Used only by the offline LoRA tests.
     var learning = false
     let directory: URL
     private let hub: HubModel
@@ -33,6 +33,9 @@ public actor Cleaner {
     init(hub: HubModel, directory: URL, standIns: [URL]) {
         (self.hub, self.directory, self.standIns) = (hub, directory, standIns)
     }
+
+    /// Where the tuned copy of the model is built before it replaces the current one.
+    var staging: URL { directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".learning") }
 
     /// False until a model has loaded; text passes through unchanged until then.
     public var isLoaded: Bool { engine != nil }
@@ -58,13 +61,13 @@ public actor Cleaner {
         isReady = true
     }
 
-    public func clearAdapters() throws {
+    public static func clearAdapters() throws {
         for model in TernModel.allCases {
-            let url = model.directory.appendingPathComponent("personal")
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            for name in ["personal", "personal-head.json"] {
+                let url = model.directory.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            }
         }
-        engine = nil
-        isReady = false
     }
 
     public struct NoRoom: Error { public let needed: Int64 }
@@ -80,12 +83,6 @@ public actor Cleaner {
         return !packages.isEmpty && packages.allSatisfy {
             FileManager.default.fileExists(atPath: directory.appendingPathComponent("compiled/\($0.deletingPathExtension().lastPathComponent).mlmodelc").path)
         }
-    }
-
-    /// The transcripts among `texts` short enough to clean whole, so training can learn from them. None until the model has loaded.
-    public func fitting(_ texts: [String]) -> Set<String> {
-        guard isReady, let engine else { return [] }
-        return Set(texts.filter { (try? engine.fits($0)) == true })
     }
 
     /// `text` cleaned up, or `text` as it is. A dictation too long for the model's cache is cleaned a few sentences at a time.

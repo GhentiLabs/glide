@@ -151,10 +151,9 @@ private struct CleanupSettings: View {
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .disabled(app.personalization.isTraining)
                 Divider()
                 HStack(spacing: 14) {
-                    Text(app.personalization.isTraining ? "Training now. You can switch when it finishes." : app.dictation.cleanupModel.source).foregroundStyle(Tokens.muted)
+                    Text(app.dictation.cleanupModel.source).foregroundStyle(Tokens.muted)
                     Spacer(minLength: 0)
                     Link("Model card", destination: app.dictation.cleanupModel.page).foregroundStyle(Tokens.tint)
                 }
@@ -605,7 +604,7 @@ private struct LearningSettings: View {
             }
             .confirmationDialog("Delete what Glide has learned?", isPresented: $confirming) {
                 Button("Delete Learning Data", role: .destructive) {
-                    app.personalization.deleteLearningData(dictation: app.dictation)
+                    app.personalization.deleteLearningData()
                 }
             } message: {
                 Text("Learned words, correction labels, recordings and personal models are removed. Your history text stays.")

@@ -1,30 +1,53 @@
+@testable import Cleaner
+import CoreML
 import Foundation
 import GlideCore
 import MLX
 import os
 
-/// Nightly personal tuning on this Mac. Both model families use the same held-out gate.
-extension Cleaner {
-    public typealias Pair = CleanupPair
-    public typealias Report = TrainingReport
-    public typealias Stop = TrainingStop
+private protocol TrainableDecoder: CleanupDecoder {
+    var turnEnd: Int32 { get }
+    func trainingWeights(in directory: URL) throws -> any LoRABackend
+    func candidate(in directory: URL, staging: URL, isolation: isolated (any Actor)?) async throws -> any CleanupDecoder
+}
 
-    /// Where the tuned copy of the model is built before it replaces the current one.
-    var staging: URL { directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".learning") }
+extension NeuralEngine: TrainableDecoder {
+    var turnEnd: Int32 { 248_046 }
 
-    /// Foundation raises an Objective-C exception if shouldDefer is read outside a scheduled activity.
-    public static func stopReason(automatic: Bool, externalPower: () -> Bool, shouldDefer: () -> Bool) -> Stop? {
-        guard automatic else { return nil }
-        if !externalPower() { return .unplugged }
-        return shouldDefer() ? .macNeeded : nil
+    func trainingWeights(in directory: URL) throws -> any LoRABackend { try QwenWeights(directory: directory) }
+
+    func candidate(in directory: URL, staging: URL, isolation: isolated (any Actor)?) async throws -> any CleanupDecoder {
+        try await NeuralEngine(directory: directory, head: head, training: staging)
     }
+}
+
+extension TernEngine: TrainableDecoder {
+    var turnEnd: Int32 { 106 }
+
+    func trainingWeights(in directory: URL) throws -> any LoRABackend {
+        try GemmaWeights(directory: directory, engine: self)
+    }
+
+    func candidate(in directory: URL, staging: URL, isolation: isolated (any Actor)?) async throws -> any CleanupDecoder {
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuAndNeuralEngine
+        let file = try await NeuralEngine.compiled("body6", in: staging)
+        return TernEngine(base: self, finalBlock: try await MLModel.load(contentsOf: file, configuration: config))
+    }
+}
+
+/// LoRA experiments only. The app has no trainer or MLX dependency.
+extension Cleaner {
+    typealias Pair = CleanupPair
+    typealias Report = TrainingReport
+    typealias Stop = TrainingStop
 
     static let epochs = 5
 
     /// Trains a fresh add-on on `pairs` and keeps it only if it beats the current model on held-out pairs, so a bad
     /// night changes nothing. Ends early once `shouldStop` gives a reason.
-    public func learn(from pairs: [Pair], shouldStop: @escaping @Sendable () -> Stop?) async -> Result<Report, Stop> {
-        guard isReady, let engine, !learning else { return .failure(.failed) }
+    func learn(from pairs: [Pair], shouldStop: @escaping @Sendable () -> Stop?) async -> Result<Report, Stop> {
+        guard isReady, let engine = engine as? any TrainableDecoder, !learning else { return .failure(.failed) }
         learning = true
         defer { learning = false }
         let train = pairs.filter { !$0.heldOut }, heldOut = pairs.filter(\.heldOut)

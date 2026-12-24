@@ -66,7 +66,7 @@ import MLX
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
         let url = URL(fileURLWithPath: path)
         let engine = try await TernEngine(directory: url)
-        let model = try engine.trainingWeights(in: url)
+        let model = try GemmaWeights(directory: url, engine: engine)
         let trainer = Trainer(model)
         defer { Trainer.releaseMemory() }
         let input = "um can you send the updated invoice to the office before we leave for the airport tomorrow"
@@ -92,17 +92,21 @@ import MLX
         let report = try await cleaner.learn(from: pairs, shouldStop: { nil }).get()
         print("\(model.rawValue) held-out edits \(report.before) → \(report.after), safety regressions \(report.broken ?? 0), losses \(report.epochLosses), held-out \(report.heldOutLossBefore) → \(report.heldOutLossAfter)")
         #expect(report.kept)
-        let reloaded = Cleaner(hub: model.hub, directory: copy, standIns: [])
-        try await reloaded.prepare { _ in }
+        let base = Cleaner(hub: model.hub, directory: copy, standIns: [])
+        try await base.prepare { _ in }
         #expect(report.epochLosses.last! < report.epochLosses.first!)
         #expect(report.heldOutLossAfter < report.heldOutLossBefore)
         let body = model == .small ? "body0.mlpackage" : "body6.mlpackage"
         #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("personal/" + body).path))
         let sample = "um tell sam the build is green"
-        let output = await reloaded.clean(sample)
+        let output = await cleaner.clean(sample)
         #expect(output.localizedCaseInsensitiveContains("build"))
         #expect(!output.hasSuffix("."))
-        #expect(await cleaner.clean(sample) == output)
+        #expect(await base.clean(sample) != output)
+        let staged = copy.appendingPathComponent("personal")
+        let decoder: any CleanupDecoder = model == .small ? try await NeuralEngine(directory: copy, training: staged)
+            : try await TernEngine(directory: copy).candidate(in: copy, staging: staged, isolation: nil)
+        #expect(try decoder.generate(sample) == output)
     }
 
     @Test(.enabled(if: TernEngineTests.gemmaInstalled))

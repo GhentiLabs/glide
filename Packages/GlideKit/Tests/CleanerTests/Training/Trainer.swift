@@ -1,3 +1,4 @@
+@testable import Cleaner
 import Foundation
 import MLX
 

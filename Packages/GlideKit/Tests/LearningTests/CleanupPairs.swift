@@ -1,3 +1,4 @@
+@testable import Learning
 import Foundation
 import GlideCore
 
@@ -5,10 +6,6 @@ extension Labeller {
     /// A run needs this many corrections, this many of them held out to judge it, and this many it hasn't learned from yet.
     /// With fewer, one word decides whether a run is kept.
     public static let minimumCorrections = 32, minimumHeldOut = 8, minimumNew = 10
-    public static let minimumSpeechCorrections = 5
-
-    /// Edits the cleanup model can learn from the transcript alone.
-    static let teaches: Set<EditSpan.Kind> = [.cleanup, .formatting, .restored]
 
     /// What the cleanup model can learn from history, oldest first: each transcript with the text the user kept, and whether
     /// it is held out to judge training and whether the user corrected it. A correction is an edit with at least one fix to cleanup, formatting or words the
@@ -80,19 +77,6 @@ extension Labeller {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard record.rawTranscript.first?.isUppercase == true, let first = text.first, first.isLowercase else { return text }
         return first.uppercased() + text.dropFirst()
-    }
-
-    /// One transcript in four judges training rather than teaching it. Decided by the text, so a dictation stays on the same
-    /// side every night (a kept add-on is never judged on what it trained on) and repeats of one sentence never straddle.
-    static func isHeldOut(_ transcript: String) -> Bool { stableHash(transcript) % 4 == 0 }
-
-    /// Tells a correction from the ones an earlier run already learned from. Fixing the same dictation again makes a new one, and so
-    /// does a new base `model`, which starts without anything learned.
-    public static func fingerprint(_ id: UUID, target: String, model: String) -> UInt64 { stableHash(id.uuidString + target + model) }
-
-    /// FNV-1a: Swift's own hash is seeded per launch.
-    private static func stableHash(_ text: String) -> UInt64 {
-        text.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
     }
 
     /// The kept text with only the fixes the cleanup model can learn: spans of any other kind go back to what was pasted.

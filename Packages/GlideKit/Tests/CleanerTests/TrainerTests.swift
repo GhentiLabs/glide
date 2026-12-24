@@ -60,20 +60,6 @@ struct TrainerTests {
     }
 }
 
-@Suite struct TrainingScheduleTests {
-    @Test func manualTrainingNeverAsksAnInactiveSchedulerToDefer() {
-        func inactiveScheduler() -> Bool {
-            Issue.record("An unscheduled shouldDefer call crashes Train Now")
-            return true
-        }
-        #expect(Cleaner.stopReason(automatic: false, externalPower: { true }, shouldDefer: inactiveScheduler) == nil)
-        #expect(Cleaner.stopReason(automatic: false, externalPower: { false }, shouldDefer: inactiveScheduler) == nil)
-        #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { true }) == .macNeeded)
-        #expect(Cleaner.stopReason(automatic: true, externalPower: { false }, shouldDefer: { false }) == .unplugged)
-        #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { false }) == nil)
-    }
-}
-
 @Suite struct KeepingTests {
     @Test func aRunIsKeptOnlyIfFixesFallAndNothingFineGotWorse() {
         var validation = Validation()
@@ -121,8 +107,7 @@ struct TrainerTests {
     }
 }
 
-/// Trains on a cloned copy of the installed model, so it is skipped on a Mac without it.
-@Suite(.serialized, .enabled(if: FileManager.default.fileExists(atPath: Cleaner.modelDirectory.appendingPathComponent("train.json").path)))
+@Suite(.serialized)
 struct LearningTests {
     static let sentences = [
         "Can you send me the report by Friday?", "Let's move the standup to Thursday.", "Send it to Sarah.",
@@ -157,9 +142,11 @@ struct LearningTests {
         return Set(files.filter { ((try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > 400_000_000 })
     }
 
-    @Test func learnsAPersonalStyleAndKeepsIt() async throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"] != nil))
+    func learnsAPersonalStyleAndKeepsIt() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"])
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("glide-learning-\(UUID().uuidString)")
-        try FileManager.default.copyItem(at: Cleaner.modelDirectory, to: copy)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)
         let others = Self.cachedHeads()
         defer { try? FileManager.default.removeItem(at: copy) }
         let cleaner = Cleaner(directory: copy)
@@ -186,7 +173,7 @@ struct LearningTests {
         #expect(report.hardToLearn == [odd.id])
         #expect(await cleaner.clean("um tell sam the build is green") == "Tell Sam the build is green")
         // Neither the night nor the next launch leaves another copy of the head on disk.
-        let reopened = try await NeuralEngine(directory: copy)
+        let reopened = try await NeuralEngine(directory: copy, training: copy.appendingPathComponent("personal"))
         #expect(try reopened.generate("um tell sam the build is green") == "Tell Sam the build is green")
         // Other test processes and macOS can evict older entries from this shared cache.
         #expect(Self.cachedHeads().isSubset(of: heads))
