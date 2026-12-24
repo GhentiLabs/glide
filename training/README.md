@@ -293,11 +293,13 @@ them whole, gave the same output and trained the same, but doubled every cleanup
 
 ## On-device personalization
 
-`Learning/ContextualSpellings.swift` derives local spelling rules from edits. It requires repeated single-word
-substitutions with the same phonetic key in distinct dictations. Automatic rewrite labels need corroboration.
-A human choice of **My change** or **Cleanup** keeps the edit out. Untouched dictations supply no evidence.
-Glide applies the rules after recognition and before Tern. These corrections work independently of the optional
-voice profile, which now runs only through **Train Now**.
+`Learning/ContextualSpellings.swift` looks for the same edit in at least two distinct dictations, or three if
+all the evidence comes from automatic rewrite or formatting labels. Human choices of **My change** and **Cleanup**
+stay out. The matcher checks the original recognition against the edited span. It uses phonetic matches and
+dictionary aliases for phrases, plus equivalent word boundaries and spoken decimals for technical formatting.
+An untouched transcript can contain a miss, so the rule is withheld when it would change more untouched
+dictations than there are distinct supporting corrections. This is a heuristic. Untouched text supplies no
+positive examples. The app applies these spellings before Tern, independently of **Train Now**.
 
 `Learning/SpeechPairs.swift` projects misheard spans onto the raw transcript. Reviewed fixes can teach directly.
 Automatic labels require an active dictionary term and support from another training recording. A stable hash of
@@ -311,6 +313,24 @@ The encoder stays frozen. Speech LoRA in `asr/mlx_probe.py` remains a developmen
 The current and candidate profiles use the same dictionary and audio. Only fewer missed words in the corrected
 spans can earn an update. An increase in total word edits or loss of a previously matched reference word on any
 test recording vetoes the candidate. Run diagnostics store recording IDs and counts. Formatting changes are separate.
+
+### Testing speaker adaptation
+
+The profile above cannot measure the effect of updating encoder weights. The MLX probe uses a stand-in reward
+to check gradients. Neither produces an accuracy estimate for encoder LoRA.
+
+- [Joseph and Baby, Interspeech 2024, Tables 1 and 3](https://www.isca-archive.org/interspeech_2024/joseph24_interspeech.pdf#page=3)
+  compared encoder adapters for four speakers with 31–50 training utterances each. Rank and speaker both mattered.
+- [Diwan et al., LibriContinual, Tables 3 and 4](https://arxiv.org/pdf/2212.01393#page=5) measured performance on
+  each target speaker and on general speech. Full fine-tuning improved the former and degraded the latter.
+- [LocalFlow, §§3–4](https://www.alphaxiv.org/abs/2612.localflow-personal-dictation) studied personal dictation.
+  The same speaker's development clips influenced checkpoint selection, limiting conclusions about future sessions.
+
+For a Glide experiment, reserve whole later sessions before choosing parameters. Use human-verified verbatim
+references, including ordinary speech outside the user's usual vocabulary. Compare the frozen encoder and a
+per-speaker adapter with identical decoding and dictionary settings. Measure raw word error rate before contextual
+spelling and Tern, then measure the final text separately. Report name, number and negation errors, changed clips
+and latency alongside aggregate error rates. Test other speakers separately and retain the frozen recognizer.
 
 ## Offline rewriter tests
 

@@ -5,8 +5,10 @@ import Testing
 
 @Suite struct ContextualSpellingsTests {
     private func edit(_ text: String, from heard: String = "Quinn", to word: String = "Qwen", kind: EditSpan.Kind = .misheard) -> DictationRecord {
-        let index = text.split(separator: " ").firstIndex(of: Substring(heard))!
-        let change = EditSpan(pastedWords: index..<(index + 1), finalWords: index..<(index + 1), before: heard, after: word, kind: kind)
+        let start = text.range(of: heard)!.lowerBound
+        let i = text[..<start].split(separator: " ").count
+        let change = EditSpan(pastedWords: i..<(i + Labeller.words(heard).count), finalWords: i..<(i + Labeller.words(word).count),
+                              before: heard, after: word, kind: kind)
         return DictationRecord(app: nil, rawTranscript: text, refinedText: text, finalText: text.replacingOccurrences(of: heard, with: word),
                                diff: [change], verdict: .edited)
     }
@@ -80,5 +82,73 @@ import Testing
         #expect(learn(records).rules.isEmpty)
         term.revertedIn = [UUID(), UUID()]
         #expect(learn(records, dictionary: [term]).rules.isEmpty)
+    }
+
+    @Test func phrasesRespectContextAndWordBoundaries() {
+        let records = ["install pie torch locally", "the pie torch library"].map { edit($0, from: "pie torch", to: "PyTorch") }
+            + ["run Quin3ASR locally", "the Quin3ASR model"].map { edit($0, from: "Quin3ASR", to: "Qwen 3 ASR") }
+        let rules = learn(records, dictionary: [DictionaryEntry(word: "PyTorch"), DictionaryEntry(word: "Qwen 3 ASR")])
+        #expect(rules.applying(to: "Install “pie  torch,” then run Quin3ASR.") == "Install “PyTorch,” then run Qwen 3 ASR.")
+        #expect(rules.applying(to: "The pie torch library and Quin3ASR model") == "The PyTorch library and Qwen 3 ASR model")
+        for unchanged in ["use a pie torch in the kitchen", "install pie. Torch", "install pie\ntorch", "install pie torches", "run Quin4ASR locally"] {
+            #expect(rules.applying(to: unchanged) == unchanged)
+        }
+        #expect(learn(records).rules.isEmpty)
+    }
+
+    @Test func longestPhraseWinsWithoutCascading() {
+        let short = ["try Quinn models", "enable Quinn 3.5"].map { edit($0) }
+        let long = ["try Quinn models locally", "enable Quinn models now"].map { edit($0, from: "Quinn models", to: "QwenModels") }
+        let rules = learn(short + long, dictionary: [DictionaryEntry(word: "QwenModels")])
+        #expect(rules.applying(to: "Try Quinn models locally, then Quinn 3.5") == "Try QwenModels locally, then Qwen 3.5")
+    }
+
+    @Test func distinctiveJoiningAndDecimalUnitsAreLearnedFromRepeatedEdits() {
+        let alpha = ["read alpha XIV", "check alpha XIV articles", "the alpha XIV connector"].map {
+            edit($0, from: "alpha XIV", to: "AlphaXIV", kind: .formatting)
+        }
+        let decimal = ["load point eight B", "the point eight B model", "export point eight B today"].map {
+            edit($0, from: "point eight B", to: "0.8B", kind: .rewrite)
+        }
+        let rules = learn(alpha + decimal)
+        #expect(rules.applying(to: "See (alpha XIV), then try point eight B.") == "See (AlphaXIV), then try 0.8B.")
+        for text in ["one point eight B", "1 point eight B", "point nine B", "point eight M", "alpha. XIV"] {
+            #expect(rules.applying(to: text) == text)
+        }
+        #expect(learn(decimal.map { row in
+            edit(row.rawTranscript, from: "point eight B", to: "0.9B")
+        }, dictionary: [DictionaryEntry(word: "0.9B")]).rules.isEmpty)
+        var chosen = alpha
+        chosen[0].diff[0] = chosen[0].diff[0].decided(.cleanup)
+        #expect(learn(chosen).rules.isEmpty)
+        let reverse = edit("keep 0.8B spoken", from: "0.8B", to: "point eight B")
+        #expect(learn(decimal + [reverse]).rules.isEmpty)
+    }
+
+    @Test func technicalFormattingUsesTheSpokenValueBeforeCleanup() {
+        var rows = ["load point 8 B", "try point 8 B now", "the point 8 B model"].map { text in
+            var row = edit(text, from: "point 8 B", to: "0.8B", kind: .rewrite)
+            row.rawTranscript = text.replacingOccurrences(of: "point 8", with: "point eight")
+            return row
+        }
+        #expect(learn(rows).applying(to: "try point eight B") == "try 0.8B")
+        rows[0].rawTranscript = "load point nine B"
+        #expect(learn(rows).rules.isEmpty)
+    }
+
+    @Test func aLongerMatchCannotHideAnUnsafeShorterRule() {
+        let short = ["try Quinn models", "enable Quinn 3.5"].map { edit($0) }
+        let long = ["try Quinn models locally", "enable Quinn models now"].map { edit($0, from: "Quinn models", to: "QwenModels") }
+        let controls = (1...3).map { DictationRecord(app: nil, rawTranscript: "try Quinn models locally \($0)", refinedText: "", verdict: .untouched) }
+        #expect(learn(short + long + controls, dictionary: [DictionaryEntry(word: "QwenModels")]).rules.isEmpty)
+    }
+
+    @Test func untouchedUsesCanVetoButNeverTeachAPhrase() {
+        let records = ["explore deep sea research", "use deep sea models"].map { edit($0, from: "deep sea", to: "DeepSeek") }
+        let controls = (1...3).map { DictationRecord(app: nil, rawTranscript: "deep sea research trip \($0)", refinedText: "", verdict: .untouched) }
+        let entry = DictionaryEntry(word: "DeepSeek", heardAs: ["Deep Sea"])
+        #expect(learn(records, dictionary: [entry]).applying(to: "deep sea research") == "DeepSeek research")
+        #expect(learn(records + controls, dictionary: [entry]).rules.isEmpty)
+        #expect(learn([records[0]] + controls, dictionary: [entry]).rules.isEmpty)
     }
 }

@@ -41,13 +41,15 @@ remove its override. Tern receives the style in the prompt, without surrounding 
 
 ## Contextual spellings
 
-With **Learn from my edits** enabled, Glide looks for repeated, similar-sounding word corrections in separate
-dictations. A nearby phrase, version number or comparison helps distinguish a product from a person's name.
-For example, after repeatedly correcting “Quinn” to “Qwen” in model names, “Quinn 3.5” can become “Qwen 3.5”
-while “Ask Quinn about the model” stays as spoken.
+With **Learn from my edits** enabled, Glide looks for repeated word and phrase corrections in separate dictations.
+It matches up to five words on each side of an edit. Nearby words, version numbers and comparisons help distinguish
+“Quinn 3.5” from “Ask Quinn about the model.” A repeated correction can also join a name like “Alpha XIV” into
+“AlphaXIV” or format a spoken decimal like “point eight B” as “0.8B.”
 
-These spellings work before Tern cleanup. They need no recordings or model training. **Dictionary → Contextual spellings**
-lets you pause each one. Removing the supporting corrections removes the rule once there is too little evidence.
+Glide checks proposed rules against untouched dictations before enabling them. The longest matching phrase wins,
+and replacements run once before Tern cleanup. No recordings or model training are required.
+Pause a spelling under **Dictionary → Contextual spellings**. Removing the supporting corrections removes the
+rule once there is too little evidence.
 
 ## Personal training
 
