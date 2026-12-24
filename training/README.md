@@ -11,9 +11,34 @@ Only public or synthetic data is used here. The user's own dictations never leav
 | Script | Output | Private HF repo |
 | --- | --- | --- |
 | `build_dataset.py` | ~3,000 h English speech, 16 kHz Opus, from `sources.py` | `Stelath/glide-asr-en` |
-| `build_cleanup.py` | spoken → written text pairs, rule-made and teacher-made (see Cleanup recipe) | `Stelath/tern-pairs` (the last two passes and the test set) |
+| `build_cleanup.py` | spoken → written text pairs, rule-made and teacher-made (see Cleanup recipe) | `Stelath/tern-pairs` (the last two passes, synthetic addendum and benchmark) |
 
 `build_dataset.py` resumes where it stopped. Both have `--selftest`.
+
+### Tern Pairs revisions
+
+[The original dataset](https://huggingface.co/datasets/Stelath/tern-pairs/tree/v1.0.0) has 132,322 training pairs and a 425-case benchmark.
+[Version 1.1.0](https://huggingface.co/datasets/Stelath/tern-pairs/tree/v1.1.0) adds 1,600 synthetic examples to the training split and 17 benchmark cases.
+The held-out split is unchanged at 4,000 pairs. The published benchmark scores refer to the original 425 cases.
+
+Pin the revision for the next training run. To use the local Parquet layout expected by the training scripts,
+run this with the Hugging Face `datasets` library and access to the private repository.
+
+```python
+from pathlib import Path
+from datasets import load_dataset
+
+data = load_dataset("Stelath/tern-pairs", "pairs", revision="v1.1.0")
+out = Path("build/tern-pairs-v1.1.0")
+out.mkdir(parents=True, exist_ok=False)
+for split in ("train", "test"):
+    data[split].to_parquet(out / f"{split}.parquet")
+```
+
+The full builder already includes the same synthetic examples. To regenerate only the addendum, run
+`uv run training/build_cleanup.py --out build/tern-pairs addendum` from the repository root.
+Use either the tagged dataset or a fresh full build to avoid counting the examples twice.
+The RunPod script reuses an existing `data/train.parquet`, so use a fresh data directory for an updated build.
 
 ## RunPod
 
@@ -43,7 +68,7 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
 
 ## Cleanup recipe
 
-**Test set.** `cleanup/testset.jsonl` has 430 made-up dictations with the text they should become: fillers, repeats, restarts without
+**Test set.** `cleanup/testset.jsonl` has 442 made-up dictations with the text they should become: fillers, repeats, restarts without
 a cue ("we should, the meeting is on Friday"), a wrong word right before the right one ("a carpet a carpenter"), words broken off and
 said again ("on the t on the table"), sentences cut in two by a pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
 "like", deliberate repeats, questions and requests, either/or questions, "never mind" and "the problem is" that are meant), the casual, formal and prompt styles, and dictations
@@ -118,9 +143,10 @@ nearby text the target ignores.
 `cleanup/common.py`), after the part the app caches, so a plain cleanup costs what it did.
 
 **Spoken edits.** `build_cleanup.py` includes paired synthetic paragraphs with a restart across a pause and
-an example that should survive intact. They cover genuine apologies, literal discussion of “quote unquote”
-and already quoted phrases. Follow-up details and numbers must survive in both cases. The separate
-`spoken_restart` and `spoken_literal` test cases check this without changing the older categories.
+an example that should survive intact. The addendum includes 560 examples that keep an apology or literal
+mention, 140 that preserve an apology while correcting a separate detail, 520 restarts and 380 unchanged
+paragraphs. Formal and casual examples each account for 140 rows. Evaluate `apology` and `apology_repair`
+alongside `spoken_restart` and `spoken_literal`. A formal rewrite may rephrase an apology but must keep it.
 Check the exact-match column for quote punctuation. The optional conversion of spoken quotation marks
 runs in the app before inference and is tested in `CleanerTests`.
 

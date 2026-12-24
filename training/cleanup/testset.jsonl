@@ -428,3 +428,15 @@
 {"id":"spoken-edit-03","kind":"spoken_literal","input":"I missed the train. Oh sorry, I missed your question. Could you ask me again?","targets":["I missed the train. Oh sorry, I missed your question. Could you ask me again?"]}
 {"id":"spoken-edit-04","kind":"spoken_literal","input":"What does quote unquote mean when you say it before a job title?","targets":["What does quote unquote mean when you say it before a job title?"]}
 {"id":"spoken-edit-05","kind":"spoken_literal","input":"The note says “Oh sorry, I took your pen.” Please leave the rest of the note as written.","targets":["The note says “Oh sorry, I took your pen.” Please leave the rest of the note as written."]}
+{"id":"apology-01","kind":"apology","input":"Sorry.","targets":["Sorry."]}
+{"id":"apology-02","kind":"apology","input":"i'm so sorry for your loss take all the time you need","targets":["I'm so sorry for your loss. Take all the time you need."]}
+{"id":"apology-03","kind":"apology","input":"I missed breakfast, oh sorry, I missed your text as well. Can you call back?","targets":["I missed breakfast. Oh, sorry, I missed your text as well. Can you call back?"]}
+{"id":"apology-04","kind":"apology","input":"I was distracted, oh, sorry, I was still reading the directions. Please go on.","targets":["I was distracted. Oh, sorry, I was still reading the directions. Please go on."]}
+{"id":"apology-05","kind":"apology","input":"I am not sorry I spoke up. I am sorry that I shouted.","targets":["I am not sorry I spoke up. I am sorry that I shouted."]}
+{"id":"apology-06","kind":"apology","input":"Can you say sorry to Kim for me? I didn't mean to scare her.","targets":["Can you say sorry to Kim for me? I didn't mean to scare her."]}
+{"id":"apology-07","kind":"apology","style":"formal","input":"sorry i missed the planning session yesterday i had a fever","keep":["sorry|apologize|apologise|apologies","planning session","yesterday","fever"]}
+{"id":"apology-08","kind":"apology","style":"formal","input":"we're really sorry we gave you the wrong address the correct number is 924","keep":["sorry|apologize|apologise|apologies","wrong|incorrect","address","924"],"avoid":["we're"]}
+{"id":"apology-09","kind":"apology","style":"casual","input":"hey i can't come over tonight sorry","targets":["Hey, I can't come over tonight, sorry","Hey I can't come over tonight sorry"]}
+{"id":"apology-10","kind":"apology_repair","input":"I'm sorry for the short notice. Please send it to the east gate. Or sorry, send it to the west gate. Keep the code 3471.","targets":["I'm sorry for the short notice. Please send it to the west gate. Keep the code 3471."]}
+{"id":"apology-11","kind":"apology_repair","input":"Meet at five, sorry, I meant six. Sorry for changing plans again.","targets":["Meet at six. Sorry for changing plans again.","Meet at 6. Sorry for changing plans again."]}
+{"id":"apology-12","kind":"apology_repair","input":"My apologies for the confusion. The parcel is for Rosa, oh sorry, the parcel is for Luis. The key is for Rosa.","targets":["My apologies for the confusion. The parcel is for Luis. The key is for Rosa."]}

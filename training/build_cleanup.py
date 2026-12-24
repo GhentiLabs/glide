@@ -15,6 +15,7 @@ Only public or made-up data goes in. The user's own dictations never do.
     uv run training/build_cleanup.py requests --speech transcripts.jsonl     # what the teacher should rewrite
     uv run training/build_cleanup.py restyle rewrites-1.jsonl                # its made-up messages, to restyle in a second pass
     uv run training/build_cleanup.py build --rewrites rewrites-1.jsonl rewrites-2.jsonl --heard transcripts.jsonl
+    uv run training/build_cleanup.py --out build/tern-pairs addendum
     uv run training/build_cleanup.py --selftest
 """
 
@@ -39,6 +40,7 @@ SOURCES = [  # (name, glob under datasets/, license, max documents)
 OASST = "datasets/OpenAssistant/oasst2/2023-11-05_oasst2_prompts.messages.jsonl.gz"
 UNSAID = re.compile(r"[{}<>=;\\|`#@()\[\]\"*_~^/]|https?:|\w+\.\w+\(|\b[A-Z]{6,}\b|\.\.|\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|No|Prof)\.$")  # what nobody dictates, or a bad split
 RULE_PAIRS = 200_000
+COLUMNS = ("input", "target", "source", "license", "kind", "style", "nearby", "words")
 NEARBY = 0.12
 KNOWN = 0.10
 ENOUGH = 16_000  # pairs of a kind there is little of
@@ -250,6 +252,73 @@ def spoken_edit_pairs():
             yield text, text, "synthetic", "synthetic", "good", None
 
 
+def apology_pairs():
+    """The same cue can express regret, withdraw a fact, or do both in one message."""
+    rng = random.Random(184)
+    days = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+    for name in sorted(n.title() for n in NAMES):
+        for day in days:
+            other = rng.choice([d for d in days if d != day])
+            event = rng.choice(["call", "meeting", "rehearsal", "interview", "workshop", "appointment", "review"])
+            item = rng.choice(["contract", "report", "drawing", "receipt", "file", "schedule", "invitation"])
+            # A repeated lead-in alone is not evidence that the first thought was withdrawn.
+            repeated = rng.choice([
+                f"I missed the {event} on {day}, oh sorry, I missed your message too, {name}.",
+                f"{name}, I was late on {day}. Oh, sorry, I was talking over you. Go ahead.",
+                f"I left the {event} early on {day}. Sorry, I left you to handle everything, {name}.",
+                f"I forgot the {item} on {day}, {name}. I'm sorry I forgot to tell you as well.",
+            ])
+            yield repeated, repeated, "synthetic", "synthetic", "apology", None
+            literal = rng.choice([
+                f'{name} said, “Sorry I missed the {event} on {day}.”',
+                f"I am not sorry I asked {name} to move the {event} to {day}.",
+                f"Please tell {name} I'm sorry about {day}. I should have checked first.",
+                f"I'm sorry, {name}. I'm really sorry about what happened on {day}.",
+                f"My apologies for the delay, {name}. I'll send the {item} on {day}.",
+            ])
+            yield literal, literal, "synthetic", "synthetic", "apology", None
+            formal, written = rng.choice([
+                (f"sorry i missed the {event} on {day} {name} i was sick",
+                 f"I apologize for missing the {event} on {day}, {name}. I was ill."),
+                (f"hey {name} i'm really sorry i didn't send the {item} on {day}",
+                 f"{name}, I sincerely apologize for not sending the {item} on {day}."),
+                (f"{name} we're sorry about the delay with the {item} we'll send it on {day}",
+                 f"{name}, we apologize for the delay with the {item}. We will send it on {day}."),
+            ])
+            yield formal, written, "synthetic", "synthetic", "apology", "formal"
+            casual = rng.choice([
+                f"I can't make the {event} on {day}, {name}, sorry",
+                f"Sorry, {name}, I forgot to bring the {item} on {day}",
+                f"Hey {name}, sorry about {day}. Can we try again on {other}?",
+            ])
+            yield re.sub(r"[.,?]", "", casual.lower()), casual, "synthetic", "synthetic", "apology", "casual"
+            apology = rng.choice([f"Sorry for the mix-up, {name}.", f"{name}, I'm sorry I kept you waiting.",
+                                  f"My apologies, {name}. I should have checked the {item}."])
+            cue = rng.choice([", oh sorry, ", ". Or sorry, ", ", sorry, I meant ", ", no, sorry, "])
+            lead = rng.choice([f"The {event} is on", f"I can send the {item} on", "We agreed on"])
+            change = f"{lead} {other}{cue}{day}."
+            fixed = f"{lead} {day}."
+            yield f"{apology} {change}", f"{apology} {fixed}", "synthetic", "synthetic", "apology_correction", None
+            follow_up = rng.choice([f" Does that work for you, {name}?", f" Please let {name} know.", f" Can you confirm, {name}?"])
+            yield change + follow_up, fixed + follow_up, "synthetic", "synthetic", "restart", None
+
+
+def addendum_rows():
+    for pairs in (spoken_edit_pairs(), apology_pairs()):
+        for pair in pairs:
+            yield dict.fromkeys(COLUMNS) | dict(zip(COLUMNS, pair))
+
+
+def write_pairs(rows, path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    schema = pa.schema([(k, pa.list_(pa.string()) if k == "words" else pa.string()) for k in COLUMNS])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(rows, schema), path)
+    print(path.name, len(rows), dict(Counter(r["kind"] for r in rows)))
+
+
 def long_pairs(rows: list[dict], rng: random.Random):
     """Several pairs said in one go. Written text rarely gives runs this long, and a model that never saw one repeats itself."""
     rows = [r for r in rows if r["kind"] in ("rules", "good")]
@@ -339,14 +408,10 @@ def teacher_pairs(texts: Texts, rewrites: list[Path], rng: random.Random):
 
 
 def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng: random.Random, others: int | None = None):
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    keys = ("input", "target", "source", "license", "kind", "style", "nearby", "words")
     parts = [rule_pairs(texts, rng), choice_pairs(texts, rng), human_pairs(), teacher_pairs(texts, rewrites, rng), misheard_pairs(texts, heard, rng) if heard else []]
-    rows = [dict.fromkeys(keys) | dict(zip(keys, r)) for part in parts for r in part]
-    rows += [dict.fromkeys(keys) | dict(zip(keys, r)) for r in long_pairs(rows, rng)]
-    rows += [dict.fromkeys(keys) | dict(zip(keys, r)) for r in spoken_edit_pairs()]
+    rows = [dict.fromkeys(COLUMNS) | dict(zip(COLUMNS, r)) for part in parts for r in part]
+    rows += [dict.fromkeys(COLUMNS) | dict(zip(COLUMNS, r)) for r in long_pairs(rows, rng)]
+    rows.extend(addendum_rows())
     terms = sorted({w for r in rows for w in r["words"] or []})
     held = {json.loads(line)["input"] for line in (Path(__file__).parent / "cleanup/testset.jsonl").open()}
     rows = [r for r in rows if r["input"] not in held]
@@ -361,16 +426,30 @@ def build(texts: Texts, rewrites: list[Path], heard: Path | None, out: Path, rng
         if terms and rng.random() < KNOWN:  # known words usually have nothing to do with what was said
             r["words"] = rng.sample(terms, min(len(terms), rng.randint(1, 5)))
     rng.shuffle(rows)
-    schema = pa.schema([(k, pa.list_(pa.string()) if k == "words" else pa.string()) for k in keys])
-    (out / "data").mkdir(parents=True, exist_ok=True)
     for name, part in (("test", rows[:2000]), ("train", rows[2000:])):
-        pq.write_table(pa.Table.from_pylist(part, schema), out / f"data/{name}.parquet")
-        print(name, len(part), dict(Counter(r["kind"] for r in part)))
+        write_pairs(part, out / f"data/{name}.parquet")
 
 
 def selftest():
+    added = list(addendum_rows())
+    assert all(r["source"] == r["license"] == "synthetic" and r["words"] is None and r["nearby"] is None for r in added)
+    assert len({r["input"].casefold() for r in added}) == len(added)
+    held = {json.loads(line)["input"].casefold() for line in (Path(__file__).parent / "cleanup/testset.jsonl").open()}
+    assert not held.intersection(r["input"].casefold() for r in added)
+    assert {r["style"] for r in added if r["kind"] == "apology"} == {None, "formal", "casual"}
+    for heard, wanted, _, _, kind, style in apology_pairs():
+        if kind == "apology":
+            assert re.search(r"\b(sorry|apologies|apologize)\b", wanted, re.I)
+            if style is None:
+                assert wanted == heard
+        elif kind == "apology_correction":
+            assert heard.count("sorry") == wanted.count("sorry") + 1
+            assert wanted.startswith(("Sorry", "My apologies")) or "I'm sorry" in wanted
+        else:
+            assert "sorry" in heard and "sorry" not in wanted
+        days = r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday"
+        assert re.findall(days, wanted)[-1].lower() == re.findall(days, heard, re.I)[-1].lower()
     cues = list(spoken_edit_pairs())
-    assert len({r[0] for r in cues}) == len(cues)
     for repair, keep in zip(cues[::2], cues[1::2]):
         heard, wanted = repair[:2]
         assert "sorry" in heard and "sorry" not in wanted
@@ -403,6 +482,7 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--docs", type=int, help="read only this many documents of each source, for a try")
     sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("addendum", help="export only synthetic spoken edits and apologies for Tern Pairs")
     sub.add_parser("requests").add_argument("--speech", type=Path)
     sub.add_parser("restyle").add_argument("rewrites", type=Path)
     b = sub.add_parser("build")
@@ -415,7 +495,9 @@ if __name__ == "__main__":
     else:
         a.out.mkdir(parents=True, exist_ok=True)
         rng = random.Random(a.seed)
-        if a.cmd == "restyle":
+        if a.cmd == "addendum":
+            write_pairs(list(addendum_rows()), a.out / "data/spoken-edits-train.parquet")
+        elif a.cmd == "restyle":
             write_restyle(a.rewrites, a.out / "requests-2.jsonl")
         elif a.cmd == "requests":
             write_requests(Texts(rng, a.docs), a.speech, a.out / "requests-1.jsonl", rng)

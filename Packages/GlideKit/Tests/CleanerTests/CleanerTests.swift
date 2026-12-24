@@ -43,29 +43,28 @@ import Testing
         #expect(Cleaner.removingHesitations("Count “um” and the uhs and ums.") == "Count “um” and the uhs and ums.")
     }
 
-    @Test func aRestartRequiresTheSameLeadIn() {
-        let restart = "The invoice goes to Alex. Or sorry, the invoice goes to Jamie."
-        #expect(Cleaner.spokenEdits(restart, spokenQuotes: false) == "The invoice goes to Jamie.")
-        #expect(Cleaner.spokenEdits("It is better than copper, oh sorry, better than steel.", spokenQuotes: false) == "It is better than steel.")
-        for text in ["Oh sorry, I missed your call.", "I missed the train. Oh sorry, I missed your question.",
-                     "It was not. Or sorry, it was open.", "Read “send it to Max. Or sorry, send it to Jen.”",
-                     "I miss you, oh sorry, I miss you so much.",
-                     "Meet at noon. Or sorry, I might be late.", "It goes to Alex.\nOr sorry, it goes to Kim."] {
-            #expect(Cleaner.spokenEdits(text, spokenQuotes: true) == text)
+    @Test func spokenQuotesLeaveApologiesAndCorrectionsForTheModel() {
+        for text in ["I missed lunch, oh sorry, I missed your call.",
+                     "I was late, oh, sorry, I was stuck in traffic.",
+                     "The invoice goes to Alex. Or sorry, the invoice goes to Jamie.",
+                     "I am sorry. Or sorry, I am late."] {
+            for quotes in [false, true] {
+                #expect(Cleaner.spokenEdits(text, spokenQuotes: quotes) == text)
+            }
         }
     }
 
     @Test func spokenQuotesAreOptionalAndBounded() async {
-        let input = "It looks better than plastic. Or sorry, better than the original. Quote unquote premium finish. Keep the second item."
+        let input = "They described it as quote unquote premium finish. Keep the second item."
         let cleaner = Cleaner()
-        #expect(await cleaner.clean(input) == "It looks better than the original. Quote unquote premium finish. Keep the second item.")
-        let target = "It looks better than the original “premium finish”. Keep the second item."
+        #expect(await cleaner.clean(input) == input)
+        let target = "They described it as “premium finish”. Keep the second item."
         #expect(await cleaner.clean(input, spokenQuotes: true) == target)
-        #expect(Cleaner.checkedEdits("It looks better than the original “premium finish”.", prepared: target, original: input) == target)
+        #expect(Cleaner.checkedEdits("They described it as “premium finish”.", prepared: target, original: input) == target)
         #expect(Cleaner.checkedEdits(target.replacingOccurrences(of: "“", with: ""), prepared: target, original: input) == target)
         #expect(await cleaner.clean("They called it quote unquote release ready.", spokenQuotes: true) == "They called it “release ready”.")
         let separate = "It goes to Sue. Or sorry, it goes to Max. Read the card. Quote unquote final offer."
-        #expect(await cleaner.clean(separate, spokenQuotes: true) == "It goes to Max. Read the card. “final offer”.")
+        #expect(await cleaner.clean(separate, spokenQuotes: true) == "It goes to Sue. Or sorry, it goes to Max. Read the card. “final offer”.")
         for text in ["The phrase quote unquote means something.", "When I say quote unquote do this.",
                      "They said quote unquote.", "It was quote unquote fast and it worked.",
                      "Call it quote unquote the best idea ever proposed."] {
