@@ -7,7 +7,6 @@ import SwiftUI
 struct TrainingView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("learnFromEdits") private var learn = true
-    @State private var showSchedule = false
 
     var body: some View {
         let isMisspelled = { !Personalization.isCommonWord($0) }
@@ -17,7 +16,7 @@ struct TrainingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
-                    PageHeading(title: "Training", subtitle: "Improve speech recognition on this Mac.")
+                    PageHeading(title: "Training", subtitle: "Train your voice profile manually. Dictionary spellings work without training.")
                     headline
                 }
                 facts(plan: plan)
@@ -29,13 +28,6 @@ struct TrainingView: View {
                 RunCharts(runs: app.personalization.speechRuns)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle("Runs") {
-                        Button("When Glide trains", systemImage: "info.circle") { showSchedule = true }
-                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Tokens.muted)
-                            .popover(isPresented: $showSchedule, arrowEdge: .top) {
-                                Text("Glide trains on external power after \(Labeller.minimumSpeechCorrections) new speech corrections, at most once every three days. Only corrected words teach the speech profile. Untouched recordings check for regressions.")
-                                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: 280, alignment: .leading).padding(16)
-                            }
                         Button(app.personalization.isTraining ? "Training…" : "Train Now", action: { Task { await app.personalization.train() } })
                             .buttonStyle(GlideButton())
                             .disabled(!learn || app.personalization.isTraining || !plan.eligible || app.dictation.modelProgress != nil)

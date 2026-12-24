@@ -59,10 +59,6 @@ final class AppModel {
         audio.prune(store.records)
         Telemetry.start()
         Telemetry.event("app_launched")
-        personalization.scheduleLearning { [weak self] in
-            guard let self, calls.meeting == nil, calls.transcribing.isEmpty, dictation.modelProgress == nil, !dictation.recording else { return }
-            await personalization.train(automatic: true)
-        }
         Task { await calls.watchForCalls() }
         await dictation.launch()
     }

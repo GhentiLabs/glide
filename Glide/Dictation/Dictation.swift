@@ -342,8 +342,8 @@ final class Dictation {
         show(.transcribing)
         let raw: String
         do {
-            raw = try await recognizer.transcribe(samples, profile: personalization.speechProfile)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let transcript = try await recognizer.transcribe(samples, profile: personalization.speechProfile)
+            raw = personalization.applySpellings(to: transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             log.error("recognition failed: \(error.localizedDescription, privacy: .public)")
             return show(.error(.recognitionFailed(error.localizedDescription)))

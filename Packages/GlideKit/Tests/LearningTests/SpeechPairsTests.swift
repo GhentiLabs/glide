@@ -3,29 +3,7 @@ import GlideCore
 import Testing
 @testable import Learning
 
-@Suite struct TrainingScheduleTests {
-    @Test func manualTrainingNeverAsksAnInactiveSchedulerToDefer() {
-        func inactiveScheduler() -> Bool {
-            Issue.record("An unscheduled shouldDefer call crashes Train Now")
-            return true
-        }
-        #expect(TrainingPlan.stopReason(automatic: false, externalPower: { true }, shouldDefer: inactiveScheduler) == nil)
-        #expect(TrainingPlan.stopReason(automatic: false, externalPower: { false }, shouldDefer: inactiveScheduler) == nil)
-        #expect(TrainingPlan.stopReason(automatic: true, externalPower: { true }, shouldDefer: { true }) == .macNeeded)
-        #expect(TrainingPlan.stopReason(automatic: true, externalPower: { false }, shouldDefer: { false }) == .unplugged)
-        #expect(TrainingPlan.stopReason(automatic: true, externalPower: { true }, shouldDefer: { false }) == nil)
-    }
-}
-
 @Suite struct SpeechPairsTests {
-    @Test func automaticTrainingWaitsForNewDataAndCooldown() {
-        #expect(!TrainingPlan.ready([], previous: [], last: nil, minimumNew: 1, automatic: false))
-        #expect(TrainingPlan.ready(["a"], previous: ["a"], last: .now, minimumNew: 1, automatic: false))
-        #expect(!TrainingPlan.ready(["a"], previous: ["a"], last: nil, minimumNew: 1, automatic: true))
-        #expect(!TrainingPlan.ready(["a"], previous: [], last: .now, minimumNew: 1, automatic: true))
-        #expect(TrainingPlan.ready(["a"], previous: [], last: .distantPast, minimumNew: 1, automatic: true))
-    }
-
     private func example(_ n: Int) -> DictationRecord {
         var record = DictationRecord(app: nil, rawTranscript: "um install pie torch on machine \(n)",
             refinedText: "Install pie torch on machine \(n).", finalText: "Install PyTorch on machine \(n) tomorrow!",

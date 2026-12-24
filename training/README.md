@@ -293,6 +293,12 @@ them whole, gave the same output and trained the same, but doubled every cleanup
 
 ## On-device personalization
 
+`Learning/ContextualSpellings.swift` derives local spelling rules from edits. It requires repeated single-word
+substitutions with the same phonetic key in distinct dictations. Automatic rewrite labels need corroboration.
+A human choice of **My change** or **Cleanup** keeps the edit out. Untouched dictations supply no evidence.
+Glide applies the rules after recognition and before Tern. These corrections work independently of the optional
+voice profile, which now runs only through **Train Now**.
+
 `Learning/SpeechPairs.swift` projects misheard spans onto the raw transcript. Reviewed fixes can teach directly.
 Automatic labels require an active dictionary term and support from another training recording. A stable hash of
 the raw transcript reserves about one quarter of corrected transcripts for testing and keeps repeats together.

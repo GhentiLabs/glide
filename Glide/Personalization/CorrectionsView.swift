@@ -501,10 +501,10 @@ private struct ChangeRow: View {
                 app.store.dictionary.contains { $0.word.caseInsensitiveCompare(word) == .orderedSame }
                     ? "“\(word)” is in your dictionary" : "Adds “\(word)” to your dictionary"
             } else {
-                "Glide already knows this word"
+                "Repeated corrections can teach a spelling in matching phrases."
             }
         case .cleanup: "Saved as a writing edit. Excluded from speech training."
-        case .mine: "Teaches nothing"
+        case .mine: span.chosen == true ? "Teaches nothing" : "Choose My change to exclude this edit from learning."
         case nil: "Which was it?"
         }
     }

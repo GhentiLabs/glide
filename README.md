@@ -15,7 +15,7 @@ cd Packages/GlideKit && swift test          # module tests
 ## Source map
 
 - `Glide/AppModel.swift` wires the app together. `Glide/Dictation` owns the hotkey, capture, active models, insertion and history.
-  `Glide/Personalization` owns the dictionary, correction review, training schedule and run history.
+  `Glide/Personalization` owns the dictionary, correction review, voice profile and run history.
   `Glide/Meetings` handles calls, imports and sharing. `Glide/Ghenti` owns the account. Common views live in `Glide/Shared`.
 - `Packages/GlideKit` contains the Swift libraries, tests and `glide-bench`. `Learning` chooses the examples, `Recognizer`
   handles speech and `Cleaner` runs Tern for inference.
@@ -39,11 +39,20 @@ one has loaded. The model from before Tern, with anything it learned, is left in
 In **Settings → Dictation → Writing style**, pick a running or previously used app and choose Formal or Casual. Choose Natural to
 remove its override. Tern receives the style in the prompt, without surrounding screen text.
 
+## Contextual spellings
+
+With **Learn from my edits** enabled, Glide looks for repeated, similar-sounding word corrections in separate
+dictations. A nearby phrase, version number or comparison helps distinguish a product from a person's name.
+For example, after repeatedly correcting “Quinn” to “Qwen” in model names, “Quinn 3.5” can become “Qwen 3.5”
+while “Ask Quinn about the model” stays as spoken.
+
+These spellings work before Tern cleanup. They need no recordings or model training. **Dictionary → Contextual spellings**
+lets you pause each one. Removing the supporting corrections removes the rule once there is too little evidence.
+
 ## Personal training
 
-**Training → Train Now** fits a speech profile on this Mac, even on battery. Both manual and automatic training
-require **Learn from my edits**, at least five recorded speech corrections, a held-out correction and untouched audio.
-Automatic runs also wait for idle time on external power, five new corrections and three days since the last completed run.
+Voice profile training runs only when you select **Training → Train Now**. It requires **Learn from my edits**,
+at least five recorded speech corrections, a held-out correction and untouched audio.
 
 - Only reviewed mishearings or corroborated dictionary corrections teach the profile. Glide aligns the corrected words
   with the raw transcript and leaves writing edits out. A stable split reserves about one transcript in four for testing.

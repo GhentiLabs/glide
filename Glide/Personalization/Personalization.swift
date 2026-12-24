@@ -3,7 +3,6 @@ import AudioCapture
 import Cleaner
 import EditTracker
 import GlideCore
-import IOKit.ps
 import Learning
 import Overlay
 import Recognizer
@@ -47,8 +46,11 @@ final class Personalization {
     }
     /// Progress during a run or the reason Train Now did nothing.
     private(set) var trainingNote: String?
-    /// Schedule on-device speech fitting when the Mac is idle.
-    @ObservationIgnored private let nightly = NSBackgroundActivityScheduler(identifier: "com.ghentilabs.glide.speech-learning")
+    private(set) var spellings: ContextualSpellings
+    @ObservationIgnored private var refreshingSpellings = false
+    var pausedSpellings = Set(UserDefaults.standard.stringArray(forKey: "pausedSpellings") ?? []) {
+        didSet { UserDefaults.standard.set(Array(pausedSpellings), forKey: "pausedSpellings") }
+    }
 
     init(store: Store, audio: AudioStore, recognizer: SpeechRecognizer, account: Account, bar: BarModel) {
         self.store = store
@@ -56,36 +58,37 @@ final class Personalization {
         self.recognizer = recognizer
         self.account = account
         self.bar = bar
-        store.onVocabularyChange = { [weak self] in self?.boost($0) }
+        spellings = ContextualSpellings(records: store.records, dictionary: store.dictionary, isCommonWord: Self.isCommonWord)
+        store.onVocabularyChange = { [weak self] entries in
+            self?.refreshSpellings()
+            self?.boost(entries)
+        }
         speechProfile = audio.loadProfile().flatMap { try? JSONDecoder().decode(SpeechProfile.self, from: $0) } ?? SpeechProfile()
         if speechProfile.isActive { Task { try? await recognizer.prepareSpeaker() } }
         store.onTrainingChange = { [weak self] affected in
             guard let self else { return }
             if !trainingIDs.isDisjoint(with: affected) { trainingChanged.withLock { $0 = true } }
             forgetSpeech(records: affected)
+            if affected.count != 1 || self.store.records.first(where: { affected.contains($0.id) })?.verdict != .pending {
+                refreshSpellings()
+            }
         }
         boost(store.dictionary)
     }
 
-    /// Check even on Macs that restart Glide daily.
-    func scheduleLearning(_ run: @escaping @MainActor () async -> Void) {
-        nightly.repeats = true
-        nightly.interval = 6 * 60 * 60
-        nightly.tolerance = 2 * 60 * 60
-        nightly.qualityOfService = .utility
-        nightly.schedule { done in
-            Task { @MainActor in
-                await run()
-                // Never .deferred: macOS retries that within minutes, and a run it keeps stopping would train from scratch all day.
-                done(.finished)
-            }
+    private func refreshSpellings() {
+        // A sync batch or one edit can change several records and dictionary entries together.
+        guard !refreshingSpellings else { return }
+        refreshingSpellings = true
+        Task { @MainActor in
+            spellings = ContextualSpellings(records: store.records, dictionary: store.dictionary, isCommonWord: Self.isCommonWord)
+            refreshingSpellings = false
         }
     }
 
-    nonisolated private static var externalPower: Bool {
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled, let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
-        return source as String == kIOPSACPowerValue
+    func applySpellings(to text: String) -> String {
+        guard UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return text }
+        return spellings.applying(to: text, paused: pausedSpellings)
     }
 
     var plan: TrainingPlan {
@@ -95,30 +98,19 @@ final class Personalization {
 
     var speechRuns: [TrainingRun] { trainingRuns.filter { $0.model == "speech" } }
 
-    func train(automatic: Bool = false) async {
+    func train() async {
         let defaults = UserDefaults.standard
         guard !isTraining, defaults.object(forKey: "learnFromEdits") as? Bool ?? true else { return }
-        if automatic && !Self.externalPower { return }
         let plan = plan
         guard plan.eligible else { return }
         let voice = plan.speech
-        let spoken = voice.filter(\.corrected).map { pair in
-            let reviews = pair.fixes.map { $0.reviewed ? "1" : "0" }.joined()
-            return String(Labeller.fingerprint(pair.id, target: pair.target + "|" + reviews, model: SpeechRecognizer.modelName + "/spans"))
-        }
-        guard TrainingPlan.ready(spoken, previous: defaults.stringArray(forKey: "trained.speech") ?? [],
-                                 last: speechRuns.first { $0.report != nil }?.start,
-                                 minimumNew: Labeller.minimumSpeechCorrections, automatic: automatic) else { return }
         isTraining = true
         trainingIDs = Set(voice.map(\.id))
         trainingChanged.withLock { $0 = false }
         defer { isTraining = false; trainingIDs.removeAll(); trainingNote = nil }
-        nonisolated(unsafe) let scheduler = nightly
         let checkStop: @Sendable () throws -> Void = { [trainingChanged] in
             if trainingChanged.withLock({ $0 }) { throw TrainingStop.dataChanged }
             guard UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { throw TrainingStop.disabled }
-            if let stop = TrainingPlan.stopReason(automatic: automatic, externalPower: { Self.externalPower },
-                                                  shouldDefer: { scheduler.shouldDefer }) { throw stop }
         }
         let start = Date.now
         trainingNote = "Checking speech…"
@@ -134,7 +126,6 @@ final class Personalization {
                 speechProfile = result.candidate
             }
             report = TrainingReport(trained: result.trained, validation: result.validation)
-            defaults.set(spoken, forKey: "trained.speech")
         } catch {
             stop = switch error {
             case SpeechRecognizer.TrainingError.noSpeaker: .noSpeaker
@@ -166,6 +157,7 @@ final class Personalization {
         audio.removeAll()
         for model in TernModel.allCases { UserDefaults.standard.removeObject(forKey: "trained.\(model.rawValue)") }
         UserDefaults.standard.removeObject(forKey: "trained.speech")
+        pausedSpellings.removeAll()
         trainingRuns.removeAll()
         UserDefaults.standard.removeObject(forKey: "trainingRuns")
         do { try Cleaner.clearAdapters() }
