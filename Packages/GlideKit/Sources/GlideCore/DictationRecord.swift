@@ -6,7 +6,11 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var time: Date
     /// Bundle identifier of the app the text went into.
     public var app: String?
-    /// Exactly what the recognizer returned.
+    /// Nil on earlier records and when the default prompt was used.
+    public var style: WritingStyle?
+    /// The recognizer's exact return value, before trimming or contextual spelling. Missing on older records.
+    public package(set) var recognizerTranscript: String?
+    /// Input to cleanup after contextual spelling. Existing labels and training references use this stage.
     public var rawTranscript: String
     /// After the rules layer; what was pasted.
     public var refinedText: String
@@ -33,18 +37,27 @@ public struct DictationRecord: Identifiable, Codable, Sendable, Equatable {
     public var modified: Date?
 
     public init(
-        id: UUID = UUID(), time: Date = .now, app: String?, rawTranscript: String, refinedText: String,
+        id: UUID = UUID(), time: Date = .now, app: String?, recognizerTranscript: String? = nil,
+        rawTranscript: String, refinedText: String,
         finalText: String? = nil, diff: [EditSpan] = [], verdict: Verdict = .pending, skipReason: SkipReason? = nil
     ) {
         self.id = id
         self.time = time
         self.app = app
+        self.recognizerTranscript = recognizerTranscript
         self.rawTranscript = rawTranscript
         self.refinedText = refinedText
         self.finalText = finalText
         self.diff = diff
         self.verdict = verdict
         self.skipReason = skipReason
+    }
+
+    /// A name may only occur in the recognizer output before Glide corrects it.
+    public func matchesTranscript(_ query: String) -> Bool {
+        query.isEmpty || [finalText, refinedText, rawTranscript, recognizerTranscript].contains {
+            $0?.localizedCaseInsensitiveContains(query) == true
+        }
     }
 }
 
@@ -80,7 +93,7 @@ public struct EditSpan: Codable, Sendable, Equatable {
     public enum Cause: CaseIterable, Sendable {
         /// The recognizer wrote something they didn't say. Teaches the dictionary.
         case misheard
-        /// They said it, and Glide should have written it this way. Teaches cleanup.
+        /// A writing correction, excluded from speech training.
         case cleanup
         /// They changed their mind. Teaches nothing.
         case mine

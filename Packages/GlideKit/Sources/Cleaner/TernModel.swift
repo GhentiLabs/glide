@@ -8,8 +8,7 @@ public enum TernModel: String, CaseIterable, Sendable {
     case full = "e2b"
     case small = "0.8b"
 
-    /// The trainer only knows Qwen's layers.
-    public var trains: Bool { self == .small }
+    public var revision: String { hub.revision }
     public var isDownloaded: Bool { hub.isInstalled(at: directory) }
     public var page: URL { URL(string: "https://huggingface.co/\(hub.repo)")! }
     public var downloadSize: Int64 { hub.files.reduce(0) { $0 + $1.size } }

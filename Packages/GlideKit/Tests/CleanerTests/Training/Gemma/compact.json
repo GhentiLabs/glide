@@ -1,0 +1,649 @@
+{
+  "body": {
+    "digest": "77436b020860ae6b95a46333bf558c1da0c3a45e46a6f01ef19449d731ee72c4",
+    "gains": [
+      0.87109375,
+      0.828125,
+      0.87109375,
+      0.6953125,
+      0.1669921875
+    ],
+    "size": 330025408,
+    "weights": {
+      "layers_0_down_proj": {
+        "data": 44983872,
+        "lut": 63858304,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_0_gate_proj": {
+        "data": 6423808,
+        "lut": 25298240,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_0_input_layernorm": {
+        "data": 128,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_o_proj": {
+        "data": 3219392,
+        "lut": 6365184,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_0_per_layer_input_gate": {
+        "data": 63910656,
+        "lut": 64303936,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_0_per_layer_projection": {
+        "data": 64312768,
+        "lut": 64706048,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_0_post_attention_layernorm": {
+        "data": 6417536,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_post_feedforward_layernorm": {
+        "data": 63907520,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_post_per_layer_input_norm": {
+        "data": 64755264,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_pre_feedforward_layernorm": {
+        "data": 6420672,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_0_q_norm": {
+        "data": 3218816,
+        "shape": [
+          256
+        ]
+      },
+      "layers_0_q_proj": {
+        "data": 3264,
+        "lut": 3149056,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_0_up_proj": {
+        "data": 25716160,
+        "lut": 44590592,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_1_down_proj": {
+        "data": 109709632,
+        "lut": 128584064,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_1_gate_proj": {
+        "data": 71174208,
+        "lut": 90048640,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_1_input_layernorm": {
+        "data": 64758400,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_o_proj": {
+        "data": 67972928,
+        "lut": 71118720,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_1_per_layer_input_gate": {
+        "data": 128636416,
+        "lut": 129029696,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_1_per_layer_projection": {
+        "data": 129037952,
+        "lut": 129431232,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_1_post_attention_layernorm": {
+        "data": 71167936,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_post_feedforward_layernorm": {
+        "data": 128633280,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_post_per_layer_input_norm": {
+        "data": 129480448,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_pre_feedforward_layernorm": {
+        "data": 71171072,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_1_q_norm": {
+        "data": 3218816,
+        "shape": [
+          256
+        ]
+      },
+      "layers_1_q_proj": {
+        "data": 64761536,
+        "lut": 67907328,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_1_up_proj": {
+        "data": 90441920,
+        "lut": 109316352,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_2_down_proj": {
+        "data": 174434816,
+        "lut": 193309248,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_2_gate_proj": {
+        "data": 135899392,
+        "lut": 154773824,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_2_input_layernorm": {
+        "data": 129483584,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_o_proj": {
+        "data": 132698112,
+        "lut": 135843904,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_2_per_layer_input_gate": {
+        "data": 193361600,
+        "lut": 193754880,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_2_per_layer_projection": {
+        "data": 193763136,
+        "lut": 194156416,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_2_post_attention_layernorm": {
+        "data": 135893120,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_post_feedforward_layernorm": {
+        "data": 193358464,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_post_per_layer_input_norm": {
+        "data": 194205632,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_pre_feedforward_layernorm": {
+        "data": 135896256,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_2_q_norm": {
+        "data": 3218816,
+        "shape": [
+          256
+        ]
+      },
+      "layers_2_q_proj": {
+        "data": 129486720,
+        "lut": 132632512,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_2_up_proj": {
+        "data": 155167104,
+        "lut": 174041536,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_3_down_proj": {
+        "data": 239160000,
+        "lut": 258034432,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_3_gate_proj": {
+        "data": 200624576,
+        "lut": 219499008,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_3_input_layernorm": {
+        "data": 194208768,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_o_proj": {
+        "data": 197423296,
+        "lut": 200569088,
+        "shape": [
+          1536,
+          2048
+        ]
+      },
+      "layers_3_per_layer_input_gate": {
+        "data": 258086784,
+        "lut": 258480064,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_3_per_layer_projection": {
+        "data": 258488320,
+        "lut": 258881600,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_3_post_attention_layernorm": {
+        "data": 200618304,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_post_feedforward_layernorm": {
+        "data": 258083648,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_post_per_layer_input_norm": {
+        "data": 258930816,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_pre_feedforward_layernorm": {
+        "data": 200621440,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_3_q_norm": {
+        "data": 3218816,
+        "shape": [
+          256
+        ]
+      },
+      "layers_3_q_proj": {
+        "data": 194211904,
+        "lut": 197357696,
+        "shape": [
+          2048,
+          1536
+        ]
+      },
+      "layers_3_up_proj": {
+        "data": 219892288,
+        "lut": 238766720,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_4_down_proj": {
+        "data": 310251520,
+        "lut": 329125952,
+        "shape": [
+          1536,
+          12288
+        ]
+      },
+      "layers_4_gate_proj": {
+        "data": 271716096,
+        "lut": 290590528,
+        "shape": [
+          12288,
+          1536
+        ]
+      },
+      "layers_4_input_layernorm": {
+        "data": 258933952,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_o_proj": {
+        "data": 265369088,
+        "lut": 271660608,
+        "shape": [
+          1536,
+          4096
+        ]
+      },
+      "layers_4_per_layer_input_gate": {
+        "data": 329178304,
+        "lut": 329571584,
+        "shape": [
+          256,
+          1536
+        ]
+      },
+      "layers_4_per_layer_projection": {
+        "data": 329579840,
+        "lut": 329973120,
+        "shape": [
+          1536,
+          256
+        ]
+      },
+      "layers_4_post_attention_layernorm": {
+        "data": 271709824,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_post_feedforward_layernorm": {
+        "data": 329175168,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_post_per_layer_input_norm": {
+        "data": 330022336,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_pre_feedforward_layernorm": {
+        "data": 271712960,
+        "shape": [
+          1536
+        ]
+      },
+      "layers_4_q_norm": {
+        "data": 265368000,
+        "shape": [
+          512
+        ]
+      },
+      "layers_4_q_proj": {
+        "data": 258937088,
+        "lut": 265228608,
+        "shape": [
+          4096,
+          1536
+        ]
+      },
+      "layers_4_up_proj": {
+        "data": 290983808,
+        "lut": 309858240,
+        "shape": [
+          12288,
+          1536
+        ]
+      }
+    }
+  },
+  "heads": [
+    {
+      "digest": "8b77237d6af66149974d2e2e7fe47c037f51ea2c203400645a3d4bb78509f50f",
+      "gains": [],
+      "size": 205557952,
+      "weights": {
+        "gain": {
+          "data": 128,
+          "shape": [
+            1536
+          ]
+        },
+        "parts_0": {
+          "data": 3264,
+          "lut": 25169152,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_1": {
+          "data": 25726336,
+          "lut": 50892224,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_2": {
+          "data": 51416576,
+          "lut": 76582464,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_3": {
+          "data": 77106816,
+          "lut": 102272704,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_4": {
+          "data": 102797056,
+          "lut": 127962944,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_5": {
+          "data": 128487296,
+          "lut": 153653184,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_6": {
+          "data": 154177536,
+          "lut": 179343424,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_7": {
+          "data": 179867776,
+          "lut": 205033664,
+          "shape": [
+            16384,
+            1536
+          ]
+        }
+      }
+    },
+    {
+      "digest": "8b77237d6af66149974d2e2e7fe47c037f51ea2c203400645a3d4bb78509f50f",
+      "gains": [],
+      "size": 205557952,
+      "weights": {
+        "gain": {
+          "data": 128,
+          "shape": [
+            1536
+          ]
+        },
+        "parts_0": {
+          "data": 3264,
+          "lut": 25169152,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_1": {
+          "data": 25726336,
+          "lut": 50892224,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_2": {
+          "data": 51416576,
+          "lut": 76582464,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_3": {
+          "data": 77106816,
+          "lut": 102272704,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_4": {
+          "data": 102797056,
+          "lut": 127962944,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_5": {
+          "data": 128487296,
+          "lut": 153653184,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_6": {
+          "data": 154177536,
+          "lut": 179343424,
+          "shape": [
+            16384,
+            1536
+          ]
+        },
+        "parts_7": {
+          "data": 179867776,
+          "lut": 205033664,
+          "shape": [
+            16384,
+            1536
+          ]
+        }
+      }
+    }
+  ],
+  "rank": 8,
+  "slots": [
+    "layers_0_q_proj",
+    "layers_0_o_proj",
+    "layers_0_down_proj",
+    "layers_1_q_proj",
+    "layers_1_o_proj",
+    "layers_1_down_proj",
+    "layers_2_q_proj",
+    "layers_2_o_proj",
+    "layers_2_down_proj",
+    "layers_3_q_proj",
+    "layers_3_o_proj",
+    "layers_3_down_proj",
+    "layers_4_q_proj",
+    "layers_4_o_proj",
+    "layers_4_down_proj"
+  ]
+}

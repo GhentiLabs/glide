@@ -38,11 +38,14 @@ public struct HubModel: Sendable {
 
     public init(repo: String, revision: String, files: [File]) { (self.repo, self.revision, self.files) = (repo, revision, files) }
 
-    /// True when every file is in place. Sizes only: hashes were checked when the files were downloaded.
+    /// True when every file of this revision is in place. Weights are checked by size alone: hashing them at every launch is slow,
+    /// and training writes its add-on into them. A retrained model has the same sizes, so the small files, which always change with
+    /// it, are hashed too.
     public func isInstalled(at directory: URL) -> Bool {
         files.allSatisfy { file in
-            let size = (try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(file.localPath).path)[.size]) as? Int64
-            return size == file.size
+            let url = directory.appendingPathComponent(file.localPath)
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
+            return size == file.size && (file.size > 5_000_000 || (try? Self.matches(url, file)) == true)
         }
     }
 

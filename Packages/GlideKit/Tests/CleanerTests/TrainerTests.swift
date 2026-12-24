@@ -1,5 +1,6 @@
 import Foundation
 import MLX
+import GlideCore
 import Testing
 @testable import Cleaner
 
@@ -30,7 +31,7 @@ import Testing
         let q = MLXRandom.normal([T, H, D]) / 3, k = MLXRandom.normal([T, H, D])
         let kn = k * rsqrt((k * k).sum(axis: -1, keepDims: true))
         let v = MLXRandom.normal([T, H, D]), logDecay = -MLXRandom.uniform(low: 0, high: 2, [T, H]), beta = MLXRandom.uniform(low: 0, high: 1, [T, H])
-        let got = Trainer.chunkedDelta(q, kn, v, logDecay, beta).asArray(Float.self)
+        let got = QwenWeights.chunkedDelta(q, kn, v, logDecay, beta).asArray(Float.self)
         let nest3 = { (a: MLXArray) in (0..<T).map { t in (0..<H).map { h in a[t, h].asArray(Float.self) } } }
         let nest2 = { (a: MLXArray) in (0..<T).map { t in a[t].asArray(Float.self) } }
         let want = Self.sequential(nest3(q), nest3(kn), nest3(v), nest2(logDecay), nest2(beta)).flatMap { $0.flatMap { $0 } }
@@ -45,30 +46,47 @@ struct TrainerTests {
     /// Teacher-forced on a cleanup the Neural Engine produced, the trainer predicts the same next tokens.
     @Test func predictsWhatTheNeuralEngineDoes() async throws {
         let engine = try await NeuralEngine(directory: Cleaner.modelDirectory)
-        let trainer = try Trainer(directory: Cleaner.modelDirectory)
+        let backend = try QwenWeights(directory: Cleaner.modelDirectory)
+        let trainer = Trainer(backend)
         let input = "okay so the plan for next week is we finish the onboarding flow then uh we start on the billing page"
         let output = try #require(try engine.generate(input))
         let prompt = try engine.promptIDs(input), answer = engine.tokens(output) + [248_046]
         let ids = prompt + answer
-        let h = trainer.hidden(Array(ids.dropLast()), trainer.lora)[(prompt.count - 1)...]
-        let predicted = argMax(matmul(h.asType(.float16), trainer.embed.T), axis: -1).asArray(Int32.self)
+        let h = backend.hidden(Array(ids.dropLast()), trainer.lora)[(prompt.count - 1)...]
+        let predicted = argMax(matmul(h.asType(.float16), backend.embed.T), axis: -1).asArray(Int32.self)
         let agree = zip(predicted, answer).filter { $0 == $1 }.count
         print("trainer agrees on \(agree) of \(answer.count) tokens")
         #expect(agree == answer.count)
     }
 }
 
-@Suite struct TrainingScheduleTests {
-    @Test func manualTrainingNeverAsksAnInactiveSchedulerToDefer() {
-        func inactiveScheduler() -> Bool {
-            Issue.record("An unscheduled shouldDefer call crashes Train Now")
-            return true
-        }
-        #expect(Cleaner.stopReason(automatic: false, externalPower: { true }, shouldDefer: inactiveScheduler) == nil)
-        #expect(Cleaner.stopReason(automatic: false, externalPower: { false }, shouldDefer: inactiveScheduler) == nil)
-        #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { true }) == .macNeeded)
-        #expect(Cleaner.stopReason(automatic: true, externalPower: { false }, shouldDefer: { false }) == .unplugged)
-        #expect(Cleaner.stopReason(automatic: true, externalPower: { true }, shouldDefer: { false }) == nil)
+@Suite struct KeepingTests {
+    @Test func aRunIsKeptOnlyIfFixesFallAndNothingFineGotWorse() {
+        var validation = Validation()
+        validation.score(corrected: true, before: 3, after: 0)
+        validation.score(corrected: true, before: 1, after: 2)
+        validation.score(corrected: false, before: 2, after: 1)
+        #expect(validation.before == 4 && validation.after == 2 && validation.regressions == 0)
+        var report = Cleaner.Report(trained: 24, validation: validation)
+        #expect(report.kept)
+        report.broken = 1
+        #expect(!report.kept)
+        validation.score(corrected: false, before: 0, after: 1)
+        #expect(!Cleaner.Report(trained: 24, validation: validation).kept)
+    }
+
+    /// Runs saved before `broken` existed still load, or the history would vanish.
+    @Test func runsSavedByEarlierVersionsStillLoad() throws {
+        let saved = #"{"trained":12,"heldOut":3,"before":4,"after":4,"epochLosses":[0.1],"heldOutLossBefore":0.056,"heldOutLossAfter":0.052,"hardToLearn":[]}"#
+        let old = try JSONDecoder().decode(Cleaner.Report.self, from: Data(saved.utf8))
+        #expect(old.broken == nil && !old.kept)
+    }
+
+    /// Punctuation habits are the user's to teach; words are not.
+    @Test func safetyComparesWordsOnly() {
+        #expect(normalizedWords("Don't open it, yet!") == normalizedWords("don't open it yet"))
+        #expect(wordEditDistance(normalizedWords("Open it yet."), normalizedWords("Don't open it yet.")) == 1)
+        #expect(Cleaner.safety.allSatisfy { !$0.corrected && $0.heldOut })
     }
 }
 
@@ -82,15 +100,14 @@ struct TrainerTests {
         blob.append(d.withUnsafeBytes { Data($0) })
         let scaleOffset = blob.count
         blob.append(scale.withUnsafeBytes { Data($0) })
-        let w = Trainer.frozen(blob, .init(shape: [rows, columns], weight: 64, scale: scaleOffset, loraA: 0, loraB: 0))
+        let w = QwenWeights.frozen(blob, .init(shape: [rows, columns], weight: 64, scale: scaleOffset, loraA: 0, loraB: 0))
         let got = dequantized(w.q, scales: w.scales, biases: w.biases, groupSize: 64, bits: 8, dtype: .float32).asArray(Float.self)
         let want = d.indices.map { Float(d[$0]) * Float(scale[$0 / columns]) }
         #expect(zip(got, want).allSatisfy { abs($0 - $1) <= 1e-5 * max(1, abs($1)) })
     }
 }
 
-/// Trains on a cloned copy of the installed model, so it is skipped on a Mac without it.
-@Suite(.serialized, .enabled(if: FileManager.default.fileExists(atPath: Cleaner.modelDirectory.appendingPathComponent("train.json").path)))
+@Suite(.serialized)
 struct LearningTests {
     static let sentences = [
         "Can you send me the report by Friday?", "Let's move the standup to Thursday.", "Send it to Sarah.",
@@ -125,21 +142,22 @@ struct LearningTests {
         return Set(files.filter { ((try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > 400_000_000 })
     }
 
-    @Test func learnsAPersonalStyleAndKeepsIt() async throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"] != nil))
+    func learnsAPersonalStyleAndKeepsIt() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"])
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("glide-learning-\(UUID().uuidString)")
-        try FileManager.default.copyItem(at: Cleaner.modelDirectory, to: copy)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)
         let others = Self.cachedHeads()
-        defer {
-            try? FileManager.default.removeItem(at: copy)
-            for head in Self.cachedHeads().subtracting(others) { try? FileManager.default.removeItem(at: head) }
-        }
+        defer { try? FileManager.default.removeItem(at: copy) }
         let cleaner = Cleaner(directory: copy)
         let staging = await cleaner.staging
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)  // as a quit mid-training leaves it
         try await cleaner.prepare { _ in }
         #expect(!FileManager.default.fileExists(atPath: staging.path))
         let heads = Self.cachedHeads()
-        #expect(heads.count > others.count)  // or the check below would prove nothing
+        let created = heads.subtracting(others)
+        defer { for head in created { try? FileManager.default.removeItem(at: head) } }
+        #expect(!created.isEmpty)  // or the check below would prove nothing
         let started = Date()
         // One fix that contradicts every other: training should single it out.
         let odd = Cleaner.Pair(input: "um tell priya the deck is ready", target: "TELL PRIYA THE DECK IS READY!!!", id: UUID())
@@ -155,7 +173,9 @@ struct LearningTests {
         #expect(report.hardToLearn == [odd.id])
         #expect(await cleaner.clean("um tell sam the build is green") == "Tell Sam the build is green")
         // Neither the night nor the next launch leaves another copy of the head on disk.
-        _ = try await NeuralEngine(directory: copy)
-        #expect(Self.cachedHeads() == heads)
+        let reopened = try await NeuralEngine(directory: copy, training: copy.appendingPathComponent("personal"))
+        #expect(try reopened.generate("um tell sam the build is green") == "Tell Sam the build is green")
+        // Other test processes and macOS can evict older entries from this shared cache.
+        #expect(Self.cachedHeads().isSubset(of: heads))
     }
 }

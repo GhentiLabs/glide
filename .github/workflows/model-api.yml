@@ -1,0 +1,43 @@
+name: Training and API
+on:
+  push:
+    branches: [main]
+    paths: ['training/**', 'services/api/**', '.github/workflows/model-api.yml']
+  pull_request:
+    paths: ['training/**', 'services/api/**', '.github/workflows/model-api.yml']
+
+jobs:
+  training:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the data builders and evaluation fixtures
+        run: |
+          python -m pip install av numpy num2words
+          python -m compileall -q training
+          python training/build_dataset.py --selftest
+          python training/build_cleanup.py --selftest
+          python training/cleanup/score.py --selftest
+          python training/cleanup/breakset.py --selftest
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: glide_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+      - working-directory: services/api
+        env:
+          TEST_DATABASE_URL: postgres://postgres:glide_test@localhost:5432/postgres?sslmode=disable
+        run: go test ./...

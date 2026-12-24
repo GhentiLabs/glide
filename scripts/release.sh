@@ -12,7 +12,7 @@ set -euo pipefail
 cd "${0:A:h}/.."
 notary=${NOTARY_PROFILE:-glide}
 
-[[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "Commit first: the release must match a commit." >&2; exit 1; }
+[[ -z "$(git status --porcelain --untracked-files=normal)" ]] || { echo "Commit first: the release must match a commit." >&2; exit 1; }
 ! grep -q SPARKLE_PUBLIC_KEY project.yml || { echo "Run scripts/sparkle-key.sh and put the public key in project.yml." >&2; exit 1; }
 
 xcodegen generate --quiet

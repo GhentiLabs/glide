@@ -1,3 +1,4 @@
+@testable import Cleaner
 import Foundation
 import MLX
 
@@ -5,7 +6,7 @@ import MLX
 /// `train.json` (training/coreml/export_train.py) says where each projection's rows and scales sit in the packages'
 /// weight.bin. The forward pass is training/coreml/qwen35.py over whole sequences, with the chunked gated delta rule
 /// (as in train_probe.py), so every layer has a gradient. The result is written into the packages' LoRA slots.
-final class Trainer {
+final class QwenWeights: LoRABackend {
     struct Config: Decodable {
         let layers: [Layer]
         let rank, heads, kvHeads, headDim, linearHeads, linearKeyHeads, keyDim, valueDim: Int
@@ -29,19 +30,19 @@ final class Trainer {
         let q, scales, biases: MLXArray
     }
 
-    static let chunk = 16, scale: Float = 10, ropeDim = 64, theta = 1e7
+    static let chunk = 16, ropeDim = 64, theta = 1e7
 
     let config: Config
     private let frozen: [[String: Frozen]]
     private let small: [String: MLXArray]
     let embed: MLXArray
-    /// The add-on's A and B for each (layer, projection) in `slots` order, trained in fp32.
-    private(set) var lora: [MLXArray]
+    var rank: Int { config.rank }
+    let learningRate: Float = 2e-5
+    var shapes: [[Int]] { slots.map { config.layers[$0.layer].proj[$0.name]!.shape } }
+    let scale: Float = 10
     let slots: [(layer: Int, name: String)]
 
     init(directory: URL) throws {
-        // Bound cached GPU buffers before the first held-out pass, too.
-        Memory.cacheLimit = 128 * 1024 * 1024
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let config = try decoder.decode(Config.self, from: Data(contentsOf: directory.appendingPathComponent("train.json")))
@@ -57,11 +58,13 @@ final class Trainer {
         embed = MLXArray(rows, [rows.count / (2 * 1024), 1024], type: Float16.self)
         let slots = config.layers.enumerated().flatMap { i, layer in layer.proj.keys.sorted().map { (layer: i, name: $0) } }
         self.slots = slots
-        // A as MLX's LoRA starts it, B at zero, so training starts from the model as it is.
-        lora = slots.flatMap { slot -> [MLXArray] in
-            let shape = config.layers[slot.layer].proj[slot.name]!.shape
-            let bound = 1 / Float(shape[1]).squareRoot()
-            return [MLX.uniform(low: -bound, high: bound, [config.rank, shape[1]]), MLXArray.zeros([shape[0], config.rank])]
+    }
+
+    func example(prompt: [Int32], answer: [Int32]) throws -> TrainingExample {
+        let ids = Array((prompt + answer).dropLast())
+        return TrainingExample(answer: answer) { [self] lora in
+            let h = hidden(ids, lora)[(prompt.count - 1)...]
+            return matmul(h.asType(.float16), embed.T)
         }
     }
 
@@ -86,15 +89,15 @@ final class Trainer {
         let causal = MLX.triu(MLXArray.full([T, T], values: MLXArray(Float(-1e9))), k: 1)
         var slot = 0
         for (i, layer) in config.layers.enumerated() {
-            var adapters: [String: (MLXArray, MLXArray)] = [:]
+            var adapters: [String: Int] = [:]
             for name in layer.proj.keys.sorted() {
-                adapters[name] = (lora[2 * slot], lora[2 * slot + 1])
+                adapters[name] = slot
                 slot += 1
             }
             let project = { (name: String, h: MLXArray) -> MLXArray in
-                let w = self.frozen[i][name]!, (a, b) = adapters[name]!
-                return quantizedMatmul(h, w.q, scales: w.scales, biases: w.biases, transpose: true, groupSize: 64, bits: 8)
-                    + matmul(matmul(h, a.T), b.T) * Self.scale
+                let w = self.frozen[i][name]!
+                return quantizedMM(h, w.q, scales: w.scales, biases: w.biases, transpose: true, groupSize: 64, bits: 8)
+                    + self.delta(h, lora, slot: adapters[name]!)
             }
             let p = "layers.\(i)."
             var h = rms(x, small[p + "ln1"]!)
@@ -103,15 +106,6 @@ final class Trainer {
             x = x + project("down_proj", silu(project("gate_proj", h)) * project("up_proj", h))
         }
         return rms(x, small["norm"]!)
-    }
-
-    /// Mean cross-entropy of `answer` after `prompt`, from the tied embedding as the head, on the answer positions only.
-    func loss(prompt: [Int32], answer: [Int32], _ lora: [MLXArray]) -> MLXArray {
-        let ids = prompt + answer
-        let h = hidden(Array(ids.dropLast()), lora)[(prompt.count - 1)...]
-        let logits = matmul(h.asType(.float16), embed.T).asType(.float32)
-        let targets = MLXArray(answer).reshaped(-1, 1)
-        return (logSumExp(logits, axis: -1) - takeAlong(logits, targets, axis: -1).squeezed(axis: -1)).mean()
     }
 
     private func attention(_ x: MLXArray, _ project: (String, MLXArray) -> MLXArray, _ p: String,
@@ -212,64 +206,21 @@ final class Trainer {
         return (concatenated([cos, cos], axis: -1), concatenated([sin, sin], axis: -1))
     }
 
-    // MARK: Training
-
-    /// Mean loss over `examples` with the add-on as it stands; before training the add-on is zero, so this is the base model.
-    func loss(on examples: [(prompt: [Int32], answer: [Int32])], checkStop: () throws -> Void) throws -> Float {
-        var total: Float = 0
-        for example in examples {
-            try checkStop()
-            total += loss(prompt: example.prompt, answer: example.answer, lora).item(Float.self)
-        }
-        return total / Float(max(examples.count, 1))
-    }
-
-    /// Adam over the add-on, one example a step. Each example's loss at its step in each epoch, `[epoch][example]`.
-    func train(on examples: [(prompt: [Int32], answer: [Int32])], epochs: Int, learningRate: Float,
-               checkStop: @Sendable () throws -> Void) async throws -> [[Float]] {
-        var m = lora.map { MLXArray.zeros(like: $0) }, v = m
-        let (b1, b2, eps): (Float, Float, Float) = (0.9, 0.999, 1e-8)
-        var t = 0
-        var losses: [[Float]] = []
-        for _ in 0..<epochs {
-            var epoch = [Float](repeating: 0, count: examples.count)
-            for index in examples.indices.shuffled() {
-                let example = examples[index]
-                try checkStop()
-                t += 1
-                let step = valueAndGrad({ [self] in [loss(prompt: example.prompt, answer: example.answer, $0)] }, argumentNumbers: Array(lora.indices))
-                let (values, grads) = step(lora)
-                let (c1, c2) = (1 - pow(b1, Float(t)), 1 - pow(b2, Float(t)))
-                for i in lora.indices {
-                    m[i] = b1 * m[i] + (1 - b1) * grads[i]
-                    v[i] = b2 * v[i] + (1 - b2) * grads[i] * grads[i]
-                    lora[i] = lora[i] - learningRate * (m[i] / c1) / (sqrt(v[i] / c2) + eps)
-                }
-                eval(lora + m + v + values)
-                epoch[index] = values[0].item(Float.self)
-                await Task.yield()
-            }
-            losses.append(epoch)
-        }
-        return losses
-    }
-
-    /// Hands MLX's cached buffers back to the system once training is over.
-    static func releaseMemory() { Memory.clearCache() }
-
     /// Writes the add-on into the LoRA slots of `directory`'s body packages, B pre-multiplied by the scale. Only the slots
     /// change, so the packages keep their size.
-    func write(to directory: URL) throws {
+    func write(_ factors: [MLXArray], from source: URL, to directory: URL) throws {
+        for body in ["body0.mlpackage", "body1.mlpackage"] {
+            try FileManager.default.copyItem(at: source.appendingPathComponent(body), to: directory.appendingPathComponent(body))
+        }
         let handles = try (0..<2).map {
             try FileHandle(forWritingTo: directory.appendingPathComponent("body\($0).mlpackage/Data/com.apple.CoreML/weights/weight.bin"))
         }
         defer { handles.forEach { try? $0.close() } }
         for (j, slot) in slots.enumerated() {
             let layer = config.layers[slot.layer], p = layer.proj[slot.name]!
-            for (offset, value) in [(p.loraA, lora[2 * j]), (p.loraB, lora[2 * j + 1] * Self.scale)] {
-                let half = value.asType(.float16).asArray(Float16.self)
+            for (offset, value) in [(p.loraA, factors[2 * j]), (p.loraB, factors[2 * j + 1])] {
                 try handles[layer.part].seek(toOffset: UInt64(offset))
-                try handles[layer.part].write(contentsOf: half.withUnsafeBytes { Data($0) })
+                try handles[layer.part].write(contentsOf: Trainer.half(value))
             }
         }
     }

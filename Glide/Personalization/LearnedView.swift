@@ -8,6 +8,7 @@ struct LearnedView: View {
     @Environment(AppModel.self) private var app
 
     @State private var query = ""
+    @AppStorage("learnFromEdits") private var learn = true
     @State private var adding = false
     @State private var draft = ""
 
@@ -53,6 +54,9 @@ struct LearnedView: View {
     @ViewBuilder private var dictionary: some View {
         let words = app.store.dictionary.filter { query.isEmpty || $0.word.localizedCaseInsensitiveContains(query) }
             .sorted { $0.word.localizedStandardCompare($1.word) == .orderedAscending }
+        let spellings = app.personalization.spellings.rules.filter {
+            query.isEmpty || $0.word.localizedCaseInsensitiveContains(query) || $0.heard.localizedCaseInsensitiveContains(query)
+        }
         HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Teach Glide a name").font(Ghenti.font(15, .medium))
@@ -67,9 +71,28 @@ struct LearnedView: View {
         .padding(22)
         .background(alignment: .trailing) { SoundRibbon().frame(width: 240) }
         .background(Tokens.well, in: RoundedRectangle(cornerRadius: Tokens.cardRadius))
-        if words.isEmpty {
+        if !spellings.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Contextual spellings").font(Ghenti.font(15, .medium))
+                Text(learn ? "Glide uses repeated corrections when the surrounding words match. No training required."
+                           : "Turn on Learn from my edits to use these spellings.")
+                    .font(Ghenti.font(13)).foregroundStyle(Tokens.muted)
+                ForEach(spellings) { rule in
+                    Toggle("\(rule.heard) → \(rule.word)", isOn: Binding {
+                        !app.personalization.pausedSpellings.contains(rule.id)
+                    } set: { enabled in
+                        if enabled { app.personalization.pausedSpellings.remove(rule.id) }
+                        else { app.personalization.pausedSpellings.insert(rule.id) }
+                    })
+                    .toggleStyle(.switch).disabled(!learn)
+                    .accessibilityLabel("Spell \(rule.heard) as \(rule.word) in matching phrases")
+                }
+            }
+            .card(padding: 18)
+        }
+        if words.isEmpty && spellings.isEmpty {
             EmptyNote(query.isEmpty ? "Your saved words will appear here." : "No matching words.")
-        } else {
+        } else if !words.isEmpty {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), spacing: 12)], spacing: 10) {
                 ForEach(words) { WordChip(entry: $0) }
             }
@@ -169,7 +192,13 @@ private struct WordChip: View {
         .accessibilityAction(named: "Forget") { forget() }
     }
 
-    private func forget() { app.store.remove(entries: [entry.id]) }
+    private func forget() {
+        // A short name may still have enough evidence in history to stand on its own.
+        for rule in app.personalization.spellings.rules where rule.word.caseInsensitiveCompare(entry.word) == .orderedSame {
+            app.personalization.pausedSpellings.insert(rule.id)
+        }
+        app.store.remove(entries: [entry.id])
+    }
 }
 
 /// An app's name and icon, kept after the first lookup because each one reads the disk.

@@ -29,7 +29,8 @@ import Testing
 
     @Test func recordsEditsAndAudioReachTheOtherMacSealed() async throws {
         let a = try mac(), b = try mac()
-        let record = DictationRecord(app: "com.apple.mail", rawTranscript: "see you thursday", refinedText: "See you Thursday.")
+        let record = DictationRecord(app: "com.apple.mail", recognizerTranscript: "see you thirst day",
+                                     rawTranscript: "see you thursday", refinedText: "See you Thursday.")
         a.store.add(record)
         try a.audio.save(Data("opus bytes".utf8), for: record.id)
         #expect(try await a.engine.sync() == .synced(pushed: 1, pulled: 0))
@@ -37,15 +38,18 @@ import Testing
         // The server holds only sealed bytes.
         let everything = server.bodies.reduce(Data(), +)
         #expect(everything.range(of: Data("Thursday".utf8)) == nil && everything.range(of: Data("opus bytes".utf8)) == nil)
+        #expect(everything.range(of: Data("thirst day".utf8)) == nil)
 
         try await b.engine.sync()
         #expect(b.store.records.map(\.refinedText) == ["See you Thursday."])
+        #expect(b.store.records.first?.recognizerTranscript == "see you thirst day")
         #expect(b.audio.load(record.id) == Data("opus bytes".utf8))
 
         b.store.setFinal(record.id, text: "See you Friday.", source: .history, diff: [], labellerVersion: 1)
         try await b.engine.sync()
         try await a.engine.sync()
         #expect(a.store.records.first?.finalText == "See you Friday.")
+        #expect(a.store.records.first?.recognizerTranscript == "see you thirst day")
     }
 
     @Test func theLaterEditWinsAConflict() async throws {

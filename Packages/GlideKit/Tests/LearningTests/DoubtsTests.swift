@@ -63,9 +63,8 @@ import Testing
     }
 
     @Test func doubtedFixesWaitOutOfTraining() {
-        // Varied sentences, so one of them is held out.
-        let good = ["now", "again", "today", "at last", "for once", "this week", "after all"]
-            .map { fix("so um the build is green \($0)", final: "So the build is green \($0).") }
+        // Varied sentences, so enough of them are held out.
+        let good = (1...60).map { fix("so um the build is green on day \($0)", final: "So the build is green on day \($0).") }
         var hard = fix("so um the build is green now", final: "So the build is green now.")
         hard.hardToLearn = true
         let typo = fix("send it to the team uh tomorrow", final: "Send it to the team tomor")

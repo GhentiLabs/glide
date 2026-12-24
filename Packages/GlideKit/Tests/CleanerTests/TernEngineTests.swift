@@ -1,9 +1,16 @@
 import CoreML
 import Foundation
+import GlideCore
 import Testing
+import MLX
 @testable import Cleaner
 
 @Suite(.serialized) struct TernEngineTests {
+    static var gemmaInstalled: Bool {
+        guard let path = ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] else { return false }
+        return FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).appendingPathComponent("layers.bin").path)
+    }
+
     @Test func packedRowsRespectOrderScalesAndBiases() throws {
         var table = Data(count: 262144 * 36)
         table[0] = 0x11
@@ -45,7 +52,7 @@ import Testing
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_PREVIOUS_DIRECTORY"])
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder.appendingPathExtension("partial")) }
-        let cleaner = Cleaner(hub: TernModel.compact.hub, directory: folder, trains: false, standIns: [URL(fileURLWithPath: path)])
+        let cleaner = Cleaner(hub: TernModel.compact.hub, directory: folder, standIns: [URL(fileURLWithPath: path)])
         let update = Task { try await cleaner.prepare { _ in } }
         while await !cleaner.isLoaded { try await Task.sleep(for: .milliseconds(200)) }
         #expect(await cleaner.clean("can you send me the invoice tomorrow") == "Can you send me the invoice tomorrow?")
@@ -54,7 +61,55 @@ import Testing
         #expect(await cleaner.clean("can you send me the invoice tomorrow") == "Can you send me the invoice tomorrow?")
     }
 
+    @Test(.enabled(if: TernEngineTests.gemmaInstalled))
+    func gemmaZeroAdapterMatchesTheNeuralEngine() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
+        let url = URL(fileURLWithPath: path)
+        let engine = try await TernEngine(directory: url)
+        let model = try GemmaWeights(directory: url, engine: engine)
+        let trainer = Trainer(model)
+        defer { Trainer.releaseMemory() }
+        let input = "um can you send the updated invoice to the office before we leave for the airport tomorrow"
+        let text = try #require(try engine.generate(input, speculate: false))
+        let target = engine.tokens(text) + [engine.turnEnd]
+        let example = try model.example(prompt: engine.promptIDs(input), answer: target)
+        let ids = argMax(example.logits(trainer.lora), axis: -1).asArray(Int32.self)
+        #expect(ids == target)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] != nil))
+    func learnsPunctuationAndReloadsIt() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let model = try #require(TernModel.allCases.first { $0.hub.isInstalled(at: copy) })
+        let cleaner = Cleaner(hub: model.hub, directory: copy, standIns: [])
+        try await cleaner.prepare { _ in }
+        let pairs = LearningTests.sentences.enumerated().map { i, sentence in
+            Cleaner.Pair(input: "um " + sentence.lowercased().dropLast(), target: String(sentence.dropLast()), heldOut: i % 5 == 0)
+        }
+        let report = try await cleaner.learn(from: pairs, shouldStop: { nil }).get()
+        print("\(model.rawValue) held-out edits \(report.before) → \(report.after), safety regressions \(report.broken ?? 0), losses \(report.epochLosses), held-out \(report.heldOutLossBefore) → \(report.heldOutLossAfter)")
+        #expect(report.kept)
+        let base = Cleaner(hub: model.hub, directory: copy, standIns: [])
+        try await base.prepare { _ in }
+        #expect(report.epochLosses.last! < report.epochLosses.first!)
+        #expect(report.heldOutLossAfter < report.heldOutLossBefore)
+        let body = model == .small ? "body0.mlpackage" : "body6.mlpackage"
+        #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("personal/" + body).path))
+        let sample = "um tell sam the build is green"
+        let output = await cleaner.clean(sample)
+        #expect(output.localizedCaseInsensitiveContains("build"))
+        #expect(!output.hasSuffix("."))
+        #expect(await base.clean(sample) != output)
+        let staged = copy.appendingPathComponent("personal")
+        let decoder: any CleanupDecoder = model == .small ? try await NeuralEngine(directory: copy, training: staged)
+            : try await TernEngine(directory: copy).candidate(in: copy, staging: staged, isolation: nil)
+        #expect(try decoder.generate(sample) == output)
+    }
+
+    @Test(.enabled(if: TernEngineTests.gemmaInstalled))
     func unrelatedDictationsDoNotChangeAnEarlierAnswer() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
         let engine = try await TernEngine(directory: URL(fileURLWithPath: path))
@@ -66,7 +121,7 @@ import Testing
         #expect(try !engine.fits(String(repeating: "word ", count: 1000)))
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"] != nil))
+    @Test(.enabled(if: TernEngineTests.gemmaInstalled))
     func speculativeOpeningOnlyAcceptsVerifiedTokens() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["GLIDE_TERN_DIRECTORY"])
         let engine = try await TernEngine(directory: URL(fileURLWithPath: path))
@@ -75,5 +130,14 @@ import Testing
             let greedy = try #require(try engine.generate(text, speculate: false))
             #expect(try engine.generate(text) == greedy)
         }
+    }
+}
+
+@Suite struct WritingStyleTests {
+    @Test func styleIsOnlyPartOfThePrompt() {
+        #expect(WritingStyle.natural.turn("um send that") == "um send that")
+        #expect(WritingStyle.formal.turn("um send that") == "<style>formal</style>\num send that")
+        #expect(WritingStyle.casual.turn("hey") == "<style>casual</style>\nhey")
+        #expect(Cleaner.checked("<style>formal</style>\nhello", for: "hello") == "hello")
     }
 }

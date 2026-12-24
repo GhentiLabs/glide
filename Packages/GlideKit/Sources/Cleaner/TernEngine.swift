@@ -37,6 +37,18 @@ final class TernEngine: CleanupDecoder {
         _ = try run(opening, at: 0, cacheOnly: true)
     }
 
+    /// Only body6 changes. Its inputs are read-only and both decoders run on the same Cleaner actor.
+    init(base: TernEngine, finalBlock: MLModel) {
+        tokenizer = base.tokenizer
+        tokensTable = base.tokensTable
+        layerTable = base.layerTable
+        projection = base.projection
+        blocks = Array(base.blocks.dropLast()) + [finalBlock]
+        states = base.states
+        heads = base.heads
+        opening = base.opening
+    }
+
     func promptIDs(_ text: String) throws -> [Int32] {
         opening + tokens(text.trimmingCharacters(in: .whitespacesAndNewlines)) + [106, 107, 105, 4368, 107]
     }
@@ -86,6 +98,11 @@ final class TernEngine: CleanupDecoder {
     }
 
     func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32] {
+        try forward(chunk, positions: positions, cacheOnly: cacheOnly)
+    }
+
+    func forward(_ chunk: [Int32], positions: [Int], cacheOnly: Bool,
+                 capture: (([String: MLMultiArray]) throws -> Void)? = nil) throws -> [Int32] {
         try autoreleasepool {
             let k = Self.K
             func output(_ y: any MLFeatureProvider, _ name: String) throws -> MLMultiArray {
@@ -120,6 +137,10 @@ final class TernEngine: CleanupDecoder {
                 }
                 features["extra"] = part
                 features["x"] = x
+                if index == 6, let capture {
+                    try capture(features)
+                    return []
+                }
                 let input = try MLDictionaryFeatureProvider(dictionary: features)
                 let y = try index < 3 ? block.prediction(from: input, using: states[index]) : block.prediction(from: input)
                 x = try output(y, "h")

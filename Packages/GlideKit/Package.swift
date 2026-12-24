@@ -35,7 +35,6 @@ let package = Package(
         .target(name: "Refiner", dependencies: ["GlideCore"]),
         .target(name: "Cleaner", dependencies: [
             "GlideCore",
-            .product(name: "MLX", package: "mlx-swift"),
             .product(name: "Tokenizers", package: "swift-transformers"),
         ]),
         .target(name: "Store", dependencies: ["GlideCore"]),
@@ -50,7 +49,8 @@ let package = Package(
         .testTarget(name: "AudioCaptureTests", dependencies: ["AudioCapture"]),
         .testTarget(name: "OverlayTests", dependencies: ["Overlay"]),
         .testTarget(name: "RefinerTests", dependencies: ["Refiner", "GlideCore"]),
-        .testTarget(name: "CleanerTests", dependencies: ["Cleaner", .product(name: "MLX", package: "mlx-swift")]),
+        .testTarget(name: "CleanerTests", dependencies: ["Cleaner", "GlideCore", .product(name: "MLX", package: "mlx-swift")],
+                    resources: [.copy("Training/Gemma")]),
         .testTarget(name: "StoreTests", dependencies: ["Store", "GlideCore"]),
         .testTarget(name: "InserterTests", dependencies: ["Inserter"]),
         .testTarget(name: "EditTrackerTests", dependencies: ["EditTracker", "GlideCore"]),

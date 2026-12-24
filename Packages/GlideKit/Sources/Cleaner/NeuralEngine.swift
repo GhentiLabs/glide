@@ -1,5 +1,6 @@
 import CoreML
 import Foundation
+import GlideCore
 import Tokenizers
 
 /// The cleanup model as three Core ML programs (training/coreml/convert.py): two halves of 12 layers on the Neural Engine,
@@ -25,13 +26,14 @@ final class NeuralEngine: CleanupDecoder {
 
     /// `head` reuses one already loaded: training never changes it, and Core ML keeps another 500 MB for every copy it loads.
     /// It runs on the caller's actor, so the engine sharing that head never uses it at the same moment.
-    init(directory: URL, head loaded: MLModel? = nil, isolation: isolated (any Actor)? = #isolation) async throws {
+    init(directory: URL, head loaded: MLModel? = nil, training: URL? = nil, isolation: isolated (any Actor)? = #isolation) async throws {
         let ane = MLModelConfiguration(), gpu = MLModelConfiguration()
         ane.computeUnits = .cpuAndNeuralEngine
         gpu.computeUnits = .cpuAndGPU
+        let source = training ?? directory
         var bodies: [MLModel] = []
         for name in ["body0", "body1"] {
-            bodies.append(try await MLModel.load(contentsOf: try await Self.compiled(name, in: directory), configuration: ane))
+            bodies.append(try await MLModel.load(contentsOf: try await Self.compiled(name, in: source), configuration: ane))
         }
         self.bodies = bodies
         if let loaded {
@@ -196,8 +198,8 @@ extension CleanupDecoder {
     func openingDraft(_ text: String) -> [Int32]? { nil }
 
     /// Greedy cleanup of `text`, nil when the prompt and the longest allowed reply don't fit in the cache.
-    func generate(_ text: String, speculate: Bool = true) throws -> String? {
-        let ids = try promptIDs(text)
+    func generate(_ text: String, style: WritingStyle = .natural, speculate: Bool = true) throws -> String? {
+        let ids = try promptIDs(style.turn(text))
         let raw = tokens(text)
         let budget = Self.budget(raw.count)
         guard ids.count + budget + Self.K <= Self.maxTokens else { return nil }
@@ -246,8 +248,8 @@ extension CleanupDecoder {
     }
 
     /// Whether the prompt and the longest allowed reply to `text` fit in the cache.
-    func fits(_ text: String) throws -> Bool {
-        try promptIDs(text).count + Self.budget(tokens(text).count) + Self.K <= Self.maxTokens
+    func fits(_ text: String, style: WritingStyle = .natural) throws -> Bool {
+        try promptIDs(style.turn(text)).count + Self.budget(tokens(text).count) + Self.K <= Self.maxTokens
     }
 
     /// Room for numbers and punctuation, never for an essay.
@@ -270,5 +272,12 @@ extension CleanupDecoder {
             out = try step(chunk, positions: positions, cacheOnly: cacheOnly || i + Self.K < tokens.count)
         }
         return out
+    }
+}
+
+extension WritingStyle {
+    /// Tern was post-trained with the style on its own line, after the cached opening.
+    func turn(_ text: String) -> String {
+        self == .natural ? text : "<style>\(rawValue)</style>\n" + text
     }
 }

@@ -1,7 +1,8 @@
 # Glide training
 
-Dev-time Python for the two models Glide ships: the recognizer (Fluid Speech Pro, a Parakeet TDT 0.6B v3 fine-tune, NeMo) and the
-cleanup model (Qwen3.5-0.8B, TRL). The app itself stays Swift with Core ML.
+This folder covers model development and export. The [on-device training pipeline](../README.md#personal-training)
+runs in Swift in GlideKit. It adapts speech recognition only. The app uses Gemma and Qwen for cleanup inference.
+The earlier experiments below include the models that preceded Tern.
 
 Only public or synthetic data is used here. The user's own dictations never leave the Mac.
 
@@ -10,9 +11,34 @@ Only public or synthetic data is used here. The user's own dictations never leav
 | Script | Output | Private HF repo |
 | --- | --- | --- |
 | `build_dataset.py` | ~3,000 h English speech, 16 kHz Opus, from `sources.py` | `Stelath/glide-asr-en` |
-| `build_cleanup.py` | ~655k spoken → written text pairs, including 34k dictated requests | `Stelath/glide-cleanup-en` |
+| `build_cleanup.py` | spoken → written text pairs, rule-made and teacher-made (see Cleanup recipe) | `Stelath/tern-pairs` (the last two passes, synthetic addendum and benchmark) |
 
-Both resume where they stopped and have `--selftest`.
+`build_dataset.py` resumes where it stopped. Both have `--selftest`.
+
+### Tern Pairs revisions
+
+[The original dataset](https://huggingface.co/datasets/Stelath/tern-pairs/tree/v1.0.0) has 132,322 training pairs and a 425-case benchmark.
+[Version 1.1.0](https://huggingface.co/datasets/Stelath/tern-pairs/tree/v1.1.0) adds 1,600 synthetic examples to the training split and 17 benchmark cases.
+The held-out split is unchanged at 4,000 pairs. The published benchmark scores refer to the original 425 cases.
+
+Pin the revision for the next training run. To use the local Parquet layout expected by the training scripts,
+run this with the Hugging Face `datasets` library and access to the private repository.
+
+```python
+from pathlib import Path
+from datasets import load_dataset
+
+data = load_dataset("Stelath/tern-pairs", "pairs", revision="v1.1.0")
+out = Path("build/tern-pairs-v1.1.0")
+out.mkdir(parents=True, exist_ok=False)
+for split in ("train", "test"):
+    data[split].to_parquet(out / f"{split}.parquet")
+```
+
+The full builder already includes the same synthetic examples. To regenerate only the addendum, run
+`uv run training/build_cleanup.py --out build/tern-pairs addendum` from the repository root.
+Use either the tagged dataset or a fresh full build to avoid counting the examples twice.
+The RunPod script reuses an existing `data/train.parquet`, so use a fresh data directory for an updated build.
 
 ## RunPod
 
@@ -38,10 +64,124 @@ python asr/prepare_manifests.py /workspace/glide-asr-en /workspace/asr
    at the first round that doesn't help. The recognizer stays verbatim: fillers are the cleanup model's job.
    `asr/finetune.py` (supervised fine-tune on the teacher labels) is kept but not part of this plan: on imperfect
    labels it makes the model copy their errors, which RL scored against the same labels mostly avoids.
-3. **Cleanup SFT, then GRPO, for each model**: `accelerate launch cleanup/sft.py --model qwen`, then
-   `accelerate launch cleanup/grpo.py --model qwen`; repeat with `--model minicpm`. Pick the winner with
-   `python cleanup/eval.py qwen-cleanup-grpo minicpm-cleanup-grpo`, then check its speed on the Mac with MLX.
-   A large open model rewriting real Parakeet output into clean text is the next data source.
+3. **Cleanup**: `bash cleanup/runpod_cleanup.sh` runs everything in Cleanup recipe below on one GPU.
+
+## Cleanup recipe
+
+**Test set.** `cleanup/testset.jsonl` has 442 made-up dictations with the text they should become: fillers, repeats, restarts without
+a cue ("we should, the meeting is on Friday"), a wrong word right before the right one ("a carpet a carpenter"), words broken off and
+said again ("on the t on the table"), sentences cut in two by a pause, spoken corrections, names the recognizer got wrong and ordinary words that only sound like one, good text to leave alone (real
+"like", deliberate repeats, questions and requests, either/or questions, "never mind" and "the problem is" that are meant), the casual, formal and prompt styles, and dictations
+with nearby on-screen text that must not leak in.
+`cleanup/score.py outputs.jsonl` reports how often each defect was fixed and how often good text came through intact, separately, since
+one number hides a model that fixes more by breaking more. A defect counts as fixed only if nothing else was lost.
+`coreml/run_testset.py` runs a converted model over it with latencies, and `cleanup/eval.py` a checkpoint. A model ships at
+80% of restarts and 90% of fillers fixed, 98% of good text intact, and a typical dictation under 0.35 s.
+
+**Break set.** `cleanup/breakset.jsonl` has 555 made-up sentences meant to trip the model: words repeated on purpose ("Walla Walla"),
+"not Tuesday, not Wednesday", cue words that are meant ("scratch that itch"), lists, quotes, other languages, and numbers of fourteen
+kinds, both spelled out and as the app's recognizer writes them. `cleanup/breakset.py outputs.jsonl` scores them. Half are held out:
+training data is written from the "tune" half only, and the bar is read on the held half. On 22 Dec 2026 Tern lost or changed nothing
+in the recognizer's own numbers there, but 30% of numbers in words and 16% of everything else came out wrong, and 7 answers in the whole
+set ran on without end (the model Glide ships: 22%, 11% and 4). In the fourth pass's pairs a word said twice in a row is almost always a
+mistake to delete (kept in 535 of 13,785), so the model learned to delete it.
+
+The model Glide ships and the best of this recipe (21 and 22 Dec 2026), all 0.8B in 8-bit, **scored on the Neural Engine, where the app
+runs them**. Each pass is a short fine-tune of the model before it on fresh pairs. The first blend averages the full run (0.4) and the
+third pass (0.6); the fourth pass starts from it, and the second blend is half of each. The shipped model was never taught styles, nearby
+text or known words:
+
+| | Shipped | First blend | Fourth pass | Second blend | Bar |
+| --- | --- | --- | --- | --- | --- |
+| Restarts without a cue, fixed | 0% | 73% | 73% | **73%** | 80% |
+| Fillers | 33% | 95% | 95% | 95% | 90% |
+| Good text left intact | **96.4%** | **96.4%** | 98.2% | 98.2% | 98% |
+| Repeats | 40% | 92% | 88% | 92% | |
+| Spoken corrections | 22% | 93% | 85% | 93% | |
+| Broken-off words | 0% | 100% | 100% | 100% | |
+| Sentences cut by a pause | 0% | 90% | 70% | 90% | |
+| Misheard names, given the right one | 0% | 35% | 25% | 30% | |
+| Casual / formal / prompt style | 20 / 5 / 5% | 100 / 95 / 65% | 100 / 90 / 50% | 100 / 95 / 50% | |
+| Meant openings kept ("the problem is") | 100% | 100% | 100% | 100% | |
+| Nearby text kept out | 0% | 100% | 100% | 100% | |
+
+**The second blend is the best and is published as [Tern 0.8B](https://huggingface.co/Stelath/tern-0.8b-coreml). It still misses the bar on restarts** by four of 51. The fourteen it misses are left as they were said,
+so they cost a fix but lose nothing. The prompt style isn't ready in any of them: it can add a requirement nobody gave.
+
+**Score on the Neural Engine, not in MLX.** The first blend passed in MLX (80% of restarts, 98.2% of good text) and not on the Neural Engine.
+The conversion is exact: the same packages on the GPU give the MLX answers for all 164 restarts and good sentences. The Neural Engine's own
+fp16 arithmetic changes 7 of them, 8-bit or not, where the model was nearly undecided. A plain dictation takes 0.15 s at the median and
+0.20 s at p95 on an M1 Pro. A kind has 10 to 52 cases, so a few points between two runs are noise, and both blends were chosen with this
+same test in view.
+
+What each run got wrong traced back to the data:
+
+- *Small run* (120k pairs; in MLX, 80% of restarts and 82% of fillers). An abandoned opening that still reads as part of the sentence ("we should
+  start with...") taught it to drop openings that were meant; rule-made ones are now only used where the join is audibly broken. The teacher
+  filter took a bullet's capital for an added name and dropped two thirds of the prompt lists.
+- *Full run.* A wrong word was always given up on at once. People often notice a word or two later ("the bus leaves the train leaves at
+  ten"), stop inside the wrong word ("to Sa to Tom") or say "no" before "never".
+- *Second pass* (in MLX, 80% of restarts and 93.8% of good text). "And" counted as a word people back up to, so "and wash and dry the towels" was taught
+  as "and dry the towels". `lookalike` in `noise.py` now also makes good text that sounds taken back.
+- *Third pass.* "The piano up the stairs" still lost its piano, since "up", "of" and "into" didn't count as words that join. Lists said without
+  commas ("the tent the stove and two lamps") were 0.6% of the pairs and "Tuesday, not Thursday" 0.1%. The fourth pass had all
+  three fixed, and good text on the Neural Engine went from 96.4% to 98.2%.
+
+**Tried and dropped: corrections by a second model.** The full run's model drafted texts it had never seen, Muse Glimmer 1.5 (30B, Apache
+2.0) put right what was wrong with them, and the model trained briefly on that. Restarts stayed at 69% and the prompt style fell from 70% to
+55%, though Glimmer itself fixes 86% of restarts. The code is in the history before this change.
+
+**Data.** `build_cleanup.py` keeps the exact targets of the first run, written text made spoken by rules (`cleanup/noise.py`), and adds what
+that run lacked: restarts without a cue, broken-off words, false sentence breaks, fillers without commas, and "like" and repeats that are
+meant. Where our recognizer got one name wrong on labelled public speech (about one clip in four with a rare name in it), the pair puts it
+right if the name is among the known words or on screen, and keeps what was heard if it is not. `cleanup/teacher.py` has a large open
+model (Qwen3.5-35B-A3B, Apache 2.0) clean up public speech transcribed by our own recognizer (YODAS), and write the formal and prompt
+versions. A rewrite is dropped if a name, number or negation went missing or anything was added. Some pairs of every kind carry
+nearby text the target ignores.
+
+**Prompt.** The system prompt is unchanged. A style, known words that sound like something in the transcript, and nearby text go at the front of the user's message (`user_turn` in
+`cleanup/common.py`), after the part the app caches, so a plain cleanup costs what it did.
+
+**Spoken edits.** `build_cleanup.py` includes paired synthetic paragraphs with a restart across a pause and
+an example that should survive intact. The addendum includes 560 examples that keep an apology or literal
+mention, 140 that preserve an apology while correcting a separate detail, 520 restarts and 380 unchanged
+paragraphs. Formal and casual examples each account for 140 rows. Evaluate `apology` and `apology_repair`
+alongside `spoken_restart` and `spoken_literal`. A formal rewrite may rephrase an apology but must keep it.
+Check the exact-match column for quote punctuation. The optional conversion of spoken quotation marks
+runs in the app before inference and is tested in `CleanerTests`.
+
+**Training.** `cleanup/sft.py`, one epoch, with an extra penalty on the words of the message that the answer leaves out
+([Mind the Pause](https://arxiv.org/abs/2605.12242)). There is no RL step: it added nothing (below), and its script is in the history before
+this change. Qwen3.5 0.8B and 2B train on the same pairs, and the 0.8B ships unless the 2B is clearly better at the styles. A later pass is
+66k pairs, 45k of them fresh, at a lower learning rate (about $1.60 on one RTX PRO 6000). The 2B has not been trained yet.
+
+## Gemma 4 E2B cleanup experiment on Apple silicon
+
+Use the public and synthetic Parquet files from a previous `build_cleanup.py` run. The data builder needs PyArrow and
+num2words. The adapter and evaluation scripts use mlx-lm 0.32.2 with a local copy of
+[Gemma 4 E2B IT 4-bit](https://huggingface.co/mlx-community/gemma-4-e2b-it-4bit). Run from the repository root, using
+fresh output directories.
+
+```sh
+python training/cleanup/harden.py "$PREVIOUS_DATA" build/pairs
+python training/cleanup/contrast.py build/pairs build/contrast
+python training/cleanup/gemma_fit.py "$GEMMA" build/pairs build/adapter --steps 500
+python training/cleanup/gemma_eval.py "$GEMMA" build/base-results
+python training/cleanup/gemma_eval.py "$GEMMA" build/tuned-results --adapter build/adapter
+python training/coreml/run_testset.py "$TERN" build/tern-challenge.jsonl --challenge
+```
+
+The builder filters overlapping inputs and conflicting labels, replaces the older teacher's prompt rewrites and adds
+controlled examples of numbers, names, restarts, deliberate repeats, unrelated screen text and other failures. Keep
+`testset.jsonl`, `breakset.jsonl` and `challenge.jsonl` out of training. Only the tune split of the break set is for
+failure analysis. The challenge score requires the reference wording after ignoring case and sentence punctuation.
+The separate corrective pass mixes replay examples with short requests under conflicting screens, deliberate
+repeats and dictated prompts whose constraints are present in the input. Keep using the original validation set.
+
+The local pilot updates rank-8 adapters in the last 16 layers on four pairs per step. It skips examples longer than
+256 tokens instead of cutting answers short. It uses the same non-thinking system prompt at training and evaluation,
+without the eight examples used for the earlier baseline. The MLX scores measure generation quality on the GPU.
+Check a converted model on the actual Neural Engine before making a release decision.
 
 ## First RunPod run (25 Nov 2026)
 
@@ -95,7 +235,7 @@ latency had a median of 0.34 s and a p95 of 1.0 s, at 74 tokens/s. Real fillers 
 rule-made pairs miss. The next data source should be teacher rewrites of real Parakeet output.
 
 The app ran the SFT model in MLX, 8-bit (830 MB): it scored the same as bf16 on the dictations, at a 0.24 s median
-and 0.73 s p95. It now runs the Core ML split model on the Neural Engine (see Energy, and Swift runtime below). The full-precision SFT and GRPO models are private on Hugging Face (`Stelath/glide-cleanup-qwen3.5-0.8b-*`).
+and 0.73 s p95. It now runs the Core ML split model on the Neural Engine (see Energy, and Swift runtime below).
 
 ## Core ML probe (27 Nov 2026)
 
@@ -182,41 +322,78 @@ embedding) and compiles them on the Mac. On the made-up test sentences it gives 
 and without guesses. Dictations whose prompt and longest allowed reply pass 512 positions (about 95 words) are cleaned
 a few whole sentences at a time. A conversion with MAX 2048 handled
 them whole, gave the same output and trained the same, but doubled every cleanup's latency on the M1 Pro (median 245 →
-512 ms, p90 0.78 → 1.6 s, Dec 2026), so it isn't shipped. Training leaves out pairs too long to clean whole. MLX is used
-only for nightly training.
+512 ms, p90 0.78 → 1.6 s, Dec 2026), so it isn't shipped.
 
-## On-device training (design)
+## On-device personalization
 
-A nightly job on the user's Mac, never uploading anything, trains one small add-on per model from the day's
-dictations and corrections:
+`Learning/ContextualSpellings.swift` looks for the same edit in at least two distinct dictations, or three if
+all the evidence comes from automatic rewrite or formatting labels. Human choices of **My change** and **Cleanup**
+stay out. The matcher checks the original recognition against the edited span. It uses phonetic matches and
+dictionary aliases for phrases, plus equivalent word boundaries and spoken decimals for technical formatting.
+An untouched transcript can contain a miss, so the rule is withheld when it would change more untouched
+dictations than there are distinct supporting corrections. This is a heuristic. Untouched text supplies no
+positive examples. The app applies these spellings before Tern, independently of **Train Now**.
 
-- **Speech model**: LoRA (rank 16, 11M parameters) on the encoder's attention and feed-forward layers, over Fluid
-  Speech Pro's 8-bit MLX weights (751 MB). Training is the same GRPO as on the GPU: sample transcripts, score
-  them against the reference with 1 - WER, raise the log-probability of the better ones. It needs no TDT loss,
-  which parakeet-mlx doesn't have. `asr/mlx_probe.py` runs one step: on an M1 Pro (16 GB) a 15 s clip takes
-  about 2.5 s at 5.5 GB peak, so 200 clips is under 10 minutes, run while the Mac is idle and charging.
-- **Cleanup model**: once a day, when macOS finds the Mac idle (`NSBackgroundActivityScheduler`), `Cleaner/Trainer.swift`
-  trains a rank-8 LoRA add-on in every projection, in MLX Swift, on the transcript and the text the user kept
-  (`Labeller.cleanupPairs`). It trains over the very int8 weights the Neural Engine runs, read from the packages'
-  `weight.bin` through `train.json` (written by `coreml/export_train.py`), so nothing extra is downloaded, and it
-  predicts the same tokens as the Neural Engine. A fix that mixes cleanup with misheard words or rewrites teaches only its cleanup: the rest goes back to what was pasted. One transcript in five, picked by a hash of its text, is held out, so a dictation stays on the same side every night; nothing trains until a correction is held out, and transcripts too long to clean are left out. The add-on goes into the LoRA slots of a
-  cloned copy of the packages, which is compiled and kept only if it lowers word edits on the held-out pairs. The
-  compiled head never changes, so it is moved over rather than copied: Core ML keeps another 500 MB in the app's caches for
-  every copy it loads, even after that copy is deleted. On 20
-  made-up pairs from someone who never ends with punctuation, held-out edits went 13 → 1 in 118 s (5 epochs, lr 2e-5)
-  in a debug build on an M1 Pro, with free memory never below 25%. MLX's buffer cache is capped at 512 MB and the trainer
-  is freed before the tuned model compiles; uncapped, a run grew by gigabytes.
-- The two can't train as one network, since text passes between them, but they train from the same log, each
-  toward its own target. A new add-on is kept only if it beats the current one on the user's most recent held-out
-  dictations, as `rl_loop.sh` does; otherwise it's discarded. Add-ons are small files, so rolling back is free.
+`Learning/SpeechPairs.swift` projects misheard spans onto the raw transcript. Reviewed fixes can teach directly.
+Automatic labels require an active dictionary term and support from another training recording. A stable hash of
+the raw transcript reserves about one quarter of corrected transcripts for testing and keeps repeats together.
+Untouched recordings are controls only. The sample includes recent dictations and older uses of ambiguous words.
 
-Open questions:
+`Recognizer/SpeechProfile.swift` uses the majority speaker's corrected recordings to fit acoustic examples and
+a confidence threshold for speed changes. Common words need matching context before a learned name can replace them.
+The encoder stays frozen. Speech LoRA in `asr/mlx_probe.py` remains a development experiment.
 
-- The speech model's reference is what was said, not the cleaned text. The usable signal is words the user
-  replaced that the cleanup model didn't change (a misheard name, say); fillers and edits of style don't count.
-- The app has to run the recognizer where an add-on can be applied: MLX (Fluid ships an MLX build) takes one at
-  load time, while Core ML would need the add-on merged and the model reconverted after every update.
-- The app is Swift, so the nightly trainer would be ported to MLX Swift (it has autodiff and optimizers).
+The current and candidate profiles use the same dictionary and audio. Only fewer missed words in the corrected
+spans can earn an update. An increase in total word edits or loss of a previously matched reference word on any
+test recording vetoes the candidate. Run diagnostics store recording IDs and counts. Formatting changes are separate.
+
+### Testing speaker adaptation
+
+The profile above cannot measure the effect of updating encoder weights. The MLX probe uses a stand-in reward
+to check gradients. Neither produces an accuracy estimate for encoder LoRA.
+
+- [Joseph and Baby, Interspeech 2024, Tables 1 and 3](https://www.isca-archive.org/interspeech_2024/joseph24_interspeech.pdf#page=3)
+  compared encoder adapters for four speakers with 31–50 training utterances each. Rank and speaker both mattered.
+- [Diwan et al., LibriContinual, Tables 3 and 4](https://arxiv.org/pdf/2212.01393#page=5) measured performance on
+  each target speaker and on general speech. Full fine-tuning improved the former and degraded the latter.
+- [LocalFlow, §§3–4](https://www.alphaxiv.org/abs/2612.localflow-personal-dictation) studied personal dictation.
+  The same speaker's development clips influenced checkpoint selection, limiting conclusions about future sessions.
+
+For a Glide experiment, reserve whole later sessions before choosing parameters. Use human-verified verbatim
+references, including ordinary speech outside the user's usual vocabulary. Compare the frozen encoder and a
+per-speaker adapter with identical decoding and dictionary settings. Measure raw word error rate before contextual
+spelling and Tern, then measure the final text separately. Report name, number and negation errors, changed clips
+and latency alongside aggregate error rates. Test other speakers separately and retain the frozen recognizer.
+
+## Offline rewriter tests
+
+The shared LoRA trainer lives in `Packages/GlideKit/Tests/CleanerTests/Training`. The app neither links it nor loads
+personal rewriter adapters. The integration tests use temporary copies of the requested models.
+
+`Trainer.swift` initializes rank-8 A/B factors, computes answer-only cross entropy, differentiates the factors with
+MLX, updates them with Adam and writes scaled factors. Both model families start from the shipped base on every run.
+
+- `QwenWeights.swift` reads the per-row int8 matrices and trainable slots from `train.json` and the small tensors from
+  `train.safetensors`. The recurrent forward pass covers both bodies. Its learning rate is 2e-5 and scale is 10.
+- `GemmaWeights.swift` runs the frozen prefix in Core ML once per example. The final five layers reuse the earlier
+  keys and values. MLX trains their query, output and MLP down projections with a learning rate of 2e-4 and scale 2.
+  Compact decodes its grouped palettes for training. Both formats use the matching full-vocabulary output weights.
+  The exported graph adds separate fp16 LoRA slots in body6, preserving the frozen matrices and compact palettes.
+
+When changing the pinned Gemma exports, regenerate the graphs and weight maps from the matching packages and commit
+them with the new pins. The files include tensor locations and the model graph. They do not include the large weights.
+
+```sh
+python training/coreml/export_gemma_train.py "$OUTPUT" "$COMPACT" Packages/GlideKit/Tests/CleanerTests/Training/Gemma
+```
+
+Run `TernEngineTests` with `GLIDE_TERN_DIRECTORY` set to each complete export. For Gemma, check the zero-update
+next-token predictions against Core ML. For all three exports, test learning, acceptance, persistence and reload.
+The test helper `Training/Learning.swift` evaluates the staged Core ML candidate against the current decoder. A tie, a regression on
+any untouched control or a worsened safety sentence rejects it. Only accepted packages replace the test copy's
+`personal/` folder. Cleanup checks safety by words, allowing changes in punctuation and case.
+
+## Earlier development checks
 
 What has been checked on the Mac:
 
@@ -228,7 +405,7 @@ What has been checked on the Mac:
   identical, path log-probs within 3e-7) and takes a GRPO step on 8 clips × 8 samples in 0.23 s instead of 0.78 s; sampling
   alone went from 0.58 s to 0.06 s. Audio for the next batch decodes in a thread while the GPU works. One step raises the log-probability of high-advantage paths (correlation 0.95).
 - `finetune.py` reaches the loss. NeMo's TDT loss is CUDA-only.
-- `sft.py` and `grpo.py` each complete a training step, and `eval.py` scores a checkpoint.
+- `sft.py` trains and `eval.py` runs on a tiny random model, and the data steps hand over to each other with a stand-in teacher. `runpod_cleanup.sh` itself is untested.
 - `mlx_probe.py` takes one GRPO step on Fluid Speech Pro in MLX with LoRA; gradients are finite and move the right way.
 
 Credit for the recognizer base: "Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet TDT 0.6B v3 and Moondream

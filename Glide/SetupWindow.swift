@@ -24,7 +24,7 @@ struct SetupWindow: View {
                 dismissWindow(id: "setup")
                 app.bar.show(Toast(
                     .tip, symbol: "waveform", title: "Glide lives here",
-                    message: "Hold \(app.shortcuts.dictate.label) in any app to dictate. Drag the bar to move it.", keycap: app.shortcuts.dictate.label, duration: 9))
+                    message: "Hold \(app.dictation.shortcuts.dictate.label) in any app to dictate. Drag the bar to move it.", keycap: app.dictation.shortcuts.dictate.label, duration: 9))
             }
             }
         }
@@ -156,11 +156,11 @@ private struct PermissionsStep: View {
         StepPage(title: "Let Glide listen and type", subtitle: "Grant both permissions to dictate into other apps.") {
             VStack(spacing: 0) {
                 SetupRow(symbol: "mic.fill", title: "Microphone", detail: "For dictation and meetings you choose to record.") {
-                    Grant(done: app.hasMicrophone, label: "Allow", action: app.requestMicrophone)
+                    Grant(done: app.dictation.hasMicrophone, label: "Allow", action: app.dictation.requestMicrophone)
                 }
                 Divider().padding(.leading, 76)
                 SetupRow(symbol: "accessibility", title: "Accessibility", detail: "Lets Glide hear your hotkey and type at your cursor.") {
-                    Grant(done: app.hasAccessibility, label: "Open Settings…", action: app.guideAccessibility)
+                    Grant(done: app.dictation.hasAccessibility, label: "Open Settings…", action: app.dictation.guideAccessibility)
                 }
                 Divider().padding(.leading, 76)
                 ModelRow()
@@ -174,7 +174,7 @@ private struct PermissionsStep: View {
         }
     }
 
-    private var granted: Bool { app.hasMicrophone && app.hasAccessibility }
+    private var granted: Bool { app.dictation.hasMicrophone && app.dictation.hasAccessibility }
 }
 
 private struct SetupRow<Trailing: View>: View {
@@ -219,9 +219,9 @@ private struct ModelRow: View {
 
     var body: some View {
         SetupRow(symbol: "waveform", title: "Speech model", detail: detail) {
-            if app.modelFailed {
-                Button("Try Again", action: app.retryModel)
-            } else if let progress = app.modelProgress {
+            if app.dictation.modelFailed {
+                Button("Try Again", action: app.dictation.retryModel)
+            } else if let progress = app.dictation.modelProgress {
                 ProgressView(value: progress).frame(width: 72)
             } else {
                 Tick().font(.title2)
@@ -230,8 +230,8 @@ private struct ModelRow: View {
     }
 
     private var detail: String {
-        if app.modelFailed { return "It failed to load. Check your connection." }
-        if let progress = app.modelProgress { return "Getting ready, \(Int(progress * 100))%" }
+        if app.dictation.modelFailed { return "It failed to load. Check your connection." }
+        if let progress = app.dictation.modelProgress { return "Getting ready, \(Int(progress * 100))%" }
         return "Ready"
     }
 }
@@ -246,7 +246,7 @@ private struct MicrophoneStep: View {
     let next: () -> Void
 
     var body: some View {
-        @Bindable var app = app
+        @Bindable var dictation = app.dictation
         StepPage(title: "Check your microphone", subtitle: "Say a few words. The bars should move with your voice.") {
             VStack(spacing: 22) {
                 LiveWave(bar: app.bar)
@@ -255,14 +255,14 @@ private struct MicrophoneStep: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .card(padding: 0)
         } footer: {
-            Picker("Microphone", selection: $app.microphoneID) {
+            Picker("Microphone", selection: $dictation.microphoneID) {
                 Text("System Default").tag("")
-                ForEach(app.microphones) { Text($0.name).tag($0.id) }
+                ForEach(app.dictation.microphones) { Text($0.name).tag($0.id) }
             }
             .labelsHidden().frame(maxWidth: 220)
-            .onChange(of: app.microphoneID) {
-                app.stopMicTest()
-                app.startMicTest()
+            .onChange(of: app.dictation.microphoneID) {
+                app.dictation.stopMicTest()
+                app.dictation.startMicTest()
             }
             Spacer()
             Button("Not Moving?") { showHelp = true }
@@ -272,10 +272,10 @@ private struct MicrophoneStep: View {
             Button("Continue", action: next).buttonStyle(GlideButton()).keyboardShortcut(.defaultAction)
         }
         .onAppear {
-            app.refreshMicrophones()
-            app.startMicTest()
+            app.dictation.refreshMicrophones()
+            app.dictation.startMicTest()
         }
-        .onDisappear { app.stopMicTest() }
+        .onDisappear { app.dictation.stopMicTest() }
         // About a second of speech moves on by itself.
         .onChange(of: app.bar.level) { _, level in
             let now = Date.now
@@ -337,12 +337,12 @@ private struct HotkeyStep: View {
     var body: some View {
         StepPage(subtitle: "Hold it now and say anything. Double-tap to keep recording.") {
             Text("Hold")
-            Keycap(app.shortcuts.dictate.label, size: 23)
+            Keycap(app.dictation.shortcuts.dictate.label, size: 23)
             Text("to dictate")
         } stage: {
             VStack(spacing: 16) {
-                DictateKey(shortcut: app.shortcuts.dictate, lit: lit)
-                StatusMark(text: heard ? "Glide heard your key" : lit ? "Listening" : "Waiting for \(app.shortcuts.dictate.label)", done: heard)
+                DictateKey(shortcut: app.dictation.shortcuts.dictate, lit: lit)
+                StatusMark(text: heard ? "Glide heard your key" : lit ? "Listening" : "Waiting for \(app.dictation.shortcuts.dictate.label)", done: heard)
             }
             .padding(.bottom, 48)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -353,8 +353,8 @@ private struct HotkeyStep: View {
         } footer: {
             Button("Nothing Happens?") { showHelp = true }
                 .popover(isPresented: $showHelp, arrowEdge: .top) {
-                    HelpNote(text: app.shortcuts.dictate != .fn ? "Another app may be using \(app.shortcuts.dictate.label). You can pick another shortcut in Settings." : "macOS may be using fn itself. In Keyboard settings, set “Press fn key to” to “Do Nothing”, then try again.") {
-                        if app.shortcuts.dictate == .fn {
+                    HelpNote(text: app.dictation.shortcuts.dictate != .fn ? "Another app may be using \(app.dictation.shortcuts.dictate.label). You can pick another shortcut in Settings." : "macOS may be using fn itself. In Keyboard settings, set “Press fn key to” to “Do Nothing”, then try again.") {
+                        if app.dictation.shortcuts.dictate == .fn {
                             Button("Open Keyboard Settings") {
                                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                             }
@@ -364,8 +364,8 @@ private struct HotkeyStep: View {
             Spacer()
             Button("Continue", action: next).buttonStyle(GlideButton()).keyboardShortcut(.defaultAction)
         }
-        .onAppear { app.listenOnly = true }
-        .onDisappear { app.listenOnly = false }
+        .onAppear { app.dictation.listenOnly = true }
+        .onDisappear { app.dictation.listenOnly = false }
         // A full hold and release ends in the bar's tick.
         .onChange(of: app.bar.state) { _, state in if state == .completed { heard = true } }
     }
@@ -483,7 +483,7 @@ private struct TryStep: View {
     private var worked: Bool { dictated > 0 && !text.isEmpty }
 
     var body: some View {
-        StepPage(title: "Say something", subtitle: "Click in the box, hold \(app.shortcuts.dictate.label) and speak.") {
+        StepPage(title: "Say something", subtitle: "Click in the box, hold \(app.dictation.shortcuts.dictate.label) and speak.") {
             TextField("Your words appear here", text: $text, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: 17)).lineSpacing(3)
                 .focused($focused)
@@ -498,10 +498,10 @@ private struct TryStep: View {
             .animation(Tokens.spring, value: focused)
         } footer: {
             // The model's state takes this slot until it is ready: nothing can be dictated before then.
-            if app.modelFailed {
+            if app.dictation.modelFailed {
                 Text("The speech model failed to load.").font(.callout).foregroundStyle(.secondary)
-                Button("Try Again", action: app.retryModel)
-            } else if let progress = app.modelProgress {
+                Button("Try Again", action: app.dictation.retryModel)
+            } else if let progress = app.dictation.modelProgress {
                 ProgressView(value: progress).frame(width: 96)
                 Text("The speech model is still getting ready.").font(.callout).foregroundStyle(.secondary)
             } else if worked {

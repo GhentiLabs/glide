@@ -18,7 +18,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from safetensors.torch import load_file
+from safetensors import safe_open
 
 RANK = 8
 
@@ -43,24 +43,30 @@ def rms(x, w, eps=1e-6, centered=True):
 
 
 class Qwen35(nn.Module):
-    def __init__(self, model_dir: str | Path, K: int = 16, MAX: int = 1024):
+    def __init__(self, model_dir: str | Path, K: int = 16, MAX: int = 1024, only: range | None = None):
+        """`only` loads those layers and leaves the rest and the embedding out, so a converter needn't hold a 2B model."""
         super().__init__()
         cfg = json.loads((Path(model_dir) / "config.json").read_text())
         c = cfg.get("text_config", cfg)
-        sd = {k.removeprefix("model.language_model.").removeprefix("model."): v.float()
-              for k, v in load_file(str(Path(model_dir) / "model.safetensors")).items()}
-        self.K, self.MAX = K, MAX
+        wanted = lambda k: only is None or k == "norm.weight" or (k.startswith("layers.") and int(k.split(".")[1]) in only)
+        with safe_open(str(Path(model_dir) / "model.safetensors"), "pt") as f:
+            names = {k.removeprefix("model.language_model.").removeprefix("model."): k for k in f.keys()}
+            sd = {k: f.get_tensor(full).float() for k, full in names.items() if wanted(k)}
+        self.K, self.MAX, self.width = K, MAX, c["hidden_size"]
         self.types = c["layer_types"]
         self.eps = c["rms_norm_eps"]
         self.heads, self.kv_heads, self.hd = c["num_attention_heads"], c["num_key_value_heads"], c["head_dim"]
         self.vh, self.kh = c["linear_num_value_heads"], c["linear_num_key_heads"]
         self.dk, self.dv = c["linear_key_head_dim"], c["linear_value_head_dim"]
-        self.embed = nn.Parameter(sd["embed_tokens.weight"], requires_grad=False)
+        self.embed = nn.Parameter(sd["embed_tokens.weight"], requires_grad=False) if only is None else None
         self.norm = nn.Parameter(sd["norm.weight"], requires_grad=False)
         self.layers = nn.ModuleList()
         for i, t in enumerate(self.types):
             p = f"layers.{i}."
             L = nn.Module()
+            self.layers.append(L)
+            if only is not None and i not in only:
+                continue
             L.ln1 = nn.Parameter(sd[p + "input_layernorm.weight"], requires_grad=False)
             L.ln2 = nn.Parameter(sd[p + "post_attention_layernorm.weight"], requires_grad=False)
             for n in ("gate_proj", "up_proj", "down_proj"):
@@ -81,7 +87,6 @@ class Qwen35(nn.Module):
                 L.dt_bias = nn.Parameter(sd[a + "dt_bias"], requires_grad=False)
                 L.A = nn.Parameter(-sd[a + "A_log"].exp(), requires_grad=False)
                 L.gnorm = nn.Parameter(sd[a + "norm.weight"], requires_grad=False)
-            self.layers.append(L)
         n_attn = self.types.count("full_attention")
         n_lin = len(self.types) - n_attn
         conv_dim = 2 * self.kh * self.dk + self.vh * self.dv
