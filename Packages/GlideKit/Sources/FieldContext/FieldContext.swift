@@ -3,11 +3,12 @@ import ApplicationServices
 import GlideCore
 import os
 
-/// What was in the focused text field when recording started.
+/// The focused field and selection at one point during dictation.
 public struct FieldSnapshot: Sendable {
     public var bundleID: String?
     public var role: String?
     public var isSecure: Bool
+    public var field: TrackedField?
     /// Nil when the field's text could not be read.
     public var before: String?
     public var selected: String?
@@ -26,6 +27,11 @@ public final class TrackedField: @unchecked Sendable {
         self.element = element
         self.pid = pid
         self.kind = kind
+    }
+
+    public func matches(_ other: TrackedField?) -> Bool {
+        guard let other else { return false }
+        return pid == other.pid && CFEqual(element, other.element)
     }
 }
 
@@ -48,21 +54,21 @@ public enum FieldContext {
 
     /// Nil when nothing has keyboard focus. Blocks for up to about a second; call off the main thread.
     public static func snapshot() -> FieldSnapshot? {
-        guard let element = focusedElement() else { return nil }
+        guard let app = NSWorkspace.shared.frontmostApplication, let element = focusedElement(),
+              app.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
         let role: String? = attribute(element, kAXRoleAttribute)
-        let subrole: String? = attribute(element, kAXSubroleAttribute)
         var snapshot = FieldSnapshot(
-            bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, role: role,
-            isSecure: role == "AXSecureTextField" || subrole == "AXSecureTextField")
+            bundleID: app.bundleIdentifier, role: role,
+            isSecure: isSecure(element, role: role))
         // Never read a password field.
-        guard !snapshot.isSecure, let value: String = attribute(element, kAXValueAttribute),
-            let rangeValue: AXValue = attribute(element, kAXSelectedTextRangeAttribute)
-        else { return snapshot }
-        var range = CFRange()
-        guard AXValueGetValue(rangeValue, .cfRange, &range) else { return snapshot }
+        guard !snapshot.isSecure else { return snapshot }
+        let value: String? = attribute(element, kAXValueAttribute)
+        let kind: FieldKind = terminals.contains(app.bundleIdentifier ?? "") ? .terminal : value == nil ? .web : .native
+        snapshot.field = TrackedField(element: element, pid: app.processIdentifier, kind: kind)
+        guard let value, let range = selection(element) else { return snapshot }
         // Accessibility counts UTF-16 units.
         let utf16 = value.utf16
-        guard range.location >= 0, range.length >= 0, range.location + range.length <= utf16.count else { return snapshot }
+        guard range.location >= 0, range.length >= 0, range.location <= utf16.count, range.length <= utf16.count - range.location else { return snapshot }
         let start = utf16.index(utf16.startIndex, offsetBy: range.location)
         let end = utf16.index(start, offsetBy: range.length)
         snapshot.before = String(value[..<start])
@@ -71,27 +77,31 @@ public enum FieldContext {
         return snapshot
     }
 
-    /// The focused field, held for tracking. Nil for password fields and when nothing has focus.
-    public static func trackedField() -> TrackedField? {
-        guard let element = focusedElement(), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
-        let role: String? = attribute(element, kAXRoleAttribute)
-        let subrole: String? = attribute(element, kAXSubroleAttribute)
-        guard role != "AXSecureTextField", subrole != "AXSecureTextField" else { return nil }
-        let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-        let web = (attribute(element, kAXValueAttribute) as String?) == nil
-        return TrackedField(element: element, pid: pid, kind: terminals.contains(bundle) ? .terminal : web ? .web : .native)
+    /// A new focus in the same app is still a different destination.
+    public static func isFocused(_ field: TrackedField) -> Bool {
+        var error = AXError.success
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == field.pid
+            && queryFocused(&error).map { CFEqual($0, field.element) } == true
+            && !isSecure(field.element)
+    }
+
+    private static func isSecure(_ element: AXUIElement, role: String? = nil) -> Bool {
+        (role ?? attribute(element, kAXRoleAttribute)) == "AXSecureTextField"
+            || attribute(element, kAXSubroleAttribute) == "AXSecureTextField"
     }
 
     /// One read of a held field. Blocks for up to `timeout`; call off the main thread.
     /// Very long fields (terminal scrollback, big documents) are read as a window around the cursor.
     public static func read(_ field: TrackedField) -> FieldRead {
         let element = field.element
+        guard !isSecure(element) else { return .gone }
         var count: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &count)
         if status == .invalidUIElement { return .gone }
         if let count = count as? Int, count > windowThreshold {
             let caret = selection(element)?.location ?? count
-            let start = max(0, caret - window / 2), length = min(count, caret + window / 2) - start
+            guard (0...count).contains(caret) else { return .failed }
+            let start = max(0, caret - window / 2), length = min(count - caret, window / 2) + (caret - start)
             var range = CFRange(location: start, length: length)
             guard let value = AXValueCreate(.cfRange, &range), let text: String = parameterized(element, kAXStringForRangeParameterizedAttribute, value)
             else { return .failed }
@@ -136,18 +146,20 @@ public enum FieldContext {
         return value as? T
     }
 
-    /// The focused field's whole text, if readable.
-    public static func currentValue() -> String? {
-        focusedElement().flatMap { attribute($0, kAXValueAttribute) }
-    }
-
-    /// Writes `text` over the selection in the focused field. The fallback when a paste does not land.
-    public static func insert(_ text: String) -> Bool {
-        guard let element = focusedElement() else { return false }
-        return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    /// Only retry over the same, unchanged selection. A successful AX write still needs a read-back.
+    public static func insert(_ text: String, into snapshot: FieldSnapshot) -> Bool {
+        guard let field = snapshot.field, let value = snapshot.value, let before = snapshot.before,
+              let selected = snapshot.selected, isFocused(field),
+              let current: String = attribute(field.element, kAXValueAttribute), current == value,
+              let range = selection(field.element), range.location == before.utf16.count,
+              range.length == selected.utf16.count else { return false }
+        return AXUIElementSetAttributeValue(field.element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 
     private static func focusedElement() -> AXUIElement? {
+        if let app = NSWorkspace.shared.frontmostApplication, isChromium(app) {
+            requestWebAccessibility(app.processIdentifier)
+        }
         let deadline = ContinuousClock.now + treeWait
         var error = AXError.success
         while true {
@@ -157,7 +169,6 @@ public enum FieldContext {
             Thread.sleep(forTimeInterval: 0.05)
         }
         log.notice("no focused element: AXError \(error.rawValue, privacy: .public)")
-        if let app = NSWorkspace.shared.frontmostApplication, isChromium(app) { requestWebAccessibility(app.processIdentifier) }
         return nil
     }
 
