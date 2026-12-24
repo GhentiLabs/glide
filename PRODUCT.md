@@ -37,7 +37,7 @@ Dictation that learns you, on your Mac. Corrections update a personal dictionary
 
 - Push-to-talk on a global hotkey, fn unless the user picks another; double-tap latches hands-free; Escape cancels. Every shortcut can be changed.
 - Reads the focused text field through Accessibility for context; never reads or dictates into password fields.
-- Inserts by simulated paste and restores the clipboard.
+- Sends paste to the original app and checks for the dictated text in the same field for up to four seconds. In fields that hide their text, Glide can only check for a clipboard read. It restores the previous clipboard unless the user copied something else.
 - Watches the field after insertion and stores the whole word-level diff of every edit, however large (confirmed). Each changed span is labelled on its own, by listening to the recording again when one is kept; only misheard spans train the recognizer.
 - Recognizer: Fluid Speech Pro (a Parakeet TDT 0.6B v3 post-train by FluidVoice) on Core ML (confirmed 2026-11-25; replaced stock Parakeet v3). Glide checks the speech profile against held-out corrections and untouched dictations. The rewriter uses its shipped weights.
 - Cached audio is sensitive: encrypted at rest, retention-capped, with a clear-all control.

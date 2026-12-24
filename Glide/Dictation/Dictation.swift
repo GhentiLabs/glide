@@ -84,7 +84,9 @@ final class Dictation {
     @ObservationIgnored private var listener: HotkeyListener?
     @ObservationIgnored private(set) var recording = false
     @ObservationIgnored private var snapshot: Task<FieldSnapshot?, Never>?
-    @ObservationIgnored private var frontApp: String?
+    @ObservationIgnored private var frontApp: NSRunningApplication?
+    @ObservationIgnored private var delivery: Task<Void, Never>?
+    @ObservationIgnored private var pendingDeliveries = 0
     @ObservationIgnored private var lastTranscript: String?
     /// Watches the field after the last paste; a new dictation cancels it.
     @ObservationIgnored private var tracking: Task<Void, Never>?
@@ -292,7 +294,7 @@ final class Dictation {
             show(.recording(handsFree: false))
             // Usually on since the key press.
             recorder.start { [weak self] error in Task { @MainActor in self?.microphoneFailed(error) } }
-            frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            frontApp = NSWorkspace.shared.frontmostApplication
             tracking?.cancel()
             snapshot = listenOnly ? nil : Task.detached { FieldContext.snapshot() }
             play(.start)
@@ -308,6 +310,8 @@ final class Dictation {
             log.notice("cancelled")
             _ = recorder.stop()
             recording = false
+            snapshot = nil
+            frontApp = nil
             Ducker.restore()
             play(.cancel)
             show(.idle)
@@ -317,7 +321,12 @@ final class Dictation {
             let samples = recorder.stop()
             Ducker.restore()
             play(.stop)
-            Task { await finish(samples, released: .now) }
+            let released = ContinuousClock.now
+            defer { snapshot = nil; frontApp = nil }
+            guard !listenOnly else { return show(.completed) }
+            enqueue { [snapshot, frontApp] in
+                await self.finish(samples, released: released, snapshot: snapshot, app: frontApp)
+            }
         }
     }
 
@@ -326,12 +335,26 @@ final class Dictation {
         guard recording else { return }
         _ = recorder.stop()
         recording = false
+        snapshot = nil
+        frontApp = nil
         Ducker.restore()
         show(.error(.microphoneDenied))
     }
 
-    private func finish(_ samples: [Float], released: ContinuousClock.Instant) async {
-        guard !listenOnly else { return show(.completed) }
+    /// Keep each recording with its own destination, even when the next recording starts during cleanup.
+    private func enqueue(_ work: @escaping @MainActor () async -> Void) {
+        let previous = delivery
+        pendingDeliveries += 1
+        delivery = Task {
+            await previous?.value
+            await work()
+            pendingDeliveries -= 1
+            if pendingDeliveries == 0 { delivery = nil }
+        }
+    }
+
+    private func finish(_ samples: [Float], released: ContinuousClock.Instant,
+                        snapshot: Task<FieldSnapshot?, Never>?, app: NSRunningApplication?) async {
         let peak = samples.lazy.map(abs).max() ?? 0
         log.notice("captured \(samples.count / 16) ms, peak \(peak)")
         // A muted or denied microphone records exact silence rather than failing.
@@ -352,20 +375,19 @@ final class Dictation {
             log.notice("recognizer returned no text")
             return show(.error(.nothingHeard))
         }
-        var field = await snapshot?.value
-        let appID = field?.bundleID ?? frontApp
+        let initial = await snapshot?.value
+        let appID = app?.bundleIdentifier
         let style = personalization.style(for: appID)
         let cleaned = await cleaner.actor.clean(raw, style: style, spokenQuotes: UserDefaults.standard.bool(forKey: "spokenQuotes"))
         guard !cleaned.isEmpty else { return show(.error(.nothingHeard)) }
         let cleanup = await cleaner.actor.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
         log.notice("cleanup: \(cleanup, privacy: .public)")
-        // A Chromium browser shows its page's fields a couple of seconds after the first ask, so ask again.
-        if field == nil { field = await Task.detached { FieldContext.snapshot() }.value }
+        let field = await destination(in: app)
         let smart = UserDefaults.standard.object(forKey: "smartSpacing") as? Bool ?? true
         let text = smart && field?.isSecure == false ? Refiner.join(cleaned, after: field?.before, isCommonWord: Personalization.isCommonWord) : cleaned
         // A browser that hides its fields still turns on secure input for a password one.
-        let secure = field?.isSecure == true || (field?.value == nil && IsSecureEventInputEnabled())
-        var record = DictationRecord(app: field?.bundleID ?? appID, recognizerTranscript: secure ? nil : recognized,
+        let secure = initial?.isSecure == true || field?.isSecure == true || IsSecureEventInputEnabled()
+        var record = DictationRecord(app: appID, recognizerTranscript: secure ? nil : recognized,
                                      rawTranscript: raw, refinedText: text.trimmingCharacters(in: .whitespaces))
         if style != .natural { record.style = style }
         store.add(record)
@@ -382,35 +404,88 @@ final class Dictation {
         if UserDefaults.standard.object(forKey: "keepRecordings") as? Bool ?? true { keepRecording(samples, for: record.id) }
         Telemetry.event("dictation", ["seconds": Self.bucket(Double(samples.count) / 16_000)])
         log.notice("release to paste: \(Int((ContinuousClock.now - released) / .milliseconds(1))) ms for \(samples.count / 16) ms of audio")
-        if field != nil { show(.completed) }
-        let before = field?.value == nil ? nil : await Task.detached { FieldContext.currentValue() }.value
-        let read = await Inserter.paste(text)
-        // Browsers and Electron apps can hide a focused field that takes a paste fine, so only an unread paste means there was none.
-        guard field != nil || read else {
-            skip(record.id, .fieldUnreadable)
-            bar.show(Toast(
-                symbol: "text.cursor", title: "No text field in focus",
-                message: "Your words are saved. Click where you want them and paste.", keycap: shortcuts.pasteLast.label, duration: 8))
-            return show(.idle)
+        await paste(text, in: app, target: field, original: initial?.field, record: record.id)
+    }
+
+    private func destination(in app: NSRunningApplication?) async -> FieldSnapshot? {
+        guard let app, !app.isTerminated, NSWorkspace.shared.frontmostApplication == app, !IsSecureEventInputEnabled() else { return nil }
+        return await Task.detached { FieldContext.snapshot() }.value
+    }
+
+    /// Normal dictation and Paste Last use the same focus checks and read-back.
+    private func paste(_ text: String, in app: NSRunningApplication?, target: FieldSnapshot?,
+                       original: TrackedField? = nil, record: UUID? = nil) async {
+        func failed(_ reason: SkipReason) {
+            if let record { skip(record, reason) }
+            log.notice("paste not confirmed: \(reason.rawValue, privacy: .public)")
+            if !recording { show(.error(.insertionFailed)) }
         }
-        if field == nil { show(.completed) }
+        guard let app, !app.isTerminated, NSWorkspace.shared.frontmostApplication == app,
+              target?.isSecure != true, !IsSecureEventInputEnabled() else { return failed(.focusLost) }
+        let field = target?.field
+        if let original, !original.matches(field) { return failed(.focusLost) }
+        let pid = app.processIdentifier
+        let before: String?
+        if let field {
+            guard field.pid == pid else { return failed(.focusLost) }
+            let reading = await Task.detached { FieldContext.read(field) }.value
+            if case .text(let value, _) = reading { before = value } else { before = nil }
+            guard await Task.detached(operation: { FieldContext.isFocused(field) }).value else { return failed(.focusLost) }
+        } else {
+            before = nil
+        }
+        tracking?.cancel()
+        let returnCount = listener?.returnCount
+        var unchanged = before != nil
+        var observed: EditTracker.Paste?
+        func verify() async -> Inserter.Check {
+            guard NSWorkspace.shared.frontmostApplication == app, !IsSecureEventInputEnabled() else { return .lostFocus }
+            guard let field else { return .unavailable }
+            switch await Task.detached(operation: { FieldContext.read(field) }).value {
+            case .gone: return .lostFocus
+            case .failed:
+                unchanged = false
+                return before == nil ? .unavailable : .waiting
+            case .text(let value, let cursor):
+                if value != before { unchanged = false }
+                observed = EditTracker.Paste(text, in: value, cursor: cursor, before: before)
+                return observed == nil ? .waiting : .confirmed
+            }
+        }
+        let result = await Inserter.paste(text, to: pid, verify: verify)
+        switch result {
+        case .interrupted: return failed(.focusLost)
+        case .unread: return failed(.pastedTextNotFound)
+        case .unconfirmed:
+            // Never race an unread Command-V with another insertion or follow focus to a different field.
+            guard let target, unchanged, !recording, pendingDeliveries == 1, listener?.returnCount == returnCount,
+                  !IsSecureEventInputEnabled(), await Task.detached(operation: { FieldContext.insert(text, into: target) }).value
+            else { return failed(.pastedTextNotFound) }
+            let deadline = ContinuousClock.now + .seconds(1)
+            while await verify() == .waiting, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            Telemetry.event("paste_fallback", ["read": "yes", "inserted": observed == nil ? "no" : "yes"])
+            guard observed != nil else { return failed(.pastedTextNotFound) }
+        case .confirmed, .unverified: break
+        }
+        log.notice("paste \(observed == nil ? "read, field unavailable" : "confirmed", privacy: .public)")
+        if !recording { show(.completed) }
+        guard let record else { return }
         offerHandsFreeTip()
-        await confirmPaste(text, before: before, read: read)
-        track(record.id, pasted: text)
+        guard !recording, pendingDeliveries == 1 else { return skip(record, .replacedByNewDictation) }
+        track(record, pasted: text, field: field, initial: observed)
     }
 
     // MARK: Learning from edits
 
-    /// Follows the field after a paste and stores what the user left there.
-    private func track(_ id: UUID, pasted: String) {
+    /// Never acquire another app's field after a paste.
+    private func track(_ id: UUID, pasted: String, field: TrackedField?, initial: EditTracker.Paste?) {
         guard UserDefaults.standard.object(forKey: "learnFromEdits") as? Bool ?? true else { return skip(id, .learningOff) }
+        guard let field else { return skip(id, .fieldUnreadable) }
         let returns: @Sendable () -> Int = { [listener] in listener?.returnCount ?? 0 }
         tracking = Task { [weak self] in
-            guard let field = await Task.detached(operation: { FieldContext.trackedField() }).value else {
-                self?.skip(id, .fieldUnreadable)
-                return
-            }
-            let result = await EditTracker.track(pasted: pasted, returns: returns) {
+            let result = await EditTracker.track(pasted: pasted, initial: initial, returns: returns) {
                 // Reading a field while its app is in the background would follow edits the user isn't making.
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == field.pid else { return .paused }
                 switch FieldContext.read(field) {
@@ -442,33 +517,21 @@ final class Dictation {
         }
     }
 
-    /// The key that seals recordings on this Mac, made once and kept in the keychain.
     private func skip(_ id: UUID, _ reason: SkipReason) {
         store.setFinal(id, text: nil, source: .field, diff: [], labellerVersion: Labeller.version, skipReason: reason)
     }
 
-    /// A paste that landed changes the field. If a readable field is still unchanged a second later, the paste was lost
-    /// (the app read the clipboard but inserted nothing, or never read it), so the text goes in through Accessibility.
-    private func confirmPaste(_ text: String, before: String?, read: Bool) async {
-        guard let before else { return log.notice("paste \(read ? "read" : "never read", privacy: .public); field unreadable, not confirmed") }
-        let started = ContinuousClock.now
-        while ContinuousClock.now - started < .seconds(1) {
-            if await Task.detached(operation: { FieldContext.currentValue() }).value != before {
-                return log.notice("paste landed after \(Int((ContinuousClock.now - started) / .milliseconds(1))) ms")
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        let inserted = await Task.detached { FieldContext.insert(text) }.value
-        log.notice("paste \(read ? "was read but" : "was never read and", privacy: .public) didn't land; accessibility insert \(inserted ? "worked" : "failed", privacy: .public)")
-        Telemetry.event("paste_fallback", ["read": read ? "yes" : "no", "inserted": inserted ? "yes" : "no"])
-    }
-
     private func pasteLast() {
+        guard delivery == nil, !recording else { return }
         guard let lastTranscript else {
             return bar.show(Toast(symbol: "text.cursor", title: "Nothing to paste yet", duration: 3))
         }
         usedPasteLast = true
-        Task { await Inserter.paste(lastTranscript) }
+        let app = NSWorkspace.shared.frontmostApplication
+        enqueue {
+            let target = await self.destination(in: app)
+            await self.paste(lastTranscript, in: app, target: target)
+        }
     }
 
     private func offerHandsFreeTip() {
@@ -519,7 +582,8 @@ final class Dictation {
         case .recognitionFailed(let reason):
             Toast(symbol: "exclamationmark.triangle", title: "Couldn't transcribe that", message: reason)
         case .insertionFailed:
-            Toast(symbol: "text.cursor", title: "Couldn't insert the text", keycap: shortcuts.pasteLast.label)
+            Toast(symbol: "text.cursor", title: "Couldn’t confirm the paste",
+                  message: "Check the field first. If the text is missing, use Paste Last.", keycap: shortcuts.pasteLast.label, duration: 8)
         }
     }
 }

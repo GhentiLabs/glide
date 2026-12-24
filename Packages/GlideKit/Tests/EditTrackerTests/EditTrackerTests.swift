@@ -34,6 +34,7 @@ private final class ScriptedField: @unchecked Sendable {
         var t = EditTracker.Timing()
         t.settle = .milliseconds(1)
         t.interval = .milliseconds(1)
+        t.discovery = .milliseconds(150)
         t.returnCheck = .milliseconds(20)
         t.limit = .seconds(5)
         return t
@@ -109,6 +110,36 @@ private final class ScriptedField: @unchecked Sendable {
         #expect(await track("hello", ScriptedField([text("something else")])).skipReason == .pastedTextNotFound)
         #expect(await track("hello", ScriptedField([.failed])).skipReason == .fieldUnreadable)
         #expect(await track("hello", ScriptedField([.gone])).skipReason == .focusLost)
+    }
+
+    @Test func initialReadCanLagBehindThePaste() async {
+        let field = ScriptedField([.failed, text("prior text"), text("prior text new message"), text("prior text new draft"), .gone])
+        let result = await track("new message", field)
+        #expect(result.final == "new draft")
+        #expect(result.outcome == .fieldGone)
+    }
+
+    @Test func theConfirmedPasteSurvivesAnImmediateEdit() async throws {
+        let paste = try #require(EditTracker.Paste("café 👋", in: "Hi café 👋!", cursor: 9, before: "Hi !"))
+        let field = ScriptedField([text("Hi everyone!"), .gone])
+        let result = await EditTracker.track(pasted: "café 👋", initial: paste, timing: fast,
+                                             returns: { 0 }, read: { field.read() })
+        #expect(result.final == "everyone")
+    }
+
+    @Test func anOldOccurrenceOrAnUnrelatedEditDoesNotConfirmThePaste() async throws {
+        #expect(EditTracker.Paste("ok", in: "ok here", cursor: 2, before: "ok here") == nil)
+        #expect(EditTracker.Paste("ok", in: "ok elsewhere", cursor: 12, before: "ok here") == nil)
+        let copy = try #require(EditTracker.Paste("ok", in: "ok ok", cursor: 5, before: "ok"))
+        let field = ScriptedField([text("ok okay"), .gone])
+        let result = await EditTracker.track(pasted: "ok", initial: copy, timing: fast, returns: { 0 }, read: { field.read() })
+        #expect(result.final == "okay")
+    }
+
+    @Test func initialFocusLossIsBounded() async {
+        let field = ScriptedField([.paused])
+        let result = await track("hello", field)
+        #expect(result.skipReason == .focusLost)
     }
 
     @Test func timesOut() async {

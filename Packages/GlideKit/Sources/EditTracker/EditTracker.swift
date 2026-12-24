@@ -38,6 +38,7 @@ public enum EditTracker {
     public struct Timing: Sendable {
         public var settle: Duration = .milliseconds(150)
         public var interval: Duration = .milliseconds(100)
+        public var discovery: Duration = .seconds(1)
         /// How long after Return before deciding whether it sent the text.
         public var returnCheck: Duration = .milliseconds(500)
         public var limit: Duration = .seconds(300)
@@ -49,40 +50,59 @@ public enum EditTracker {
     static let anchorLength = 32
     static let failureLimit = 3
 
+    /// Capture the paste as soon as it appears, before a quick edit or Return changes the field.
+    public struct Paste: Sendable {
+        fileprivate let prefix: String, suffix: String, text: String
+        fileprivate let start: Int
+
+        public init?(_ pasted: String, in value: String, cursor: Int?, before: String? = nil) {
+            let needle = collapsed(pasted)
+            guard !needle.isEmpty else { return nil }
+            let field = collapsed(value)
+            let matches = ranges(of: needle, in: field)
+            guard !matches.isEmpty else { return nil }
+            if let before, ranges(of: needle, in: collapsed(before)).count >= matches.count { return nil }
+            let caret = cursor.map { collapsed(String(value.prefix(max(0, $0)))).count } ?? field.count
+            guard let match = matches.min(by: { abs(offset($0.upperBound, field) - caret) < abs(offset($1.upperBound, field) - caret) })
+            else { return nil }
+            prefix = String(field[..<match.lowerBound].suffix(anchorLength))
+            suffix = String(field[match.upperBound...].prefix(anchorLength))
+            start = offset(match.lowerBound, field)
+            text = needle
+        }
+    }
+
     /// Runs until the user moves on or the task is cancelled (a new dictation), which counts as superseded.
-    /// `returns` counts Return presses so far; the tracker notices when it grows.
     public static func track(
-        pasted: String, timing: Timing = .standard, returns: @escaping @Sendable () -> Int,
+        pasted: String, initial: Paste? = nil, timing: Timing = .standard, returns: @escaping @Sendable () -> Int,
         read: @escaping @Sendable () async -> Read
     ) async -> Result {
         let clock = ContinuousClock()
         let started = clock.now
-        let needle = collapsed(pasted).trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return Result(final: nil, skipReason: .pastedTextNotFound) }
-        try? await Task.sleep(for: timing.settle)
-        if Task.isCancelled { return Result(final: nil, skipReason: .replacedByNewDictation) }
-
-        // Find the paste: the match ending nearest the cursor.
-        var first = await read()
-        while case .paused = first {
-            try? await Task.sleep(for: timing.interval)
+        guard !collapsed(pasted).isEmpty else { return Result(final: nil, skipReason: .pastedTextNotFound) }
+        var located = initial
+        var delay = timing.settle
+        let deadline = started + min(timing.discovery, timing.limit)
+        while located == nil {
+            try? await Task.sleep(until: min(clock.now + delay, deadline), clock: clock)
             if Task.isCancelled { return Result(final: nil, skipReason: .replacedByNewDictation) }
-            first = await read()
+            let first = await read()
+            let reason: SkipReason
+            switch first {
+            case .text(let value, let cursor):
+                located = Paste(pasted, in: value, cursor: cursor)
+                reason = .pastedTextNotFound
+            case .gone: return Result(final: nil, skipReason: .focusLost)
+            case .failed: reason = .fieldUnreadable
+            case .paused: reason = .focusLost
+            }
+            if located == nil, clock.now >= deadline { return Result(final: nil, skipReason: reason) }
+            delay = timing.interval
         }
-        let text: String, cursor: Int?
-        switch first {
-        case .text(let t, let c): (text, cursor) = (t, c)
-        case .gone: return Result(final: nil, skipReason: .focusLost)
-        case .failed, .paused: return Result(final: nil, skipReason: .fieldUnreadable)
-        }
-        let field = collapsed(text)
-        let caret = cursor.map { collapsed(String(text.prefix($0))).count } ?? field.count
-        guard let match = ranges(of: needle, in: field).min(by: { abs(offset($0.upperBound, field) - caret) < abs(offset($1.upperBound, field) - caret) })
-        else { return Result(final: nil, skipReason: .pastedTextNotFound) }
-        let prefix = String(field[..<match.lowerBound].suffix(anchorLength))
-        let suffix = String(field[match.upperBound...].prefix(anchorLength))
-        var start = offset(match.lowerBound, field)
-        var last = needle
+        guard let located else { return Result(final: nil, skipReason: .pastedTextNotFound) }
+        let prefix = located.prefix, suffix = located.suffix
+        var start = located.start
+        var last = located.text
         var failures = 0
         var seenReturns = returns()
         var held: (text: String, at: ContinuousClock.Instant)?

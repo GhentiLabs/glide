@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import os
 
 /// Inserts text at the cursor by pasting, then puts the user's clipboard back.
 @MainActor
@@ -7,42 +8,80 @@ public enum Inserter {
     /// Marks our pasteboard write so clipboard managers skip it (nspasteboard.org).
     private static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     private static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-    /// How long the front app gets to read the paste before the clipboard is restored anyway.
-    static let readTimeout = Duration.seconds(1)
-    /// How long the dictation stays on the clipboard after the first read, for apps that read it more than once per paste.
-    static let readGrace = Duration.milliseconds(300)
-
-    /// Pastes `text` and returns once the front app has read it (true) or `readTimeout` passed (false).
-    /// The user's clipboard is restored after either.
-    @discardableResult
-    public static func paste(_ text: String) async -> Bool {
-        await paste(text, on: .general, send: postCommandV)
+    public enum Check { case waiting, confirmed, unavailable, lostFocus }
+    public enum Outcome: Equatable, Sendable {
+        case confirmed, unverified, unread, unconfirmed, interrupted
     }
 
-    /// The text is served lazily, so the read itself tells us the paste was consumed.
-    /// shortcut: a clipboard manager that ignores the transient type and reads first counts as the read; key off field changes if that shows up.
-    static func paste(_ text: String, on board: NSPasteboard, send: () -> Void) async -> Bool {
+    static let readTimeout = Duration.seconds(4)
+    // shortcut: a hidden field cannot acknowledge a paste, keep a buffer until it exposes text.
+    private static let hiddenFieldWait = Duration.milliseconds(1500)
+    private static let readGrace = Duration.milliseconds(300)
+    private static var busy = false
+    private static var waiting: [CheckedContinuation<Void, Never>] = []
+
+    /// The pasteboard can be read by a clipboard manager before the target reads it.
+    public static func paste(_ text: String, to pid: pid_t, verify: () async -> Check) async -> Outcome {
+        await paste(text, on: .general, verify: verify, canSend: {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !IsSecureEventInputEnabled()
+        }) {
+            postCommandV(to: pid)
+        }
+    }
+
+    static func paste(_ text: String, on board: NSPasteboard, timeout: Duration = readTimeout,
+                      verify: () async -> Check = { .unavailable }, canSend: () -> Bool = { true },
+                      send: () -> Void) async -> Outcome {
+        // MainActor is reentrant. A second snapshot must never capture the first temporary paste.
+        if busy { await withCheckedContinuation { waiting.append($0) } }
+        busy = true
+        defer {
+            if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
+        }
+        guard !Task.isCancelled, !text.isEmpty, canSend() else { return .interrupted }
+        let version = board.changeCount
         let saved = snapshot(board)
         let provider = LazyText(text)
-        board.clearContents()
         let item = NSPasteboardItem()
-        item.setDataProvider(provider, forTypes: [.string])
-        item.setData(Data(), forType: transient)
-        item.setData(Data(), forType: concealed)
-        board.writeObjects([item])
-        let ours = board.changeCount
+        guard item.setDataProvider(provider, forTypes: [.string]),
+              item.setData(Data(), forType: transient), item.setData(Data(), forType: concealed),
+              board.changeCount == version, canSend() else { return .interrupted }
+        var ours = board.clearContents()
+        defer {
+            if board.changeCount == ours {
+                board.clearContents()
+                if !saved.isEmpty { board.writeObjects(saved) }
+            }
+        }
+        guard board.writeObjects([item]) else { return .interrupted }
+        ours = board.changeCount
+        guard canSend() else { return .interrupted }
         send()
-        let deadline = ContinuousClock.now + readTimeout
-        while !provider.read, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
+        let clock = ContinuousClock()
+        let start = clock.now
+        let deadline = start + timeout
+        var firstRead: ContinuousClock.Instant?
+        while !Task.isCancelled {
+            guard board.changeCount == ours else { return .interrupted }
+            if provider.read {
+                let read = firstRead ?? clock.now
+                firstRead = read
+                let check = await verify()
+                guard !Task.isCancelled, board.changeCount == ours else { return .interrupted }
+                switch check {
+                case .confirmed: return .confirmed
+                case .lostFocus: return .interrupted
+                case .unavailable:
+                    if clock.now >= deadline || (clock.now - start >= hiddenFieldWait && clock.now - read >= readGrace) {
+                        return .unverified
+                    }
+                case .waiting: break
+                }
+            }
+            if clock.now >= deadline { return firstRead == nil ? .unread : .unconfirmed }
+            try? await Task.sleep(for: .milliseconds(40))
         }
-        if provider.read { try? await Task.sleep(for: readGrace) }
-        // Something else wrote to the clipboard meanwhile; theirs wins.
-        if board.changeCount == ours {
-            board.clearContents()
-            if !saved.isEmpty { board.writeObjects(saved) }
-        }
-        return provider.read
+        return .interrupted
     }
 
     private static func snapshot(_ board: NSPasteboard) -> [NSPasteboardItem] {
@@ -53,13 +92,14 @@ public enum Inserter {
         }
     }
 
-    private static func postCommandV() {
+    private static func postCommandV(to pid: pid_t) {
         let key = keyCode(for: "v") ?? CGKeyCode(kVK_ANSI_V)
         let source = CGEventSource(stateID: .combinedSessionState)
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
-            event?.flags = .maskCommand
-            event?.post(tap: .cghidEventTap)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { return }
+        for event in [down, up] {
+            event.flags = .maskCommand
+            event.postToPid(pid)
         }
     }
 
@@ -78,7 +118,7 @@ public enum Inserter {
                 let status = UCKeyTranslate(
                     layout, UInt16(code), UInt16(kUCKeyActionDisplay), UInt32((cmdKey >> 8) & 0xFF),
                     UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &length, &chars)
-                if status == noErr, length == 1, Character(UnicodeScalar(chars[0])!) == character {
+                if status == noErr, length == 1, let scalar = UnicodeScalar(chars[0]), Character(scalar) == character {
                     return CGKeyCode(code)
                 }
             }
@@ -90,12 +130,12 @@ public enum Inserter {
 /// Hands over the text when an app asks for it, and remembers that it asked.
 private final class LazyText: NSObject, NSPasteboardItemDataProvider {
     let text: String
-    nonisolated(unsafe) var read = false
+    private let served = OSAllocatedUnfairLock(initialState: false)
+    var read: Bool { served.withLock { $0 } }
 
     init(_ text: String) { self.text = text }
 
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        read = true
-        item.setString(text, forType: type)
+        if item.setString(text, forType: type) { served.withLock { $0 = true } }
     }
 }
