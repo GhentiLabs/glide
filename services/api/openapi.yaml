@@ -42,6 +42,9 @@ info:
                        "pastedText", "finalText"?, "edits": [{ "before", "after", "kind" }], "verdict" }
     Items are stored at training/<id> with no account in the path. The database keeps which account
     shared an id only so that turning sharing off can delete them; the training job reads items by id.
+
+    One account can store 10 GiB: sealed records, recordings and training items together. Uploads past that
+    get 507 `storage_full`; reading and deleting still work.
 servers:
   - url: https://glide.ghenti.com/v1
 security:
@@ -321,7 +324,7 @@ paths:
   /training/consent:
     put:
       operationId: setTrainingConsent
-      description: Turning sharing off deletes every item this user shared.
+      description: Turning sharing off deletes every item this user shared. After an error, send it again to delete the rest.
       requestBody:
         required: true
         content:
@@ -400,5 +403,5 @@ components:
             type: object
             required: [error]
             properties:
-              error: { type: string, description: "Machine code: unauthorized, forbidden, not_found, conflict, too_large, bad_request, rate_limited" }
+              error: { type: string, description: "Machine code: unauthorized, forbidden, not_found, conflict, too_large, bad_request, rate_limited, storage_full" }
               message: { type: string }

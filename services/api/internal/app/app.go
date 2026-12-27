@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,10 @@ const (
 	defaultPageSize  = 200
 	maxPageSize      = 500
 )
+
+// maxAccountBytes is what one account may store: sealed records, recordings and training copies together. Opus at
+// 24 kbit/s makes that about 990 hours of speech. A variable so a test can fill an account.
+var maxAccountBytes int64 = 10 << 30
 
 type App struct {
 	repo     *repository.Repository
@@ -133,6 +138,9 @@ func (a *App) putRecord(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		sealed, err = decodeSealed(input.Sealed, maxRecordBytes)
 	}
+	if err == nil {
+		err = a.repo.CheckStorage(r.Context(), sub(r), int64(len(sealed)), maxAccountBytes)
+	}
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -170,6 +178,9 @@ func (a *App) putAudio(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		err = checkSealed(body)
+	}
+	if err == nil {
+		err = a.repo.CheckStorage(r.Context(), sub(r), int64(len(body)), maxAccountBytes)
 	}
 	if err == nil {
 		err = a.objects.put(r.Context(), audioKey(sub(r), id), body, nil)
@@ -229,17 +240,32 @@ func (a *App) setTrainingConsent(w http.ResponseWriter, r *http.Request) {
 	if err == nil && input.Enabled == nil {
 		err = fail(http.StatusBadRequest, "bad_request", "enabled is required")
 	}
-	var consent repository.Consent
-	var removed []string
 	if err == nil {
-		consent, removed, err = a.repo.SetConsent(r.Context(), sub(r), *input.Enabled)
+		err = a.repo.SetConsent(r.Context(), sub(r), *input.Enabled)
 	}
-	for _, id := range removed {
-		if err == nil {
-			err = a.objects.delete(r.Context(), trainingKey(id))
-		}
+	if err == nil && !*input.Enabled {
+		err = a.deleteTrainingItems(r.Context(), sub(r))
+	}
+	var consent repository.Consent
+	if err == nil {
+		consent, err = a.repo.Consent(r.Context(), sub(r))
 	}
 	respond(w, r, http.StatusOK, consent, err)
+}
+
+// deleteTrainingItems removes each stored item before its row, the only record of whose it is, so a retry after a
+// failure or timeout picks up what is left.
+func (a *App) deleteTrainingItems(ctx context.Context, sub string) error {
+	ids, err := a.repo.TrainingItems(ctx, sub)
+	for _, id := range ids {
+		if err == nil {
+			err = a.objects.delete(ctx, trainingKey(id))
+		}
+		if err == nil {
+			err = a.repo.DeleteTrainingItem(ctx, sub, id)
+		}
+	}
+	return err
 }
 
 // putTrainingItem stores wrappedKey (1648 bytes) followed by the sealed item, as sent, at
@@ -272,6 +298,9 @@ func (a *App) putTrainingItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		err = checkSealed(body[wrappedKeyBytes:])
+	}
+	if err == nil {
+		err = a.repo.CheckStorage(r.Context(), sub(r), int64(len(body)), maxAccountBytes)
 	}
 	if err == nil {
 		err = a.repo.PutTrainingItem(r.Context(), sub(r), id, int32(keyVersion), int64(len(body)))

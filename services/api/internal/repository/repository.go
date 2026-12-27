@@ -23,6 +23,7 @@ var (
 	ErrNotFound  = errors.New("not found")
 	ErrConflict  = errors.New("conflict")
 	ErrForbidden = errors.New("forbidden")
+	ErrFull      = errors.New("storage full")
 )
 
 type Record struct {
@@ -262,31 +263,33 @@ func (r *Repository) Consent(ctx context.Context, sub string) (Consent, error) {
 	return consent, err
 }
 
-// SetConsent turns sharing on or off. Off removes every item row in the same
-// transaction and returns their ids; the caller then deletes the objects.
-func (r *Repository) SetConsent(ctx context.Context, sub string, enabled bool) (Consent, []string, error) {
-	var removed []string
-	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO training_consent (sub, enabled, since) VALUES ($1, $2, CASE WHEN $2 THEN now() END)
-			ON CONFLICT (sub) DO UPDATE SET enabled = $2,
-			since = CASE WHEN NOT $2 THEN NULL WHEN training_consent.enabled THEN training_consent.since ELSE now() END`, sub, enabled); err != nil {
-			return err
-		}
-		if enabled {
-			return nil
-		}
-		rows, err := tx.Query(ctx, "DELETE FROM training_items WHERE sub = $1 RETURNING id::text", sub)
-		if err != nil {
-			return err
-		}
-		removed, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
-	})
+// SetConsent turns sharing on or off. Off stops new items; the caller then deletes the ones TrainingItems lists.
+func (r *Repository) SetConsent(ctx context.Context, sub string, enabled bool) error {
+	_, err := r.pool.Exec(ctx, `INSERT INTO training_consent (sub, enabled, since) VALUES ($1, $2, CASE WHEN $2 THEN now() END)
+		ON CONFLICT (sub) DO UPDATE SET enabled = $2,
+		since = CASE WHEN NOT $2 THEN NULL WHEN training_consent.enabled THEN training_consent.since ELSE now() END`, sub, enabled)
+	return err
+}
+
+func (r *Repository) TrainingItems(ctx context.Context, sub string) ([]string, error) {
+	rows, err := r.pool.Query(ctx, "SELECT id::text FROM training_items WHERE sub = $1", sub)
 	if err != nil {
-		return Consent{}, nil, err
+		return nil, err
 	}
-	consent, err := r.Consent(ctx, sub)
-	return consent, removed, err
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// CheckStorage returns ErrFull when size more bytes would take sub past limit. Uploads running at the same time
+// don't see each other, so together they can pass it by their own size.
+func (r *Repository) CheckStorage(ctx context.Context, sub string, size, limit int64) error {
+	var used int64
+	// Each row counts for 256 bytes, so tombstones aren't free.
+	err := r.pool.QueryRow(ctx, `SELECT ((SELECT COALESCE(sum(audio_bytes + COALESCE(octet_length(sealed), 0) + 256), 0) FROM records WHERE sub = $1)
+		+ (SELECT COALESCE(sum(bytes + 256), 0) FROM training_items WHERE sub = $1))::bigint`, sub).Scan(&used)
+	if err == nil && used+size > limit {
+		return ErrFull
+	}
+	return err
 }
 
 // PutTrainingItem claims id for sub and records an upload, or returns ErrForbidden when

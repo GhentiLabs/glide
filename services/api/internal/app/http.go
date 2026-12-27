@@ -57,6 +57,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		apiErr = &apiError{http.StatusNotFound, "not_found", "Not found"}
 	case errors.Is(err, repository.ErrForbidden):
 		apiErr = &apiError{http.StatusForbidden, "forbidden", "Training sharing is off"}
+	case errors.Is(err, repository.ErrFull):
+		apiErr = &apiError{http.StatusInsufficientStorage, "storage_full", "This account's storage is full"}
 	default:
 		log.Printf("requestId=%s method=%s path=%s error=%v", r.Context().Value(requestIDKey{}), r.Method, r.URL.Path, err)
 		apiErr = &apiError{http.StatusInternalServerError, "internal", "An unexpected error occurred"}
