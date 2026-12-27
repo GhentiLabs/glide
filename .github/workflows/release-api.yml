@@ -10,7 +10,10 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    uses: ./.github/workflows/model-api.yml
   image:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
