@@ -5,6 +5,7 @@ on:
     paths: ['training/**', 'services/api/**', '.github/workflows/model-api.yml']
   pull_request:
     paths: ['training/**', 'services/api/**', '.github/workflows/model-api.yml']
+  workflow_call: # release-api.yml runs it first
 
 jobs:
   training:
