@@ -11,6 +11,9 @@ import (
 
 type subKey struct{}
 
+// maxTokenBytes is several times Ghenti's largest access token. Anything longer is refused before it is parsed.
+const maxTokenBytes = 8 << 10
+
 // subject guards the user ID, which goes into object keys and AAD strings.
 var subject = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
@@ -25,7 +28,7 @@ func newVerifier(issuer, audience, jwksURL string) *oidc.IDTokenVerifier {
 func (a *App) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scheme, raw, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		if strings.EqualFold(scheme, "Bearer") && raw != "" {
+		if strings.EqualFold(scheme, "Bearer") && raw != "" && len(raw) <= maxTokenBytes {
 			if token, err := a.verifier.Verify(r.Context(), raw); err == nil && subject.MatchString(token.Subject) {
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), subKey{}, token.Subject)))
 				return

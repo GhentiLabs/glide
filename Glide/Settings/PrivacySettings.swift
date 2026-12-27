@@ -23,9 +23,12 @@ struct LearningSettings: View {
                 Button("Clear…", role: .destructive) { confirmingHistory = true }.buttonStyle(GlideButton(secondary: true)).disabled(count == 0)
             }
             .confirmationDialog("Clear all of your dictation history?", isPresented: $confirmingHistory) {
-                Button("Clear History", role: .destructive) { app.store.clearHistory() }
+                Button("Clear History", role: .destructive) {
+                    app.store.clearHistory()
+                    app.audio.removeRecordings()
+                }
             } message: {
-                Text("This can't be undone. Learned words are kept.")
+                Text("Your dictations and their recordings are deleted. This can't be undone. Learned words are kept.")
             }
             SettingRow(title: "Learning data", detail: "Learned words, correction labels, recordings and personal models.") {
                 Button("Delete…", role: .destructive) { confirming = true }.buttonStyle(GlideButton(secondary: true)).disabled(app.personalization.isTraining)
@@ -72,8 +75,10 @@ struct SharingSettings: View {
             } message: {
                 Text("Everything you shared is deleted from Ghenti.")
             }
-            SwitchRow(title: "Send crash reports", detail: "What Glide was doing when it crashed or hung, never what you dictate.", isOn: $crashReports)
-                .onChange(of: crashReports) { _, on in Telemetry.crashReports = on }
+            if Telemetry.canSendCrashReports {
+                SwitchRow(title: "Send crash reports", detail: "What Glide was doing when it crashed or hung, never what you dictate.", isOn: $crashReports)
+                    .onChange(of: crashReports) { _, on in Telemetry.crashReports = on }
+            }
             SwitchRow(title: "Send usage statistics", detail: "Which features get used, with no account or device ID, never what you dictate.", isOn: $usageStatistics)
                 .onChange(of: usageStatistics) { _, on in Telemetry.usageStatistics = on }
         }

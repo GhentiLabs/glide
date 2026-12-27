@@ -437,8 +437,10 @@ private struct GhentiStep: View {
                                 isOn: Binding(get: { app.account.syncEnabled }, set: { on in Task { await app.account.setSync(on) } }))
                         .disabled(app.account.user == nil || app.account.activity != nil)
                     Divider()
-                    SetupSwitch(title: "Send crash reports", detail: "Never what you dictate", isOn: $crashReports)
-                        .onChange(of: crashReports) { _, on in Telemetry.crashReports = on }
+                    if Telemetry.canSendCrashReports {
+                        SetupSwitch(title: "Send crash reports", detail: "Never what you dictate", isOn: $crashReports)
+                            .onChange(of: crashReports) { _, on in Telemetry.crashReports = on }
+                    }
                     SetupSwitch(title: "Send usage statistics", detail: "No account or device ID", isOn: $usageStatistics)
                         .onChange(of: usageStatistics) { _, on in Telemetry.usageStatistics = on }
                 }

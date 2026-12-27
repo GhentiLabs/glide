@@ -10,7 +10,7 @@ public final class VoiceStore {
 
     public init(url: URL) {
         self.url = url
-        voices = (try? JSONDecoder().decode([Voice].self, from: Data(contentsOf: url))) ?? []
+        voices = ListFile.load(url).items
     }
 
     public nonisolated static var defaultURL: URL { Store.defaultDirectory.appendingPathComponent("Voices.json") }
@@ -35,12 +35,7 @@ public final class VoiceStore {
     }
 
     private func save() {
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(voices).write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        } catch {
-            assertionFailure("Glide could not save the known voices: \(error)")
-        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        ListFile.save(voices, to: url)
     }
 }

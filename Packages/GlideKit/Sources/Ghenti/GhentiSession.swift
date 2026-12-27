@@ -69,6 +69,7 @@ public actor GhentiSession {
     private let http: any HTTPTransport
     private let keychain: Keychain
     private var accessToken: (value: String, expires: Date)?
+    private var refreshing: Task<String, any Error>?
 
     public init(config: GhentiConfig = .production, web: any WebAuthenticator, http: any HTTPTransport = URLSession.shared,
                 keychain: Keychain = Keychain(service: "com.ghentilabs.glide.ghenti")) {
@@ -113,9 +114,18 @@ public actor GhentiSession {
         return user
     }
 
-    /// A valid access token, refreshed when it has under a minute left. Refresh tokens rotate on every use.
+    /// A valid access token, refreshed when it has under a minute left. Refresh tokens rotate on every use, and Ghenti ends
+    /// the sign-in when one is used twice, so requests at the same time wait for one refresh.
     public func bearer() async throws -> String {
         if let accessToken, accessToken.expires.timeIntervalSinceNow > 60 { return accessToken.value }
+        if let refreshing { return try await refreshing.value }
+        let task = Task { try await refresh() }
+        refreshing = task
+        defer { refreshing = nil }
+        return try await task.value
+    }
+
+    private func refresh() async throws -> String {
         guard let refresh = keychain.data("refresh").flatMap({ String(data: $0, encoding: .utf8) }) else { throw GhentiError.signedOut }
         do {
             _ = try await token([

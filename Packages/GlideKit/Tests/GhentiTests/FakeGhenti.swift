@@ -20,6 +20,8 @@ final class FakeGhenti: HTTPTransport, WebAuthenticator, @unchecked Sendable {
     var inboxKeys: [String: Data] = [:]
     var seq: Int64 = 0
     var keyKid = 0
+    /// Runs while a record is on its way up.
+    var duringUpload: (@MainActor @Sendable () -> Void)?
 
     func authenticate(_ url: URL, callbackHost: String, callbackPath: String) async throws -> URL {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
@@ -44,23 +46,29 @@ final class FakeGhenti: HTTPTransport, WebAuthenticator, @unchecked Sendable {
         func json(_ value: some Encodable, _ status: Int = 200) -> (Data, HTTPURLResponse) { reply(status, try! JSONEncoder().encode(value)) }
 
         if url.path.hasSuffix("/oauth2/token") {
+            try await Task.sleep(for: .milliseconds(20))  // long enough for a second request to overlap
             let form = Dictionary(uniqueKeysWithValues: URLComponents(string: "?" + String(data: request.httpBody!, encoding: .utf8)!)!
                 .queryItems!.map { ($0.name, $0.value!) })
-            if form["grant_type"] == "authorization_code" {
-                guard GhentiSession.challenge(form["code_verifier"]!) == lastChallenge else { return reply(400) }
-            } else if form["refresh_token"] != "refresh-\(issuedRefresh)" {
-                return reply(400)  // a used refresh token is dead once rotated
+            let issued = lock.withLock { () -> Int? in
+                if form["grant_type"] == "authorization_code" {
+                    guard GhentiSession.challenge(form["code_verifier"]!) == lastChallenge else { return nil }
+                } else if form["refresh_token"] != "refresh-\(issuedRefresh)" {
+                    return nil  // a used refresh token is dead once rotated
+                }
+                issuedRefresh += 1
+                return issuedRefresh
             }
-            issuedRefresh += 1
+            guard let issued else { return reply(400) }
             let claims = try! JSONSerialization.data(withJSONObject: ["sub": sub, "name": "Ada", "email": "ada@example.com"])
             return reply(200, try! JSONSerialization.data(withJSONObject: [
-                "access_token": "access-\(issuedRefresh)", "refresh_token": "refresh-\(issuedRefresh)", "expires_in": 3600,
+                "access_token": "access-\(issued)", "refresh_token": "refresh-\(issued)", "expires_in": 3600,
                 "id_token": "e30.\(claims.base64URL).sig",
             ]))
         }
         if url.path.hasSuffix("/oauth2/revoke") { return reply(200) }
 
         // Glide API
+        if request.httpMethod == "PUT", url.path.contains("/records/") { await duringUpload?() }
         let parts = url.path.split(separator: "/").map(String.init).drop { $0 != "v1" }.dropFirst()
         return lock.withLock { () -> (Data, HTTPURLResponse) in
             switch (request.httpMethod!, parts.first, parts.dropFirst().first.flatMap(UUID.init(uuidString:))) {
@@ -76,7 +84,7 @@ final class FakeGhenti: HTTPTransport, WebAuthenticator, @unchecked Sendable {
                 struct Body: Decodable { let kid: Int; let sealed: Data; let baseRevision: Int }
                 let body = try! JSONDecoder().decode(Body.self, from: request.httpBody!)
                 let current = records[id]
-                if (current?.revision ?? 0) != body.baseRevision { return json(current!, 409) }
+                if (current?.revision ?? 0) != body.baseRevision { return current.map { json($0, 409) } ?? reply(404) }
                 seq += 1
                 keyKid = max(keyKid, body.kid)
                 let stored = GlideAPI.Record(id: id, kid: body.kid, revision: (current?.revision ?? 0) + 1, seq: seq, deleted: false,
@@ -84,8 +92,10 @@ final class FakeGhenti: HTTPTransport, WebAuthenticator, @unchecked Sendable {
                 records[id] = stored
                 return json(stored)
             case ("DELETE", "records", let id?):
+                guard let current = records[id] else { return reply(404) }
+                if current.deleted { return reply(204) }
                 seq += 1
-                records[id] = GlideAPI.Record(id: id, kid: 1, revision: (records[id]?.revision ?? 0) + 1, seq: seq, deleted: true,
+                records[id] = GlideAPI.Record(id: id, kid: 1, revision: current.revision + 1, seq: seq, deleted: true,
                                               sealed: nil, hasAudio: false)
                 audio[id] = nil
                 return reply(204)

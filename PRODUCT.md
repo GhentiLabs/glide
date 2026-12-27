@@ -25,7 +25,7 @@ Hold a key, speak, release, and the text appears where the cursor is. Glide runs
 
 ## Positioning
 
-Dictation that learns you, on your Mac. Corrections update a personal dictionary at once and help train a local speech profile. Audio and text stay on the machine. (inferred: v2.0 ships with no account, no cloud providers and no telemetry.)
+Dictation that learns you, on your Mac. Corrections update a personal dictionary at once and help train a local speech profile. Recognition and cleanup run on the Mac, and audio and text stay there unless the user turns something on. A Ghenti account is optional. It allows encrypted sync, sharing meeting transcripts and sharing dictations for training. Crash reports and usage statistics are off until turned on and never carry dictated text.
 
 ## Operating Context
 
@@ -40,9 +40,9 @@ Dictation that learns you, on your Mac. Corrections update a personal dictionary
 - Sends paste to the original app and checks for the dictated text in the same field for up to four seconds. In fields that hide their text, Glide can only check for a clipboard read. It restores the previous clipboard unless the user copied something else.
 - Watches the field after insertion and stores the whole word-level diff of every edit, however large (confirmed). Each changed span is labelled on its own, by listening to the recording again when one is kept; only misheard spans train the recognizer.
 - Recognizer: Fluid Speech Pro (a Parakeet TDT 0.6B v3 post-train by FluidVoice) on Core ML (confirmed 2026-11-25; replaced stock Parakeet v3). Glide checks the speech profile against held-out corrections and untouched dictations. The rewriter uses its shipped weights.
-- Cached audio is sensitive: encrypted at rest, retention-capped, with a clear-all control.
+- Cached dictation audio is sensitive: encrypted at rest, retention-capped, with a clear-all control. Meeting recordings are not covered yet: they are plain files only this user can read, kept until the meeting is deleted.
 - Source specs: "Voice Dictation Overlay: Clean-Room Functional Spec" and "Self-improving local dictation: STT models and on-device personalization".
-- Undecided: minimum macOS version; whether cloud recognizers return as an option; whether command mode ships before the edit model.
+- Undecided: whether meeting recordings are encrypted or expire; minimum macOS version; whether cloud recognizers return as an option; whether command mode ships before the edit model.
 
 ## Brand Commitments
 

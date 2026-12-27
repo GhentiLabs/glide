@@ -114,6 +114,8 @@ final class Account {
         } catch GhentiError.signedOut {
             user = nil
             problem = "Sign in to Ghenti again to keep syncing."
+        } catch GlideAPI.APIError.status(507, _) {
+            problem = "Your Ghenti storage is full, so new dictations aren't syncing."
         } catch {
             log.error("sync failed: \(error.localizedDescription, privacy: .public)")
             problem = "Couldn't sync. Glide will try again."

@@ -45,8 +45,37 @@ import Testing
         try audio.saveProfile(profile)
         #expect(audio.loadProfile() == profile)
         #expect(AudioStore(directory: folder, key: SymmetricKey(size: .bits256)).loadProfile() == nil)
+        // Clearing history takes every recording, also one whose dictation is long gone.
+        let orphan = UUID()
+        try audio.save(Data([1]), for: orphan)
+        audio.removeRecordings()
+        #expect(!audio.has(orphan) && audio.loadProfile() == profile)
         audio.removeAll()
         #expect(audio.loadProfile() == nil)
+    }
+
+    @Test func aFileThatCannotBeReadIsKeptAndSaveErrorsShow() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(Store(directory: dir).problem == nil)  // nothing saved yet is not a problem
+        let damaged = ["history": Data(#"[{"id":"cut off"#.utf8), "dictionary": Data("{}".utf8), "Voices": Data("[1]".utf8)]
+        for (name, data) in damaged { try data.write(to: dir.appendingPathComponent("\(name).json")) }
+
+        let store = Store(directory: dir)
+        store.add(DictationRecord(app: nil, rawTranscript: "new", refinedText: "New."))
+        store.upsert(DictionaryEntry(word: "kubectl"))
+        VoiceStore(url: dir.appendingPathComponent("Voices.json")).learn("Ada", [1])
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        for (name, data) in damaged {
+            let kept = try #require(files.first { $0.lastPathComponent.hasPrefix("\(name)-unreadable-") })
+            #expect(try Data(contentsOf: kept) == data)
+        }
+        #expect(store.problem?.contains("history-unreadable-") == true)
+        #expect(Store(directory: dir).records.map(\.rawTranscript) == ["new"] && Store(directory: dir).problem == nil)
+
+        try FileManager.default.removeItem(at: dir)
+        store.add(DictationRecord(app: nil, rawTranscript: "lost", refinedText: "Lost."))
+        #expect(store.problem?.contains("couldn't save") == true)
     }
 
     @Test func survivesRelaunchAndKeepsNewestFirst() throws {

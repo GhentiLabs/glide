@@ -43,6 +43,7 @@ type fakeS3 struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	meta    map[string]http.Header
+	failing string // deletes of this key fail
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +75,8 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 		_, _ = w.Write(body)
+	case r.Method == http.MethodDelete && key == f.failing:
+		w.WriteHeader(http.StatusForbidden)
 	case r.Method == http.MethodDelete:
 		delete(f.objects, key)
 		w.WriteHeader(http.StatusNoContent)
@@ -270,6 +273,7 @@ func TestAuthRejectsBadTokens(t *testing.T) {
 		"expired":      env.token(t, func(c *jwt.Claims) { c.Expiry = jwt.NewNumericDate(time.Now().Add(-time.Hour)) }),
 		"wrong issuer": env.token(t, func(c *jwt.Claims) { c.Issuer = "https://evil.test/api/auth" }),
 		"unsafe sub":   env.as(t, "../bob"),
+		"oversized":    env.token(t, func(c *jwt.Claims) { c.ID = strings.Repeat("a", maxTokenBytes) }),
 	}
 	for name, token := range cases {
 		response := env.do(t, token, "GET", "/v1/account", nil)
@@ -502,7 +506,7 @@ func TestTrainingConsentGatesItems(t *testing.T) {
 	}
 
 	expect(t, env.do(t, alice, "PUT", "/v1/training/items/"+id1, item(sealed(64))), http.StatusBadRequest) // no keyVersion
-	expect(t, put(alice, id1, sealed(100)), http.StatusBadRequest)                                            // no wrapped key
+	expect(t, put(alice, id1, sealed(100)), http.StatusBadRequest)                                         // no wrapped key
 	expect(t, put(alice, id1, item(sealed(64))), http.StatusNoContent)
 	expect(t, put(alice, id1, item(sealed(70))), http.StatusNoContent)
 	expect(t, put(alice, id2, item(sealed(8<<20))), http.StatusNoContent)
@@ -543,6 +547,62 @@ func TestTrainingConsentGatesItems(t *testing.T) {
 	}
 	expect(t, put(alice, id1, item(sealed(64))), http.StatusForbidden)
 	expect(t, env.do(t, alice, "PUT", "/v1/training/consent", map[string]any{}), http.StatusBadRequest)
+}
+
+func TestTurningSharingOffFinishesOnARetry(t *testing.T) {
+	env := newEnv(t)
+	alice := env.as(t, "alice")
+	consent := func(on bool) *httptest.ResponseRecorder {
+		return env.do(t, alice, "PUT", "/v1/training/consent", map[string]bool{"enabled": on})
+	}
+	expect(t, consent(true), http.StatusOK)
+	for _, id := range []string{id1, id2} {
+		expect(t, env.do(t, alice, "PUT", "/v1/training/items/"+id+"?keyVersion=2", append(sealed(wrappedKeyBytes), sealed(64)...)), http.StatusNoContent)
+	}
+	env.s3.failing = trainingKey(id2)
+	expect(t, consent(false), http.StatusInternalServerError)
+	expect(t, env.do(t, alice, "PUT", "/v1/training/items/"+id1+"?keyVersion=2", append(sealed(wrappedKeyBytes), sealed(64)...)), http.StatusForbidden)
+
+	env.s3.failing = ""
+	if off := decode[repository.Consent](t, consent(false)); off.Enabled || off.Items != 0 {
+		t.Fatalf("consent = %+v", off)
+	}
+	if keys := env.s3.keys("training/"); len(keys) != 0 {
+		t.Fatalf("still stored after a successful retry: %v", keys)
+	}
+}
+
+func TestStorageLimit(t *testing.T) {
+	env := newEnv(t)
+	limit := maxAccountBytes
+	maxAccountBytes = 10_000
+	defer func() { maxAccountBytes = limit }()
+	alice, bob := env.as(t, "alice"), env.as(t, "bob")
+	item := func(id string, size int) *httptest.ResponseRecorder {
+		return env.do(t, alice, "PUT", "/v1/training/items/"+id+"?keyVersion=2", append(sealed(wrappedKeyBytes), sealed(size)...))
+	}
+
+	expect(t, env.do(t, alice, "PUT", "/v1/training/consent", map[string]bool{"enabled": true}), http.StatusOK)
+	expect(t, env.do(t, alice, "PUT", "/v1/records/"+id1, recordBody(1, 0, sealed(1000))), http.StatusOK)
+	expect(t, env.do(t, alice, "PUT", "/v1/audio/"+id1, sealed(4000)), http.StatusNoContent)
+	expect(t, item(id1, 2000), http.StatusNoContent) // 9160 bytes with what each row counts for
+
+	for name, response := range map[string]*httptest.ResponseRecorder{
+		"record":   env.do(t, alice, "PUT", "/v1/records/"+id2, recordBody(1, 0, sealed(2000))),
+		"audio":    env.do(t, alice, "PUT", "/v1/audio/"+id1, sealed(2000)),
+		"training": item(id2, 2000),
+	} {
+		if response.Code != http.StatusInsufficientStorage || decode[map[string]string](t, response)["error"] != "storage_full" {
+			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	if keys := env.s3.keys(""); len(keys) != 2 || len(env.s3.objects[audioKey("alice", id1)]) != 4000 {
+		t.Fatalf("a refused upload changed what is stored: %v", keys)
+	}
+	// Another account has its own room, and deleting makes room again.
+	expect(t, env.do(t, bob, "PUT", "/v1/records/"+id2, recordBody(1, 0, sealed(2000))), http.StatusOK)
+	expect(t, env.do(t, alice, "DELETE", "/v1/records/"+id1, nil), http.StatusNoContent)
+	expect(t, env.do(t, alice, "PUT", "/v1/records/"+id2, recordBody(1, 0, sealed(2000))), http.StatusOK)
 }
 
 func TestTrainingKeyIsCached(t *testing.T) {
