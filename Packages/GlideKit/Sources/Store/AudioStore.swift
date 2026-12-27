@@ -44,8 +44,14 @@ public struct AudioStore: Sendable {
 
     public func remove(_ id: UUID) { try? FileManager.default.removeItem(at: url(id)) }
 
-    public func removeAll() {
-        for file in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
+    public func removeAll() { removeFiles { _ in true } }
+
+    /// Every recording, including any whose dictation is already gone. The speech profile stays.
+    public func removeRecordings() { removeFiles { $0.hasSuffix(Self.recordingSuffix) } }
+
+    private func removeFiles(where matches: (String) -> Bool) {
+        for file in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        where matches(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }
     }
@@ -58,6 +64,7 @@ public struct AudioStore: Sendable {
         }
     }
 
-    private func url(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + ".opus.sealed") }
+    private static let recordingSuffix = ".opus.sealed"
+    private func url(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + Self.recordingSuffix) }
     private func aad(_ id: UUID) -> Data { Data("glide/local/audio|\(id.uuidString.lowercased())".utf8) }
 }

@@ -28,6 +28,8 @@ public final class SyncEngine {
     private let stateURL: URL
     private var state: State
     private var running = false
+    /// Changed on this Mac since the current upload started, so that upload can't settle them.
+    private var changedMeanwhile: Set<UUID> = []
 
     public init(store: Store, audio: AudioStore?, api: GlideAPI, crypto: SyncCrypto, stateURL: URL) {
         self.store = store
@@ -36,16 +38,17 @@ public final class SyncEngine {
         self.crypto = crypto
         self.stateURL = stateURL
         state = (try? JSONDecoder().decode(State.self, from: Data(contentsOf: stateURL))) ?? State()
-        if state.revisions.isEmpty && state.cursor == 0 {
-            // First sync from this Mac: everything already here goes up.
-            state.dirty = Set(store.records.map(\.id))
-        }
+        // On a first sync everything already here goes up. Later, so does whatever was added or edited while sync was off:
+        // the engine saves its state on every change it hears of, so those are newer than the file.
+        let lastHeard = (try? stateURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        state.dirty.formUnion(store.records.filter { state.revisions[$0.id] == nil || ($0.modified ?? .distantPast) > lastHeard }.map(\.id))
     }
 
     public func noteChanges(_ changed: [UUID], deleted: [UUID]) {
         state.dirty.formUnion(changed)
         state.deleted.formUnion(deleted)
         state.dirty.subtract(deleted)
+        changedMeanwhile.formUnion(changed + deleted)
         save()
     }
 
@@ -72,7 +75,7 @@ public final class SyncEngine {
     private func push() async throws -> Int {
         var pushed = 0
         for id in state.deleted {
-            try await api.delete(id)
+            do { try await api.delete(id) } catch GlideAPI.APIError.status(404, _) {}  // it never reached the server
             state.deleted.remove(id)
             state.revisions[id] = nil
             save()
@@ -82,9 +85,10 @@ public final class SyncEngine {
                 state.dirty.remove(id)
                 continue
             }
+            changedMeanwhile.remove(id)
             try await upload(record)
             pushed += 1
-            state.dirty.remove(id)
+            if !changedMeanwhile.contains(id) { state.dirty.remove(id) }
             save()
         }
         return pushed
@@ -100,7 +104,7 @@ public final class SyncEngine {
             state.revisions[record.id] = try await api.put(record.id, kid: crypto.kid, sealed: sealed, baseRevision: 0).revision
         } catch GlideAPI.APIError.conflict(let current) {
             // Both sides changed it. The copy changed last wins; history edits carry their own newer time.
-            if let theirs = try? open(current), (theirs.modified ?? .distantPast) > (record.modified ?? .distantPast) {
+            if !changedMeanwhile.contains(record.id), let theirs = try? open(current), (theirs.modified ?? .distantPast) > (record.modified ?? .distantPast) {
                 store.applyRemote(theirs)
                 state.revisions[record.id] = current.revision
             } else {

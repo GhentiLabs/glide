@@ -32,6 +32,9 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 Headline()
+                if let problem = app.store.problem {
+                    Text(problem).font(Ghenti.font(13)).foregroundStyle(Ghenti.error).textSelection(.enabled)
+                }
                 if !app.store.records.isEmpty { Stats(records: app.store.records) }
                 GettingStarted()
                 VStack(alignment: .leading, spacing: 14) {

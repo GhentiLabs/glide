@@ -26,6 +26,17 @@ import Testing
         #expect(try await session.bearer() == "access-3")
     }
 
+    @Test func requestsAtTheSameTimeShareOneRefresh() async throws {
+        let session = session(FakeGhenti())
+        try await session.signIn()
+        await session.expireAccessTokenForTesting()
+        async let first = session.bearer()
+        async let second = session.bearer()
+        #expect(try await [first, second] == ["access-2", "access-2"])
+        await session.expireAccessTokenForTesting()
+        #expect(try await session.bearer() == "access-3")
+    }
+
     @Test func vaultKeyIsAcceptedOnlyForThisPersonAndRequest() async throws {
         let fake = FakeGhenti()
         let session = session(fake)

@@ -6,8 +6,9 @@ import Sentry
 /// Neither ever carries dictated text, field contents, app names or anything that identifies the person.
 @MainActor
 enum Telemetry {
-    /// Ghenti's own servers. Empty until that service is deployed, and then nothing is sent for it.
+    /// Ghenti's own servers. Empty until that service is deployed. Until then nothing is sent for it and its switch is hidden.
     static let sentryDSN = ""
+    static var canSendCrashReports: Bool { !sentryDSN.isEmpty }
     static let aptabaseKey = "A-SH-5704737503"
     static let aptabaseHost = "https://aptabase.ghenti.com"
 
@@ -47,7 +48,7 @@ enum Telemetry {
     }
 
     private static func startCrashReports() {
-        guard !sentryDSN.isEmpty, !SentrySDK.isEnabled else { return }
+        guard canSendCrashReports, !SentrySDK.isEnabled else { return }
         SentrySDK.start { options in
             options.dsn = sentryDSN
             options.sendDefaultPii = false

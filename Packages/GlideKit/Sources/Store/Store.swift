@@ -9,6 +9,16 @@ public final class Store {
     /// Newest first.
     public private(set) var records: [DictationRecord]
     public private(set) var dictionary: [DictionaryEntry]
+    private var saveFailed = false
+    /// New names of files that couldn't be read at launch.
+    @ObservationIgnored private let unreadable: [String]
+
+    /// What's wrong with the saved files, in words for the UI.
+    public var problem: String? {
+        if saveFailed { return "Glide couldn't save your latest changes. Check that this Mac has free space." }
+        guard !unreadable.isEmpty else { return nil }
+        return "Glide couldn't read some of its saved data and started fresh. The old data is kept in Library/Application Support/Glide as \(unreadable.formatted())."
+    }
 
     /// Called after every change to the vocabulary list, so the recognizer boosts the new list.
     @ObservationIgnored public var onVocabularyChange: (([DictionaryEntry]) -> Void)?
@@ -23,8 +33,11 @@ public final class Store {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         recordsURL = directory.appendingPathComponent("history.json")
         dictionaryURL = directory.appendingPathComponent("dictionary.json")
-        records = Self.load(recordsURL) ?? []
-        dictionary = Self.load(dictionaryURL) ?? []
+        let history: (items: [DictationRecord], keptAs: String?) = ListFile.load(recordsURL)
+        let words: (items: [DictionaryEntry], keptAs: String?) = ListFile.load(dictionaryURL)
+        records = history.items
+        dictionary = words.items
+        unreadable = [history.keptAs, words.keptAs].compactMap(\.self)
     }
 
     nonisolated public static var defaultDirectory: URL {
@@ -170,17 +183,8 @@ public final class Store {
         return gone
     }
 
-    private static func load<T: Decodable>(_ url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
-
-    private func save<T: Encodable>(_ value: T, to url: URL) {
-        do {
-            try JSONEncoder().encode(value).write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        } catch {
-            assertionFailure("Glide could not save \(url.lastPathComponent): \(error)")
-        }
+    private func save<T: Encodable>(_ items: [T], to url: URL) {
+        let failed = !ListFile.save(items, to: url)
+        if saveFailed != failed { saveFailed = failed }
     }
 }
