@@ -355,6 +355,7 @@ final class Dictation {
 
     private func finish(_ samples: [Float], released: ContinuousClock.Instant,
                         snapshot: Task<FieldSnapshot?, Never>?, app: NSRunningApplication?) async {
+        let started = ContinuousClock.now
         let peak = samples.lazy.map(abs).max() ?? 0
         log.notice("captured \(samples.count / 16) ms, peak \(peak)")
         // A muted or denied microphone records exact silence rather than failing.
@@ -370,6 +371,7 @@ final class Dictation {
             log.error("recognition failed: \(error.localizedDescription, privacy: .public)")
             return show(.error(.recognitionFailed(error.localizedDescription)))
         }
+        let speechTime = ContinuousClock.now - started
         let raw = personalization.applySpellings(to: recognized.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !raw.isEmpty else {
             log.notice("recognizer returned no text")
@@ -378,7 +380,9 @@ final class Dictation {
         let initial = await snapshot?.value
         let appID = app?.bundleIdentifier
         let style = personalization.style(for: appID)
+        let cleanupStarted = ContinuousClock.now
         let cleaned = await cleaner.actor.clean(raw, style: style, spokenQuotes: UserDefaults.standard.bool(forKey: "spokenQuotes"))
+        let cleanupTime = ContinuousClock.now - cleanupStarted
         guard !cleaned.isEmpty else { return show(.error(.nothingHeard)) }
         let cleanup = await cleaner.actor.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"
         log.notice("cleanup: \(cleanup, privacy: .public)")
@@ -403,7 +407,13 @@ final class Dictation {
         // Never for a password field: that recording would hold the password.
         if UserDefaults.standard.object(forKey: "keepRecordings") as? Bool ?? true { keepRecording(samples, for: record.id) }
         Telemetry.event("dictation", ["seconds": Self.bucket(Double(samples.count) / 16_000)])
-        log.notice("release to paste: \(Int((ContinuousClock.now - released) / .milliseconds(1))) ms for \(samples.count / 16) ms of audio")
+        let total = ContinuousClock.now - released, queued = started - released
+        let other = total - queued - speechTime - cleanupTime
+        func ms(_ duration: Duration) -> Int { Int(duration / .milliseconds(1)) }
+        log.notice("""
+            release to paste start: \(ms(total)) ms for \(samples.count / 16) ms of audio \
+            (queued \(ms(queued)), speech \(ms(speechTime)), cleanup \(ms(cleanupTime)), other \(ms(other)))
+            """)
         await paste(text, in: app, target: field, original: initial?.field, record: record.id)
     }
 
