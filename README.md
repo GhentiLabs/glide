@@ -104,6 +104,16 @@ done
 python training/coreml/compact.py "$OUTPUT" "$COMPACT"
 ```
 
+## Benchmarking a change
+
+`swift run -c release glide-bench <folder>` (in `Packages/GlideKit`) scores the speech model on a folder of clips, each with a same-named `.txt` reference.
+
+If a change touches speech recognition or cleanup, commit it, run `python3 benchmark/compare.py` (Python 3.11 or later) and paste
+the table into the pull request. It builds your branch and the commit it started from, and runs both on the same public
+recordings and cleanup cases. Keep the Mac plugged in and otherwise idle. The script fails if the text got clearly worse. Times
+are yours to judge: where the ranges overlap it is noise, and a speedup should show up in a second run too. Each recording is
+passed in whole, as after the key is released, so work done while the key is held isn't measured.
+
 ## Releasing
 
 Installed copies update through [Sparkle](https://sparkle-project.org): they read `appcast.xml` from the latest published GitHub release, download the update in the background, and show a Restart button at the bottom left of the main window.
@@ -111,5 +121,3 @@ Installed copies update through [Sparkle](https://sparkle-project.org): they rea
 One-time setup: accept any pending agreement at developer.apple.com, save notary credentials with `xcrun notarytool store-credentials glide --apple-id <Apple ID> --team-id KSH6P6Y39N` (it asks for an app-specific password from account.apple.com), and run `./scripts/sparkle-key.sh` to put the update signing key in Google Secret Manager and print the public key for `SUPublicEDKey` in `project.yml`.
 
 Per release: bump `MARKETING_VERSION` in `project.yml`, commit, run `./scripts/release.sh`, check the draft, then publish it with `gh release edit v<version> --draft=false --latest`. Publishing is what the website and the updater pick up.
-
-`swift run -c release glide-bench <folder>` (in `Packages/GlideKit`) scores the speech model on a folder of clips, each with a same-named `.txt` reference.
