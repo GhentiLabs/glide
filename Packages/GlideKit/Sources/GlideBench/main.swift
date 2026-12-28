@@ -19,6 +19,7 @@ import Recognizer
 // count per recording, then how far apart the voiceprints of one person in two recordings are, against two people's.
 // With a count, the split is told how many people spoke, as it is when the user redoes one.
 //
+// Called by benchmark/compare.py with an isolated home directory.
 // Usage: glide-bench dictation <folder> [cases.jsonl]
 // Runs what the app does after the key is released, speech and then cleanup, on the same kind of folder. Then cleans each
 // case's `input` in its `style`. Prints a line of JSON for each, which benchmark/compare.py reads.
@@ -94,6 +95,11 @@ if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "d
     let encoder = JSONEncoder()
     func emit(_ row: some Encodable) throws { print(String(decoding: try encoder.encode(row), as: UTF8.self)) }
 
+    guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
+          URL.applicationSupportDirectory.path == home + "/Library/Application Support" else {
+        print("Run python3 benchmark/compare.py to use separate copies of the models.")
+        exit(2)
+    }
     let recognizer = SpeechRecognizer(), cleaner = Cleaner(.compact)
     try await recognizer.prepare { _ in }
     try await cleaner.prepare(standIn: false) { _ in }

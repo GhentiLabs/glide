@@ -4,7 +4,7 @@
 
 Exits with 1 when the text got clearly worse. Times are only reported: a busy or hot Mac moves them by more than most changes do.
 Speech comes from LibriSpeech dev-clean (https://www.openslr.org/12, CC BY 4.0), downloaded once (338 MB). It has few fillers, so
-cleanup is judged on training/cleanup/testset.jsonl. Everything made here stays in build/benchmark, which is safe to delete.
+cleanup is judged on training/cleanup/testset.jsonl. Clips, model copies and the base checkout live in build/benchmark.
 """
 
 import argparse
@@ -39,6 +39,7 @@ CHAPTERS = {
     60: ["5895-34615"],
     180: ["84-121550"],
 }
+CLIP_SPECS = {f"{limit:03}s-{chapter}": (limit, chapter) for limit, chapters in CHAPTERS.items() for chapter in chapters}
 # How much worse is clearly worse. Regrouping the model's calls can flip a near-tie either way, so a few changes are allowed.
 MAX_ADDED_WER = 0.5  # percentage points
 MAX_LOST_CASES = 4
@@ -61,18 +62,17 @@ def fetch_archive() -> None:
 
 def make_clips() -> None:
     """Joins the first sentences of each chapter, as many as fit, into one clip with a .txt of what was said."""
-    clips = {f"{limit:03}s-{chapter}": (limit, chapter) for limit, chapters in CHAPTERS.items() for chapter in chapters}
-    if {f.stem for f in CLIPS.glob("*.wav")} == clips.keys():
+    if all({f.stem for f in CLIPS.glob(pattern)} == CLIP_SPECS.keys() for pattern in ("*.wav", "*.txt")):
         return
     fetch_archive()
     shutil.rmtree(CLIPS, ignore_errors=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temporary, tarfile.open(ARCHIVE) as tar:
         out = Path(temporary, "clips")
         out.mkdir()
-        chapters = {chapter for _, chapter in clips.values()}
+        chapters = {chapter for _, chapter in CLIP_SPECS.values()}
         files = {Path(m.name).name: tar.extractfile(m).read() for m in tar
                  if m.isfile() and "-".join(Path(m.name).parts[2:4]) in chapters}  # LibriSpeech/dev-clean/1272/135031/...
-        for name, (limit, chapter) in clips.items():
+        for name, (limit, chapter) in CLIP_SPECS.items():
             lines = files[f"{chapter}.trans.txt"].decode().splitlines()
             said = []
             with wave.open(str(out / f"{name}.wav"), "wb") as clip:
@@ -112,10 +112,15 @@ def build(checkout: Path) -> Path:
 
 def build_base(revision: str) -> Path:
     checkout = WORK / "base"
-    if checkout.exists():
-        subprocess.run(["git", "-C", checkout, "checkout", "--quiet", "--force", "--detach", revision], check=True)
-    else:
+    if not checkout.exists():
         git("worktree", "add", "--quiet", "--force", "--detach", str(checkout), revision)
+    else:
+        # Git would otherwise walk up to the developer's checkout if the cache were incomplete.
+        if git("-C", str(checkout), "rev-parse", "--show-toplevel") != str(checkout) or git("-C", str(checkout), "status", "--porcelain"):
+            sys.exit(f"Expected a clean Git worktree at {checkout}. Check its contents before retrying.")
+        git("-C", str(checkout), "checkout", "--quiet", "--detach", revision)
+    if not (checkout / "benchmark/compare.py").is_file():
+        sys.exit(f"{revision} predates the dictation benchmark. Use --base HEAD for a self-comparison.")
     return build(checkout)
 
 
@@ -127,7 +132,10 @@ def run(bench: Path, *cases: Path) -> tuple[dict[str, dict], dict[str, dict]]:
     if result.returncode:
         sys.exit(f"{bench} failed:\n{result.stdout[-1000:]}")
     rows = [json.loads(line) for line in result.stdout.splitlines()]
-    return {r["clip"]: r for r in rows if "clip" in r}, {r["id"]: r for r in rows if "id" in r}
+    clips = {r["clip"]: r for r in rows if "clip" in r}
+    if clips.keys() != CLIP_SPECS.keys():
+        sys.exit(f"{bench} returned an unexpected set of clips. Check {CLIPS}.")
+    return clips, {r["id"]: r for r in rows if "id" in r}
 
 
 def is_right(case: dict, output: str) -> bool:
@@ -152,6 +160,8 @@ def time_rows(base: list[dict], branch: list[dict]) -> list[str]:
 def report(revisions: list[str], runs: list[list[dict]], outputs: list[dict]) -> list[str]:
     """Prints the table, and each text that differs to stderr. Returns what got clearly worse. Every list is base, then branch."""
     cases = [json.loads(line) for line in TESTSET.read_text().splitlines()]
+    if any(side.keys() != {case["id"] for case in cases} for side in outputs):
+        sys.exit(f"Cleanup outputs do not match the cases in {TESTSET}.")
     right = [{c["id"] for c in cases if is_right(c, side[c["id"]]["output"])} for side in outputs]
     clips = [side[0] for side in runs]
     words = sum(c["words"] for c in clips[0].values())
@@ -187,9 +197,9 @@ def main() -> None:
     base = git("rev-parse", "--short", args.base or git("merge-base", "origin/main", "HEAD"))
     branch = git("rev-parse", "--short", "HEAD") + (" + uncommitted" if git("status", "--porcelain") else "")
     WORK.mkdir(parents=True, exist_ok=True)
+    benches = [build_base(base), build(ROOT)]
     make_clips()
     copy_models()
-    benches = [build_base(base), build(ROOT)]
 
     runs: list[list[dict]] = [[], []]
     outputs: list[dict] = [{}, {}]
@@ -197,12 +207,18 @@ def main() -> None:
         for side in (0, 1) if n % 2 == 0 else (1, 0):  # whichever runs first tends to be slower
             print(f"Round {n + 1} of {args.rounds}, {('base', 'branch')[side]}", file=sys.stderr)
             clips, cleaned = run(benches[side], *([TESTSET] if n == 0 else []))
+            if n:
+                for name, clip in clips.items():
+                    first = runs[side][0][name]
+                    if any(clip[key] != first[key] for key in ("text", "speechErrors", "finalErrors")):
+                        sys.exit(f"Inconsistent results for {name} on {benches[side]} in round {n + 1}.")
             runs[side].append(clips)
             outputs[side] |= cleaned
 
     chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
     macos = subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()
-    print(f"{chip}, macOS {macos}. Times are the median of {args.rounds} alternating runs, with the fastest and slowest.\n")
+    timing = f"Median of {args.rounds} alternating runs (min-max)." if args.rounds > 1 else "One run per side."
+    print(f"{chip}, macOS {macos}. {timing}\n")
     worse = report([base, branch], runs, outputs)
     print(f"\nQuality: {'WORSE, ' + ' and '.join(worse) if worse else 'no clear regression'}")
     sys.exit(1 if worse else 0)

@@ -108,11 +108,15 @@ python training/coreml/compact.py "$OUTPUT" "$COMPACT"
 
 `swift run -c release glide-bench <folder>` (in `Packages/GlideKit`) scores the speech model on a folder of clips, each with a same-named `.txt` reference.
 
-If a change touches speech recognition or cleanup, commit it, run `python3 benchmark/compare.py` (Python 3.11 or later) and paste
-the table into the pull request. It builds your branch and the commit it started from, and runs both on the same public
-recordings and cleanup cases. Keep the Mac plugged in and otherwise idle. The script fails if the text got clearly worse. Times
-are yours to judge: where the ranges overlap it is noise, and a speedup should show up in a second run too. Each recording is
-passed in whole, as after the key is released, so work done while the key is held isn't measured.
+For speech or cleanup changes, commit your work, run `python3 benchmark/compare.py` (Python 3.11+ and Xcode) on a quiet,
+plugged-in Mac and paste the table into the pull request. The script alternates your checkout with its common ancestor
+with `origin/main`. Use `--base HEAD` to measure timing noise. Both revisions need this benchmark.
+
+The first run downloads [LibriSpeech dev-clean](https://www.openslr.org/12) (338 MB, CC BY 4.0) and copies or downloads
+the speech and Tern Compact models. The script tests seven clips and 442 cleanup cases. It fails if either word error
+rate rises by more than 0.5 percentage points or the cleanup score drops by more than four cases. Review every changed
+text printed to stderr and repeat any apparent speedup. Each clip arrives whole, so this measures warm inference after
+release and excludes work during recording.
 
 ## Releasing
 
