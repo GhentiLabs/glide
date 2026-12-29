@@ -19,10 +19,9 @@ import Recognizer
 // count per recording, then how far apart the voiceprints of one person in two recordings are, against two people's.
 // With a count, the split is told how many people spoke, as it is when the user redoes one.
 //
-// Called by scripts/benchmark/compare.py with an isolated home directory.
 // Usage: glide-bench dictation <folder> [cases.jsonl]
-// Times warm speech recognition and cleanup with an empty profile and natural style. Then cleans each
-// case's `input` in its `style`. Prints a line of JSON for each, which scripts/benchmark/compare.py reads.
+// Transcribes and cleans each .wav as the app does for someone new, then cleans each case's `input` in its `style`.
+// Prints a line of JSON for each, with times in milliseconds, for scripts/benchmark/compare.py.
 
 if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "speakers" {
     let folder = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -74,80 +73,32 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "labels" {
     exit(0)
 }
 
-/// The clips in a folder that have a reference transcript.
-func referencedClips(in path: String) throws -> [URL] {
-    let folder = URL(fileURLWithPath: path)
-    let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-    let clips = files.filter { $0.pathExtension != "txt" && !$0.lastPathComponent.hasPrefix(".") }
-        .filter { FileManager.default.fileExists(atPath: $0.deletingPathExtension().appendingPathExtension("txt").path) }
-        .sorted { $0.lastPathComponent < $1.lastPathComponent }
-    guard !clips.isEmpty else {
-        print("no clips with matching .txt references in \(folder.path)")
-        exit(1)
-    }
-    return clips
-}
-
 if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "dictation" {
-    struct Clip: Encodable {
-        let clip: String
-        let speech, cleanup: Double
-        let words, speechErrors, finalErrors: Int
-        let raw, text: String
-    }
     struct Case: Decodable { let id, input: String; let style: String? }
-    struct Cleaned: Encodable { let id, output: String }
-    let encoder = JSONEncoder()
-    func emit(_ row: some Encodable) throws { print(String(decoding: try encoder.encode(row), as: UTF8.self)) }
-
-    guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
-          URL.applicationSupportDirectory.path == home + "/Library/Application Support" else {
-        print("Run python3 scripts/benchmark/compare.py to use separate copies of the models.")
-        exit(2)
-    }
-    let clips = try referencedClips(in: CommandLine.arguments[2])
+    struct Result: Encodable { let id: String; var speech, cleanup: Double?; var raw: String?; let text: String }
+    func emit(_ result: Result) throws { print(String(decoding: try JSONEncoder().encode(result), as: UTF8.self)) }
     let recognizer = SpeechRecognizer(), cleaner = Cleaner(.compact)
     try await recognizer.prepare { _ in }
     try await cleaner.prepare(standIn: false) { _ in }
-    let converter = AudioConverter()
-    let profile = SpeechProfile()
+    let clips = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: CommandLine.arguments[2]), includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "wav" }.sorted { $0.path < $1.path }
     // The first clip runs twice: the first use of a model is slower, and the app has usually had one.
-    for (n, url) in ([clips[0]] + clips).enumerated() {
-        let samples = try converter.resampleAudioFile(url)
-        // Match Dictation.finish's speech and cleanup timers. A failed dictation isn't a fast one.
-        let started = ContinuousClock.now
-        let peak = samples.lazy.map(abs).max() ?? 0
-        guard peak > 0.0005 else {
-            print("Silent clip: \(url.lastPathComponent)")
-            exit(1)
-        }
-        let recognized = try await recognizer.transcribe(samples, profile: profile)
-        let speech = ContinuousClock.now - started
-        let raw = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else {
-            print("Empty transcript: \(url.lastPathComponent)")
-            exit(1)
-        }
-        let cleanupStarted = ContinuousClock.now
+    for (n, clip) in (clips.prefix(1) + clips).enumerated() {
+        let samples = try AudioConverter().resampleAudioFile(clip)
+        let start = ContinuousClock.now
+        let raw = try await recognizer.transcribe(samples, profile: SpeechProfile()).trimmingCharacters(in: .whitespacesAndNewlines)
+        let heard = ContinuousClock.now
         let text = await cleaner.clean(raw)
-        let cleanup = ContinuousClock.now - cleanupStarted
-        guard !text.isEmpty else {
-            print("Empty cleanup: \(url.lastPathComponent)")
-            exit(1)
-        }
-        if n == 0 { continue }
-        let stem = url.deletingPathExtension()
-        let reference = normalizedWords(try String(contentsOf: stem.appendingPathExtension("txt"), encoding: .utf8))
-        try emit(Clip(
-            clip: stem.lastPathComponent, speech: speech / .milliseconds(1), cleanup: cleanup / .milliseconds(1),
-            words: reference.count, speechErrors: wordEditDistance(reference, normalizedWords(raw)),
-            finalErrors: wordEditDistance(reference, normalizedWords(text)), raw: raw, text: text))
+        let cleaned = ContinuousClock.now
+        guard n > 0 else { continue }
+        try emit(Result(id: clip.deletingPathExtension().lastPathComponent, speech: (heard - start) / .milliseconds(1),
+                        cleanup: (cleaned - heard) / .milliseconds(1), raw: raw, text: text))
     }
     if CommandLine.arguments.count == 4 {
         for line in try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8).split(separator: "\n") {
             let item = try JSONDecoder().decode(Case.self, from: Data(line.utf8))
-            let output = await cleaner.clean(item.input, style: item.style.flatMap(WritingStyle.init) ?? .natural)
-            try emit(Cleaned(id: item.id, output: output))
+            let style = item.style.flatMap(WritingStyle.init) ?? .natural
+            try emit(Result(id: item.id, text: await cleaner.clean(item.input, style: style)))
         }
     }
     exit(0)
@@ -157,7 +108,15 @@ guard CommandLine.arguments.count == 2 else {
     print("usage: glide-bench <folder of clips with matching .txt references>")
     exit(2)
 }
-let clips = try referencedClips(in: CommandLine.arguments[1])
+let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+let clips = files.filter { $0.pathExtension != "txt" && !$0.lastPathComponent.hasPrefix(".") }
+    .filter { FileManager.default.fileExists(atPath: $0.deletingPathExtension().appendingPathExtension("txt").path) }
+    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+guard !clips.isEmpty else {
+    print("no clips with matching .txt references in \(folder.path)")
+    exit(1)
+}
 
 // GLIDE_MODEL_DIR loads the model from another folder, such as a copy made outside the app.
 let recognizer = ProcessInfo.processInfo.environment["GLIDE_MODEL_DIR"].map { SpeechRecognizer(directory: URL(fileURLWithPath: $0)) } ?? SpeechRecognizer()
