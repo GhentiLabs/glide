@@ -72,6 +72,25 @@ public enum EditTracker {
         }
     }
 
+    /// How a paste shows up in the field.
+    public enum Landing: Sendable {
+        case text(Paste)
+        /// Terminal agents collapse a long paste into a token such as `[Pasted text #1 +3 lines]`.
+        case placeholder
+
+        /// Nil unless `value` holds a copy of the words or a placeholder that `before` didn't. Any other change proves
+        /// nothing, since a terminal's output shares the field with its prompt.
+        public init?(_ pasted: String, in value: String, cursor: Int?, before: String?) {
+            if let paste = Paste(pasted, in: value, cursor: cursor, before: before) {
+                self = .text(paste)
+            } else if let before, addsPlaceholder(value, to: before) {
+                self = .placeholder
+            } else {
+                return nil
+            }
+        }
+    }
+
     /// Runs until the user moves on or the task is cancelled (a new dictation), which counts as superseded.
     public static func track(
         pasted: String, initial: Paste? = nil, timing: Timing = .standard, returns: @escaping @Sendable () -> Int,
@@ -159,6 +178,15 @@ public enum EditTracker {
 
     /// Runs of whitespace as one space, so a terminal re-wrapping a line doesn't look like an edit.
     static func collapsed(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    /// Compares each token's count, so an earlier placeholder that is still there, or scrolled away, isn't taken for a new one.
+    private static func addsPlaceholder(_ value: String, to before: String) -> Bool {
+        func placeholders(_ text: String) -> [Substring: Int] {
+            collapsed(text).matches(of: /\[Pasted [^\[\]]+\]/).reduce(into: [:]) { $0[$1.output, default: 0] += 1 }
+        }
+        let earlier = placeholders(before)
+        return placeholders(value).contains { $0.value > earlier[$0.key, default: 0] }
+    }
 
     private static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
 
