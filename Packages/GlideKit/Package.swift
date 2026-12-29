@@ -21,7 +21,7 @@ let package = Package(
         .executable(name: "glide-bench", targets: ["GlideBench"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4"),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8"),
         .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.31.4"),
         .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.4.0"),
     ],
