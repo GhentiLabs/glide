@@ -447,7 +447,7 @@ final class Dictation {
         tracking?.cancel()
         let returnCount = listener?.returnCount
         var unchanged = before != nil
-        var observed: EditTracker.Paste?
+        var landing: EditTracker.Landing?
         func verify() async -> Inserter.Check {
             guard NSWorkspace.shared.frontmostApplication == app, !IsSecureEventInputEnabled() else { return .lostFocus }
             guard let field else { return .unavailable }
@@ -458,8 +458,8 @@ final class Dictation {
                 return before == nil ? .unavailable : .waiting
             case .text(let value, let cursor):
                 if value != before { unchanged = false }
-                observed = EditTracker.Paste(text, in: value, cursor: cursor, before: before)
-                return observed == nil ? .waiting : .confirmed
+                landing = EditTracker.Landing(text, in: value, cursor: cursor, before: before)
+                return landing == nil ? .waiting : .confirmed
             }
         }
         let result = await Inserter.paste(text, to: pid, verify: verify)
@@ -475,16 +475,23 @@ final class Dictation {
             while await verify() == .waiting, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(60))
             }
-            Telemetry.event("paste_fallback", ["read": "yes", "inserted": observed == nil ? "no" : "yes"])
-            guard observed != nil else { return failed(.pastedTextNotFound) }
+            Telemetry.event("paste_fallback", ["read": "yes", "inserted": landing == nil ? "no" : "yes"])
+            guard landing != nil else { return failed(.pastedTextNotFound) }
         case .confirmed, .unverified: break
         }
-        log.notice("paste \(observed == nil ? "read, field unavailable" : "confirmed", privacy: .public)")
+        let initial: EditTracker.Paste?, status: String
+        switch landing {
+        case .text(let paste): (initial, status) = (paste, "confirmed")
+        case .placeholder: (initial, status) = (nil, "confirmed as a placeholder")
+        case nil: (initial, status) = (nil, "read, field unavailable")
+        }
+        log.notice("paste \(status, privacy: .public)")
         if !recording { show(.completed) }
         guard let record else { return }
         offerHandsFreeTip()
         guard !recording, pendingDeliveries == 1 else { return skip(record, .replacedByNewDictation) }
-        track(record, pasted: text, field: field, initial: observed)
+        if case .placeholder = landing { return skip(record, .pastedTextNotFound) }
+        track(record, pasted: text, field: field, initial: initial)
     }
 
     // MARK: Learning from edits
