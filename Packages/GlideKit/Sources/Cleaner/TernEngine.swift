@@ -153,8 +153,9 @@ final class TernEngine: CleanupDecoder {
             }
             var best = [Float](repeating: -.infinity, count: chunk.count)
             var ids = [Int32](repeating: -1, count: chunk.count)
-            for (i, head) in heads.enumerated() {
-                let result = try head.prediction(from: MLDictionaryFeatureProvider(dictionary: ["h": x]))
+            let input = try MLDictionaryFeatureProvider(dictionary: ["h": x])
+            // Each head alternates between the Neural Engine and the CPU, so side by side they fill each other's gaps.
+            for (i, result) in try heads.concurrentMap({ try $0.prediction(from: input) }).enumerated() {
                 let values = try output(result, "values"), indices = try output(result, "indices")
                 for row in chunk.indices {
                     for col in 0..<8 {
@@ -170,5 +171,18 @@ final class TernEngine: CleanupDecoder {
             guard ids.allSatisfy({ 0 <= $0 && $0 < 262144 }) else { throw Invalid.output("indices") }
             return ids
         }
+    }
+}
+
+extension Array {
+    func concurrentMap<Output>(_ transform: (Element) throws -> Output) throws -> [Output] {
+        var results = [Result<Output, any Error>?](repeating: nil, count: count)
+        results.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let (elements, transform, buffer) = (self, transform, buffer)
+            DispatchQueue.concurrentPerform(iterations: elements.count) { i in
+                buffer[i] = Result { try transform(elements[i]) }
+            }
+        }
+        return try results.map { try $0!.get() }
     }
 }
