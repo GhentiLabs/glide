@@ -89,9 +89,9 @@ func referencedClips(in path: String) throws -> [URL] {
 }
 
 if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "dictation" {
-    struct Clip: Encodable { let clip: String; let speech, cleanup: Double; let words, speechErrors, finalErrors: Int; let text: String }
+    struct Clip: Encodable { let clip: String; let speech, cleanup: Double; let words, speechErrors, finalErrors: Int; let raw, text: String }
     struct Case: Decodable { let id, input: String; let style: String? }
-    struct Cleaned: Encodable { let id, output: String; let sec: Double }
+    struct Cleaned: Encodable { let id, output: String }
     let encoder = JSONEncoder()
     func emit(_ row: some Encodable) throws { print(String(decoding: try encoder.encode(row), as: UTF8.self)) }
 
@@ -117,14 +117,13 @@ if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "d
         try emit(Clip(
             clip: url.deletingPathExtension().lastPathComponent, speech: (heard - released) / .milliseconds(1), cleanup: cleanup / .milliseconds(1),
             words: reference.count, speechErrors: wordEditDistance(reference, normalizedWords(raw)),
-            finalErrors: wordEditDistance(reference, normalizedWords(text)), text: text))
+            finalErrors: wordEditDistance(reference, normalizedWords(text)), raw: raw, text: text))
     }
     if CommandLine.arguments.count == 4 {
         for line in try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8).split(separator: "\n") {
             let item = try JSONDecoder().decode(Case.self, from: Data(line.utf8))
-            let start = ContinuousClock.now
             let output = await cleaner.clean(item.input, style: item.style.flatMap(WritingStyle.init) ?? .natural)
-            try emit(Cleaned(id: item.id, output: output, sec: (ContinuousClock.now - start) / .seconds(1)))
+            try emit(Cleaned(id: item.id, output: output))
         }
     }
     exit(0)

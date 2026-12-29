@@ -113,10 +113,12 @@ plugged-in Mac and paste the table into the pull request. The script alternates 
 with `origin/main`. Use `--base HEAD` to measure timing noise. Both revisions need this benchmark.
 
 The first run downloads [LibriSpeech dev-clean](https://www.openslr.org/12) (338 MB, CC BY 4.0) and copies or downloads
-the speech and Tern Compact models. The script tests seven clips and 442 cleanup cases. It fails if either word error
-rate rises by more than 0.5 percentage points or the cleanup score drops by more than four cases. Review every changed
-text printed to stderr and repeat any apparent speedup. Each clip arrives whole, so this measures warm inference after
-release and excludes work during recording.
+the speech and Tern Compact models. It fails if any of the seven clips gains even one word error before or after cleanup,
+or if any of the 442 cleanup cases that previously passed now fails. Review changes to raw transcripts and cleaned text
+on stderr, even when error counts match. The 20 prompt cases use natural style because Glide has no prompt style.
+
+Timing is advisory. Treat overlapping ranges or a single run as inconclusive and repeat any apparent speedup. Each
+clip arrives whole, so the times cover warm inference after release and exclude work during recording.
 
 ## Releasing
 

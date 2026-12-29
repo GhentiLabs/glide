@@ -2,7 +2,7 @@
 
     python3 benchmark/compare.py [--base REVISION] [--rounds N]     # needs Python 3.11 and Xcode, nothing else
 
-Exits with 1 when the text got clearly worse. Times are only reported: a busy or hot Mac moves them by more than most changes do.
+Exits with 1 if any clip has more word errors or a passing cleanup case fails. Times are advisory.
 Speech comes from LibriSpeech dev-clean (https://www.openslr.org/12, CC BY 4.0), downloaded once (338 MB). It has few fillers, so
 cleanup is judged on training/cleanup/testset.jsonl. Clips, model copies and the base checkout live in build/benchmark.
 """
@@ -40,9 +40,6 @@ CHAPTERS = {
     180: ["84-121550"],
 }
 CLIP_SPECS = {f"{limit:03}s-{chapter}": (limit, chapter) for limit, chapters in CHAPTERS.items() for chapter in chapters}
-# How much worse is clearly worse. Regrouping the model's calls can flip a near-tie either way, so a few changes are allowed.
-MAX_ADDED_WER = 0.5  # percentage points
-MAX_LOST_CASES = 4
 
 
 def git(*args: str) -> str:
@@ -96,7 +93,9 @@ def copy_models() -> None:
     copies = HOME / MODELS
     copies.mkdir(parents=True, exist_ok=True)
     for model in (Path.home() / MODELS).glob("*"):
-        if model.is_dir() and model.suffix != ".partial" and not (copies / model.name).exists():
+        if model.name != "fluid-speech-pro-coreml" and not model.name.startswith("tern-e2b-compact-"):
+            continue
+        if model.is_dir() and not model.is_symlink() and not model.suffix and not (copies / model.name).exists():
             unfinished = copies / f"{model.name}.copying"
             shutil.rmtree(unfinished, ignore_errors=True)
             subprocess.run(["cp", "-cR", model, unfinished], check=True)
@@ -124,18 +123,29 @@ def build_base(revision: str) -> Path:
     return build(checkout)
 
 
-def run(bench: Path, *cases: Path) -> tuple[dict[str, dict], dict[str, dict]]:
+def run(bench: Path, cases: dict) -> tuple[dict[str, dict], dict[str, dict]]:
     """What glide-bench measured for each clip, and for each cleanup case."""
     # Core Foundation takes the home folder from this variable, so the app's own model paths lead to the copies.
-    result = subprocess.run([bench, "dictation", CLIPS, *cases], env=os.environ | {"CFFIXED_USER_HOME": str(HOME)},
-                            stdout=subprocess.PIPE, text=True)
+    args = [bench, "dictation", CLIPS] + ([TESTSET] if cases else [])
+    result = subprocess.run(args, env=os.environ | {"CFFIXED_USER_HOME": str(HOME)},
+                            stdout=subprocess.PIPE, text=True, check=False)
     if result.returncode:
         sys.exit(f"{bench} failed:\n{result.stdout[-1000:]}")
     rows = [json.loads(line) for line in result.stdout.splitlines()]
     clips = {r["clip"]: r for r in rows if "clip" in r}
+    cleaned = {r["id"]: r for r in rows if "id" in r}
+    if len(rows) != len(clips) + len(cleaned):
+        sys.exit(f"{bench} returned duplicate or unrecognized rows.")
     if clips.keys() != CLIP_SPECS.keys():
         sys.exit(f"{bench} returned an unexpected set of clips. Check {CLIPS}.")
-    return clips, {r["id"]: r for r in rows if "id" in r}
+    if cleaned.keys() != cases.keys():
+        sys.exit(f"Cleanup outputs do not match the cases in {TESTSET}.")
+    for name, clip in clips.items():
+        if clip["words"] <= 0:
+            sys.exit(f"Empty reference for {name}. Check {CLIPS}.")
+        if "raw" not in clip:
+            sys.exit(f"{bench} lacks raw transcripts. Choose a base with this benchmark.")
+    return clips, cleaned
 
 
 def is_right(case: dict, output: str) -> bool:
@@ -146,44 +156,52 @@ def is_right(case: dict, output: str) -> bool:
 def time_rows(base: list[dict], branch: list[dict]) -> list[str]:
     """The middle run, with the fastest and slowest. Where the two ranges overlap, the difference may be noise."""
     rows = []
-    for limit in CHAPTERS:
+    for limit, chapters in CHAPTERS.items():
+        names = [f"{limit:03}s-{chapter}" for chapter in chapters]
         for step in ("speech", "cleanup"):
             sides = []
             for runs in (base, branch):
-                sides.append([sum(c[step] for name, c in clips.items() if name.startswith(f"{limit:03}s-")) / len(CHAPTERS[limit])
-                              for clips in runs])
+                sides.append([sum(clips[name][step] for name in names) / len(names) for clips in runs])
+            before, after = sides
+            overlap = max(min(before), min(after)) <= min(max(before), max(after))
+            change = "inconclusive"
+            if len(before) > 1 and not overlap and median(before) > 0:
+                change = f"{median(after) / median(before) - 1:+.1%}"
             cells = [f"{median(s):.0f} ms ({min(s):.0f}-{max(s):.0f})" for s in sides]
-            rows.append(f"| {step.capitalize()}, up to {limit} s of audio | {cells[0]} | {cells[1]} | {median(sides[1]) / median(sides[0]) - 1:+.1%} |")
+            rows.append(f"| {step.capitalize()}, up to {limit} s of audio | {cells[0]} | {cells[1]} | {change} |")
     return rows
 
 
-def report(revisions: list[str], runs: list[list[dict]], outputs: list[dict]) -> list[str]:
-    """Prints the table, and each text that differs to stderr. Returns what got clearly worse. Every list is base, then branch."""
-    cases = [json.loads(line) for line in TESTSET.read_text().splitlines()]
-    if any(side.keys() != {case["id"] for case in cases} for side in outputs):
-        sys.exit(f"Cleanup outputs do not match the cases in {TESTSET}.")
-    right = [{c["id"] for c in cases if is_right(c, side[c["id"]]["output"])} for side in outputs]
-    clips = [side[0] for side in runs]
-    words = sum(c["words"] for c in clips[0].values())
-    wer = {step: [100 * sum(c[f"{step}Errors"] for c in side.values()) / words for side in clips] for step in ("speech", "final")}
-    texts = [{name: c["text"] for name, c in clips[i].items()} | {id: c["output"] for id, c in outputs[i].items()} for i in (0, 1)]
-    changed = [name for name in texts[0] if texts[0][name] != texts[1][name]]
-    typical = [median(c["sec"] for c in side.values()) * 1000 for side in outputs]
-
+def report(revisions: list[str], runs: list[list[dict]], outputs: list[dict], cases: dict) -> list[str]:
+    """Report totals but judge regressions per example so improvements cannot hide losses."""
     print(f"| | Base {revisions[0]} | Branch {revisions[1]} | Change |\n| --- | --- | --- | --- |")
     print(*time_rows(*runs), sep="\n")
-    print(f"| Cleanup, short texts, run once | {typical[0]:.0f} ms | {typical[1]:.0f} ms | {typical[1] / typical[0] - 1:+.1%} |")
-    for step, label in (("speech", "after speech"), ("final", "after cleanup")):
-        print(f"| Word error rate {label}, {words} words | {wer[step][0]:.2f}% | {wer[step][1]:.2f}% | {wer[step][1] - wer[step][0]:+.2f} points |")
-    print(f"| Cleanup cases right, of {len(cases)} | {len(right[0])} | {len(right[1])} | {len(right[1]) - len(right[0]):+} |")
-    print(f"| Final texts that differ, of {len(texts[0])} | | | {len(changed)} |")
+    base, branch = (side[0] for side in runs)
+    words = sum(c["words"] for c in base.values())
+    worse = []
+    for stage, errors, text in (("Speech", "speechErrors", "raw"), ("Final", "finalErrors", "text")):
+        a, b = (100 * sum(c[errors] for c in side.values()) / words for side in (base, branch))
+        print(f"| {stage} word error rate, {words} words | {a:.2f}% | {b:.2f}% | {b - a:+.2f} points |")
+        lost = [name for name in base if branch[name][errors] > base[name][errors]]
+        if lost:
+            worse.append(f"{stage.lower()} errors increased")
+            print(f"{stage} errors increased on {', '.join(lost)}", file=sys.stderr)
+        changes(stage, text, base, branch)
 
+    before, after = ({key for key, case in cases.items() if is_right(case, side[key]["output"])} for side in outputs)
+    print(f"| Cleanup cases right, of {len(cases)} | {len(before)} | {len(after)} | {len(after) - len(before):+} |")
+    if before - after:
+        worse.append("cleanup cases regressed")
+        print(f"Newly failing cases: {', '.join(sorted(before - after))}", file=sys.stderr)
+    changes("Cleanup", "output", *outputs)
+    return worse
+
+
+def changes(stage: str, field: str, base: dict, branch: dict) -> None:
+    changed = [name for name in base if base[name][field] != branch[name][field]]
+    print(f"| {stage} texts that differ, of {len(base)} | | | {len(changed)} |")
     for name in changed:
-        verdict = " (now right)" if name in right[1] - right[0] else " (now wrong)" if name in right[0] - right[1] else ""
-        print(f"\n{name}{verdict}\n  base    {texts[0][name]}\n  branch  {texts[1][name]}", file=sys.stderr)
-    worse = [f"word error rate {label}" for step, label in (("speech", "after speech"), ("final", "after cleanup"))
-             if wer[step][1] - wer[step][0] > MAX_ADDED_WER]
-    return worse + (["cleanup cases"] if len(right[0]) - len(right[1]) > MAX_LOST_CASES else [])
+        print(f"\n{stage} {name}\n  base    {base[name][field]}\n  branch  {branch[name][field]}", file=sys.stderr)
 
 
 def main() -> None:
@@ -193,6 +211,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be at least 1")
+
+    examples = [json.loads(line) for line in TESTSET.read_text().splitlines()]
+    cases = {c["id"]: c for c in examples if isinstance(c.get("id"), str) and c["id"].strip()}
+    if not cases or len(cases) != len(examples):
+        sys.exit(f"Expected unique, nonempty case IDs in {TESTSET}.")
 
     base = git("rev-parse", "--short", args.base or git("merge-base", "origin/main", "HEAD"))
     branch = git("rev-parse", "--short", "HEAD") + (" + uncommitted" if git("status", "--porcelain") else "")
@@ -206,21 +229,23 @@ def main() -> None:
     for n in range(args.rounds):
         for side in (0, 1) if n % 2 == 0 else (1, 0):  # whichever runs first tends to be slower
             print(f"Round {n + 1} of {args.rounds}, {('base', 'branch')[side]}", file=sys.stderr)
-            clips, cleaned = run(benches[side], *([TESTSET] if n == 0 else []))
-            if n:
-                for name, clip in clips.items():
-                    first = runs[side][0][name]
-                    if any(clip[key] != first[key] for key in ("text", "speechErrors", "finalErrors")):
-                        sys.exit(f"Inconsistent results for {name} on {benches[side]} in round {n + 1}.")
+            clips, cleaned = run(benches[side], cases if n == 0 else {})
+            for name, clip in clips.items():
+                if runs[0] and clip["words"] != runs[0][0][name]["words"]:
+                    sys.exit(f"Reference word count changed for {name}.")
+                if n and any(clip[k] != runs[side][0][name][k] for k in ("raw", "text", "speechErrors", "finalErrors")):
+                    sys.exit(f"Inconsistent results for {name} on {benches[side]} in round {n + 1}.")
             runs[side].append(clips)
-            outputs[side] |= cleaned
+            if n == 0:
+                outputs[side] = cleaned
 
     chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
     macos = subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()
     timing = f"Median of {args.rounds} alternating runs (min-max)." if args.rounds > 1 else "One run per side."
     print(f"{chip}, macOS {macos}. {timing}\n")
-    worse = report([base, branch], runs, outputs)
-    print(f"\nQuality: {'WORSE, ' + ' and '.join(worse) if worse else 'no clear regression'}")
+    print("Timing is advisory. A single run or overlapping ranges are inconclusive.\n")
+    worse = report([base, branch], runs, outputs, cases)
+    print(f"\nQuality: {'WORSE, ' + ' and '.join(worse) if worse else 'no measured regressions'}")
     sys.exit(1 if worse else 0)
 
 
