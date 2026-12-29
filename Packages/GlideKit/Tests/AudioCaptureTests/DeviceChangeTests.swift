@@ -158,6 +158,17 @@ private final class Engines: @unchecked Sendable {
         #expect(!recorder.isRunning)
     }
 
+    @MainActor @Test func aStoppedRecordingReportsNoFailure() async {
+        engines.plugIn(false)
+        recorder.start { _ in Issue.record("The first recording was already over") }
+        _ = recorder.stop()
+        engines.plugIn(true)
+        recorder.start { Issue.record($0) }
+        #expect(recorder.isRunning)
+        await Task { @MainActor in }.value  // runs after any report waiting for the main actor
+        _ = recorder.stop()
+    }
+
     @Test func failsToStartWithNoMicrophone() {
         engines.plugIn(false)
         #expect(throws: (any Error).self) { try recorder.start() }

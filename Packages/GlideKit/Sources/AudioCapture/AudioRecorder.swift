@@ -1,8 +1,10 @@
 @preconcurrency import AVFoundation
+import os
 
 /// Records the default microphone as 16 kHz mono Float32.
 public final class AudioRecorder: @unchecked Sendable {
     public static let sampleRate = 16_000.0
+    private static let log = Logger(subsystem: "com.ghentilabs.glide", category: "microphone")
 
     private static let outFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
@@ -24,6 +26,7 @@ public final class AudioRecorder: @unchecked Sendable {
 
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var stops = 0
     private var pickedMicrophone: String?
     private var converter: AVAudioConverter?
     /// Called on the audio thread with the RMS of each buffer.
@@ -75,9 +78,18 @@ public final class AudioRecorder: @unchecked Sendable {
     public func start() throws { try control.sync { try begin() } }
 
     /// Starts without making the caller wait. Every start does nothing when it's already recording.
-    public func start(onFailure: @escaping @Sendable (any Error) -> Void) {
+    /// `onFailure` isn't called once `stop` has been.
+    public func start(onFailure: @escaping @MainActor (any Error) -> Void) {
+        let stopsBefore = lock.withLock { stops }
         control.async { [self] in
-            do { try begin() } catch { onFailure(error) }
+            do { try begin() } catch {
+                Task { @MainActor in
+                    guard lock.withLock({ stops }) == stopsBefore else {
+                        return Self.log.error("ignored a late microphone failure: \(error.localizedDescription, privacy: .public)")
+                    }
+                    onFailure(error)
+                }
+            }
         }
     }
 
@@ -104,6 +116,7 @@ public final class AudioRecorder: @unchecked Sendable {
 
     /// Stops and returns everything recorded since `start`.
     public func stop() -> [Float] {
+        lock.withLock { stops += 1 }
         control.sync {
             recording = false
             engine?.stop()
