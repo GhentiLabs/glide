@@ -219,8 +219,8 @@ extension SpeechRecognizer {
         return prints.first ?? []
     }
 
-    public func transcribe(_ samples: [Float], profile: SpeechProfile) async throws -> String {
-        let (text, timings) = try await dictation(samples)
+    public func transcribe(_ samples: [Float], profile: SpeechProfile, early: EarlyWindows? = nil) async throws -> String {
+        let (text, timings) = try await dictation(samples, early: early)
         do {
             let observations = try observe(samples, text: text, timings: timings, aliases: Set(profile.examples.map(\.heard)))
             guard !observations.isEmpty || (profile.retry != nil && timings.contains { $0.confidence < Listening.doubtful }),

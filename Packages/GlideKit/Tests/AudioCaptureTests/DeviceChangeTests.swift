@@ -72,13 +72,28 @@ private final class Engines: @unchecked Sendable {
     @Test func keepsRecordingAcrossADeviceChange() async throws {
         try recorder.start()
         say(0.25)
+        let beforeChange = recorder.samples(from: 0)
         await engines.reportChange()
         #expect(try await runs(within: 5))
         say(0.5)
         let samples = recorder.stop()
+        #expect(samples.starts(with: beforeChange))
         #expect(samples.count == 2048)
         #expect(samples.first == 0.25 && samples.last == 0.5)
         #expect(!recorder.isRunning)
+    }
+
+    @Test func givesWhatWasRecordedSoFar() throws {
+        try recorder.start()
+        say(0.25)
+        #expect(recorder.samples(from: 0) == [Float](repeating: 0.25, count: 1024))
+        say(0.5)
+        #expect(recorder.samples(from: 1024) == [Float](repeating: 0.5, count: 1024))
+        #expect(recorder.samples(from: 4096).isEmpty)
+        #expect(recorder.stop().count == 2048)
+        try recorder.start()
+        #expect(recorder.samples(from: 0).isEmpty)
+        _ = recorder.stop()
     }
 
     /// Choosing a device makes the engine report a change just after it starts.

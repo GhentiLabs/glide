@@ -1,0 +1,188 @@
+import CoreML
+import FluidAudio
+import Foundation
+import Testing
+import os
+@testable import Recognizer
+
+@Suite struct EarlyWindowsTests {
+    private let encoder = Encoder()
+    private let recognizer = SpeechRecognizer()
+
+    init() async throws {
+        try await recognizer.use(AsrModels(
+            encoder: encoder, preprocessor: LoudnessPreprocessor(), decoder: Decoder(), joint: WordPerLoudFrameJoint(), configuration: .init(),
+            vocabulary: Dictionary(uniqueKeysWithValues: (1...1000).map { ($0, "▁w\($0)") }), version: .ultra))
+    }
+
+    private func windowsDecoded(_ work: () async throws -> Void) async rethrows -> Int {
+        let before = encoder.calls
+        try await work()
+        return encoder.calls - before
+    }
+
+    private func expectSameTranscription(_ actual: ASRResult, _ expected: ASRResult) throws {
+        #expect(actual.text == expected.text)
+        let tokens = try #require(actual.tokenTimings)
+        let reference = try #require(expected.tokenTimings)
+        #expect(!reference.isEmpty)
+        #expect(tokens.map(\.tokenId) == reference.map(\.tokenId))
+        #expect(tokens.map(\.startTime) == reference.map(\.startTime))
+        #expect(tokens.map(\.endTime) == reference.map(\.endTime))
+        #expect(tokens.map(\.confidence) == reference.map(\.confidence))
+    }
+
+    private func windowsReusedExactly(by early: EarlyWindows, in recording: [Float]) async throws -> Int {
+        var expected: ASRResult?, actual: ASRResult?
+        let all = try await windowsDecoded { expected = try await recognizer.decode(recording).0 }
+        let rest = try await windowsDecoded { actual = try await recognizer.decode(recording, early: early).0 }
+        try expectSameTranscription(#require(actual), #require(expected))
+        return all - rest
+    }
+
+    @Test func decodesEachFinishedWindowOnce() async throws {
+        let recording = wordsOfDifferentLoudness(seconds: 60), early = EarlyWindows()
+        let decoded = await windowsDecoded {
+            for seconds in stride(from: 2, through: 60, by: 2) {
+                await recognizer.transcribeFinishedWindows(of: Array(recording.prefix(seconds * 16_000)), into: early)
+            }
+        }
+        #expect(decoded == 4)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 4)
+    }
+
+    @Test func repairsAGapInAReusedWindow() async throws {
+        let recording = wordsOfDifferentLoudness(seconds: 20), early = EarlyWindows()
+        encoder.omittedFrames = 40..<60
+        let expected = try await recognizer.decode(recording).0
+        let plannedWindows = 2
+        #expect(encoder.calls > plannedWindows)
+        #expect(expected.text.contains("w359 w396 w433 w470 w507 w544"))
+
+        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: recording, into: early) } == 1)
+        let actual = try await recognizer.decode(recording, early: early).0
+        #expect(await early.cache.statistics().hits == 1)
+        try expectSameTranscription(actual, expected)
+    }
+
+    @Test(arguments: [(239_999, 0), (240_000, 0), (240_001, 1)])
+    func startsPastFifteenSeconds(samples: Int, finished: Int) async throws {
+        let recording = Array(wordsOfDifferentLoudness(seconds: 16).prefix(samples)), early = EarlyWindows()
+        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: recording, into: early) } == finished)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == finished)
+    }
+
+    @Test func decodesAWindowAgainWhenItsSoundChanged() async throws {
+        var recording = wordsOfDifferentLoudness(seconds: 28)
+        let early = EarlyWindows()
+        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: recording, into: early) } == 2)
+        recording[0] += 0.001
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 1)
+    }
+
+    @Test func decodesAWindowAgainWhenLouderSpeechTurnsItsEndIntoAPause() async throws {
+        let quiet = wordsOfDifferentLoudness(seconds: 10, hum: 0.002) + [Float](repeating: 0.002, count: 6 * 16_000)
+        let early = EarlyWindows()
+        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: quiet, into: early) } == 1)
+        #expect(try await windowsReusedExactly(by: early, in: quiet + wordsOfDifferentLoudness(seconds: 40)) == 0)
+    }
+
+    @Test func cancellingStopsAtOnceAndKeepsNothing() async throws {
+        let recording = wordsOfDifferentLoudness(seconds: 40), early = EarlyWindows()
+        let (begin, start) = AsyncStream.makeStream(of: Void.self)
+        let pass = Task {
+            for await _ in begin { break }
+            await recognizer.transcribeFinishedWindows(of: recording, into: early)
+        }
+        encoder.onCall = { pass.cancel() }
+        let decoded = await windowsDecoded {
+            start.yield()
+            await pass.value
+        }
+        #expect(decoded == 1)
+        encoder.onCall = nil
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 0)
+    }
+
+    @Test func fillsUpOnALongRecordingAndStillSavesThoseWindows() async throws {
+        let recording = wordsOfDifferentLoudness(seconds: 480), early = EarlyWindows()
+        var seconds = 390
+        repeat {
+            seconds += 10
+            await recognizer.transcribeFinishedWindows(of: Array(recording.prefix(seconds * 16_000)), into: early)
+        } while await !early.isFull && seconds < 480
+        #expect(seconds < 480)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 32)
+    }
+}
+
+private func wordsOfDifferentLoudness(seconds: Int, hum: Float = 0.01) -> [Float] {
+    (0..<seconds * 16_000).map { i in
+        let frame = i / ASRConstants.samplesPerEncoderFrame
+        return frame % 5 == 2 ? Float(100 + (frame / 5 * 37) % 800) / 1000 : hum
+    }
+}
+
+private func features(_ values: [String: MLMultiArray]) throws -> MLFeatureProvider {
+    try MLDictionaryFeatureProvider(dictionary: values.mapValues { MLFeatureValue(multiArray: $0) })
+}
+
+private func scalar(_ value: Double, _ type: MLMultiArrayDataType) throws -> MLMultiArray {
+    let array = try MLMultiArray(shape: [1, 1, 1], dataType: type)
+    array[0] = NSNumber(value: value)
+    return array
+}
+
+private class StandIn: MLModel, @unchecked Sendable {
+    override var modelDescription: MLModelDescription { MLModelDescription() }
+
+    /// What `prediction(from:options:) async` calls.
+    override func __prediction(fromFeatures input: MLFeatureProvider, options: MLPredictionOptions,
+                               completionHandler: @escaping (MLFeatureProvider?, (any Error)?) -> Void) {
+        do { completionHandler(try prediction(from: input, options: options), nil) } catch { completionHandler(nil, error) }
+    }
+}
+
+private final class LoudnessPreprocessor: StandIn, @unchecked Sendable {
+    override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
+        let audio = input.featureValue(for: "audio_signal")!.multiArrayValue!, step = ASRConstants.samplesPerEncoderFrame
+        let mel = try MLMultiArray(shape: [1, 1, 188], dataType: .float32)
+        for frame in 0..<188 { mel[frame] = frame * step < audio.count ? audio[frame * step] : 0 }
+        let length = input.featureValue(for: "audio_length")!.multiArrayValue![0].intValue
+        return try features(["mel": mel, "mel_length": scalar(Double((length + step - 1) / step), .int32)])
+    }
+}
+
+private final class Encoder: StandIn, @unchecked Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+    var calls: Int { count.withLock { $0 } }
+    var onCall: (@Sendable () -> Void)?
+    var omittedFrames = 0..<0
+
+    override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
+        count.withLock { $0 += 1 }
+        onCall?()
+        let mel = input.featureValue(for: "mel")!.multiArrayValue!
+        let frames = try MLMultiArray(shape: [1, 1024, 188], dataType: .float32)
+        frames.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in buffer.initialize(repeating: 0) }
+        for frame in 0..<188 where !omittedFrames.contains(frame) { frames[frame] = mel[frame] }
+        return try features(["encoder": frames, "encoder_length": input.featureValue(for: "mel_length")!.multiArrayValue!])
+    }
+}
+
+private final class Decoder: StandIn, @unchecked Sendable {
+    override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
+        let output = try MLMultiArray(shape: [1, 640, 1], dataType: .float32)
+        return try features(["decoder": output, "h_out": input.featureValue(for: "h_in")!.multiArrayValue!, "c_out": input.featureValue(for: "c_in")!.multiArrayValue!])
+    }
+}
+
+private final class WordPerLoudFrameJoint: StandIn, @unchecked Sendable {
+    override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
+        let level = input.featureValue(for: "encoder_step")!.multiArrayValue![0].doubleValue
+        return try features([
+            "token_id": scalar(level < 0.05 ? 8192 : (level * 1000).rounded(), .int32),
+            "token_prob": scalar(0.9, .float32), "duration": scalar(1, .int32),
+        ])
+    }
+}
