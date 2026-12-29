@@ -108,7 +108,7 @@ python training/coreml/compact.py "$OUTPUT" "$COMPACT"
 
 `swift run -c release glide-bench <folder>` (in `Packages/GlideKit`) scores the speech model on a folder of clips, each with a same-named `.txt` reference.
 
-For speech or cleanup changes, commit your work, run `python3 benchmark/compare.py` (Python 3.11+ and Xcode) on a quiet,
+For speech or cleanup changes, commit your work, run `python3 scripts/benchmark/compare.py` (Python 3.11+ and Xcode) on a quiet,
 plugged-in Mac and paste the table into the pull request. The script alternates your checkout with its common ancestor
 with `origin/main`. Use `--base HEAD` to measure timing noise. Both revisions need this benchmark.
 

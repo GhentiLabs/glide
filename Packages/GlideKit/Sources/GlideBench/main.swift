@@ -19,10 +19,10 @@ import Recognizer
 // count per recording, then how far apart the voiceprints of one person in two recordings are, against two people's.
 // With a count, the split is told how many people spoke, as it is when the user redoes one.
 //
-// Called by benchmark/compare.py with an isolated home directory.
+// Called by scripts/benchmark/compare.py with an isolated home directory.
 // Usage: glide-bench dictation <folder> [cases.jsonl]
 // Times warm speech recognition and cleanup with an empty profile and natural style. Then cleans each
-// case's `input` in its `style`. Prints a line of JSON for each, which benchmark/compare.py reads.
+// case's `input` in its `style`. Prints a line of JSON for each, which scripts/benchmark/compare.py reads.
 
 if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "speakers" {
     let folder = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -89,7 +89,12 @@ func referencedClips(in path: String) throws -> [URL] {
 }
 
 if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "dictation" {
-    struct Clip: Encodable { let clip: String; let speech, cleanup: Double; let words, speechErrors, finalErrors: Int; let raw, text: String }
+    struct Clip: Encodable {
+        let clip: String
+        let speech, cleanup: Double
+        let words, speechErrors, finalErrors: Int
+        let raw, text: String
+    }
     struct Case: Decodable { let id, input: String; let style: String? }
     struct Cleaned: Encodable { let id, output: String }
     let encoder = JSONEncoder()
@@ -97,18 +102,18 @@ if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "d
 
     guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
           URL.applicationSupportDirectory.path == home + "/Library/Application Support" else {
-        print("Run python3 benchmark/compare.py to use separate copies of the models.")
+        print("Run python3 scripts/benchmark/compare.py to use separate copies of the models.")
         exit(2)
     }
+    let clips = try referencedClips(in: CommandLine.arguments[2])
     let recognizer = SpeechRecognizer(), cleaner = Cleaner(.compact)
     try await recognizer.prepare { _ in }
     try await cleaner.prepare(standIn: false) { _ in }
-    let clips = try referencedClips(in: CommandLine.arguments[2])
+    let converter = AudioConverter()
     let profile = SpeechProfile()
     // The first clip runs twice: the first use of a model is slower, and the app has usually had one.
     for (n, url) in ([clips[0]] + clips).enumerated() {
-        let samples = try AudioConverter().resampleAudioFile(url)
-        let reference = normalizedWords(try String(contentsOf: url.deletingPathExtension().appendingPathExtension("txt"), encoding: .utf8))
+        let samples = try converter.resampleAudioFile(url)
         // Match Dictation.finish's speech and cleanup timers. A failed dictation isn't a fast one.
         let started = ContinuousClock.now
         let peak = samples.lazy.map(abs).max() ?? 0
@@ -131,8 +136,10 @@ if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "d
             exit(1)
         }
         if n == 0 { continue }
+        let stem = url.deletingPathExtension()
+        let reference = normalizedWords(try String(contentsOf: stem.appendingPathExtension("txt"), encoding: .utf8))
         try emit(Clip(
-            clip: url.deletingPathExtension().lastPathComponent, speech: speech / .milliseconds(1), cleanup: cleanup / .milliseconds(1),
+            clip: stem.lastPathComponent, speech: speech / .milliseconds(1), cleanup: cleanup / .milliseconds(1),
             words: reference.count, speechErrors: wordEditDistance(reference, normalizedWords(raw)),
             finalErrors: wordEditDistance(reference, normalizedWords(text)), raw: raw, text: text))
     }

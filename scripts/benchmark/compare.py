@@ -1,6 +1,6 @@
 """Compares how fast this checkout dictates, and how good its text is, with main. Prints a Markdown table for the pull request.
 
-    python3 benchmark/compare.py [--base REVISION] [--rounds N]     # needs Python 3.11 and Xcode, nothing else
+    python3 scripts/benchmark/compare.py [--base REVISION] [--rounds N]     # needs Python 3.11 and Xcode, nothing else
 
 Exits with 1 if any clip has more word errors or a passing cleanup case fails. Times are advisory.
 Speech comes from LibriSpeech dev-clean (https://www.openslr.org/12, CC BY 4.0), downloaded once (338 MB). It has few fillers, so
@@ -21,7 +21,7 @@ import wave
 from pathlib import Path
 from statistics import median
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT / "training/cleanup"))
 from score import TESTSET, judge
 
@@ -120,8 +120,6 @@ def build_base(revision: str) -> Path:
         if git("-C", str(checkout), "rev-parse", "--show-toplevel") != str(checkout) or git("-C", str(checkout), "status", "--porcelain"):
             sys.exit(f"Expected a clean Git worktree at {checkout}. Check its contents before retrying.")
         git("-C", str(checkout), "checkout", "--quiet", "--detach", revision)
-    if not (checkout / "benchmark/compare.py").is_file():
-        sys.exit(f"{revision} predates the dictation benchmark. Use --base HEAD for a self-comparison.")
     return build(checkout)
 
 
@@ -132,6 +130,8 @@ def run(bench: Path, cases: dict) -> tuple[dict[str, dict], dict[str, dict]]:
     result = subprocess.run(args, env=os.environ | {"CFFIXED_USER_HOME": str(HOME)},
                             stdout=subprocess.PIPE, text=True, check=False)
     if result.returncode:
+        if result.stdout.startswith("usage:"):
+            sys.exit(f"{bench} lacks the dictation command. Use --base HEAD for a self-comparison.")
         sys.exit(f"{bench} failed:\n{result.stdout[-1000:]}")
     rows = [json.loads(line) for line in result.stdout.splitlines()]
     clips = {r["clip"]: r for r in rows if "clip" in r}
@@ -142,11 +142,6 @@ def run(bench: Path, cases: dict) -> tuple[dict[str, dict], dict[str, dict]]:
         sys.exit(f"{bench} returned an unexpected set of clips. Check {CLIPS}.")
     if cleaned.keys() != cases.keys():
         sys.exit(f"Cleanup outputs do not match the cases in {TESTSET}.")
-    for name, clip in clips.items():
-        if clip["words"] <= 0:
-            sys.exit(f"Empty reference for {name}. Check {CLIPS}.")
-        if "raw" not in clip:
-            sys.exit(f"{bench} lacks raw transcripts. Choose a base with this benchmark.")
     return clips, cleaned
 
 
@@ -158,8 +153,8 @@ def is_right(case: dict, output: str) -> bool:
 def time_rows(base: list[dict], branch: list[dict]) -> list[str]:
     """The middle run, with the fastest and slowest. Where the two ranges overlap, the difference may be noise."""
     rows = []
-    for limit, chapters in CHAPTERS.items():
-        names = [f"{limit:03}s-{chapter}" for chapter in chapters]
+    for limit in CHAPTERS:
+        names = [name for name, (seconds, _) in CLIP_SPECS.items() if seconds == limit]
         for step in ("speech", "cleanup"):
             sides = []
             for runs in (base, branch):
@@ -233,6 +228,10 @@ def main() -> None:
             print(f"Round {n + 1} of {args.rounds}, {('base', 'branch')[side]}", file=sys.stderr)
             clips, cleaned = run(benches[side], cases if n == 0 else {})
             for name, clip in clips.items():
+                if clip["words"] <= 0:
+                    sys.exit(f"Empty reference for {name}. Check {CLIPS}.")
+                if "raw" not in clip:
+                    sys.exit(f"{benches[side]} lacks raw transcripts. Choose a base with this benchmark.")
                 if runs[0] and clip["words"] != runs[0][0][name]["words"]:
                     sys.exit(f"Reference word count changed for {name}.")
                 if n and any(clip[k] != runs[side][0][name][k] for k in ("raw", "text", "speechErrors", "finalErrors")):
