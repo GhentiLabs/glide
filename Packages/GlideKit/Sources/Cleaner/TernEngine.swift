@@ -127,6 +127,7 @@ final class TernEngine: CleanupDecoder {
             features["write"] = try NeuralEngine.half(local.write, [Self.maxTokens, k])
             let part = try MLMultiArray(shape: [NSNumber(value: k), 1280], dataType: .float16)
             for (index, block) in blocks.enumerated() {
+                try Task.checkCancellation()
                 extra.withUnsafeBytes { src in
                     part.withUnsafeMutableBytes { dest, _ in
                         for row in 0..<k {

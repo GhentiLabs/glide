@@ -267,6 +267,7 @@ extension CleanupDecoder {
     func run(_ tokens: [Int32], at start: Int, cacheOnly: Bool = false) throws -> [Int32] {
         var out: [Int32] = []
         for i in stride(from: 0, to: tokens.count, by: Self.K) {
+            try Task.checkCancellation()
             let chunk = Array(tokens[i..<min(i + Self.K, tokens.count)])
             let positions = chunk.indices.map { start + i + $0 } + Array(repeating: start + i + chunk.count - 1, count: Self.K - chunk.count)
             out = try step(chunk, positions: positions, cacheOnly: cacheOnly || i + Self.K < tokens.count)

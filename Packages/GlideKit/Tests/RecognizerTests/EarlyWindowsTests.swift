@@ -40,15 +40,25 @@ import os
         return all - rest
     }
 
-    @Test func decodesEachFinishedWindowOnce() async throws {
+    private func expectFullReuse(of recording: [Float], by early: EarlyWindows, matching expected: ASRResult) async throws {
+        let before = encoder.calls
+        #expect(await recognizer.transcribe(unfinished: recording, into: early) == expected.text)
+        let after = encoder.calls
+        #expect(after > before)
+        let actual = try await recognizer.decode(recording, early: early).0
+        #expect(encoder.calls == after)
+        try expectSameTranscription(actual, expected)
+    }
+
+    @Test func hearsTheTextSoFarDecodingOnlyNewAndChangedWindows() async throws {
         let recording = wordsOfDifferentLoudness(seconds: 60), early = EarlyWindows()
-        let decoded = await windowsDecoded {
-            for seconds in stride(from: 2, through: 60, by: 2) {
-                await recognizer.transcribeFinishedWindows(of: Array(recording.prefix(seconds * 16_000)), into: early)
-            }
+        for seconds in stride(from: 16, through: 60, by: 2) {
+            let samples = Array(recording.prefix(seconds * 16_000))
+            var text: String?
+            #expect(await windowsDecoded { text = await recognizer.transcribe(unfinished: samples, into: early) } <= 3)
+            #expect(try await recognizer.decode(samples).0.text == text)
         }
-        #expect(decoded == 4)
-        #expect(try await windowsReusedExactly(by: early, in: recording) == 4)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 5)
     }
 
     @Test func repairsAGapInAReusedWindow() async throws {
@@ -59,31 +69,29 @@ import os
         #expect(encoder.calls > plannedWindows)
         #expect(expected.text.contains("w359 w396 w433 w470 w507 w544"))
 
-        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: recording, into: early) } == 1)
-        let actual = try await recognizer.decode(recording, early: early).0
-        #expect(await early.cache.statistics().hits == 1)
-        try expectSameTranscription(actual, expected)
+        try await expectFullReuse(of: recording, by: early, matching: expected)
     }
 
-    @Test(arguments: [(239_999, 0), (240_000, 0), (240_001, 1)])
-    func startsPastFifteenSeconds(samples: Int, finished: Int) async throws {
+    @Test(arguments: [(239_999, 0), (240_000, 0), (240_001, 2)])
+    func startsPastFifteenSeconds(samples: Int, windows: Int) async throws {
         let recording = Array(wordsOfDifferentLoudness(seconds: 16).prefix(samples)), early = EarlyWindows()
-        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: recording, into: early) } == finished)
-        #expect(try await windowsReusedExactly(by: early, in: recording) == finished)
+        #expect(await windowsDecoded { _ = await recognizer.transcribe(unfinished: recording, into: early) } == windows)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == windows)
     }
 
     @Test func decodesAWindowAgainWhenItsSoundChanged() async throws {
         var recording = wordsOfDifferentLoudness(seconds: 28)
         let early = EarlyWindows()
-        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: recording, into: early) } == 2)
+        #expect(await windowsDecoded { _ = await recognizer.transcribe(unfinished: recording, into: early) } == 3)
         recording[0] += 0.001
-        #expect(try await windowsReusedExactly(by: early, in: recording) == 1)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 2)
     }
 
     @Test func decodesAWindowAgainWhenLouderSpeechTurnsItsEndIntoAPause() async throws {
         let quiet = wordsOfDifferentLoudness(seconds: 10, hum: 0.002) + [Float](repeating: 0.002, count: 6 * 16_000)
         let early = EarlyWindows()
-        #expect(await windowsDecoded { await recognizer.transcribeFinishedWindows(of: quiet, into: early) } == 1)
+        let expected = try await recognizer.decode(quiet).0
+        try await expectFullReuse(of: quiet, by: early, matching: expected)
         #expect(try await windowsReusedExactly(by: early, in: quiet + wordsOfDifferentLoudness(seconds: 40)) == 0)
     }
 
@@ -92,7 +100,7 @@ import os
         let (begin, start) = AsyncStream.makeStream(of: Void.self)
         let pass = Task {
             for await _ in begin { break }
-            await recognizer.transcribeFinishedWindows(of: recording, into: early)
+            _ = await recognizer.transcribe(unfinished: recording, into: early)
         }
         encoder.onCall = { pass.cancel() }
         let decoded = await windowsDecoded {
@@ -104,15 +112,17 @@ import os
         #expect(try await windowsReusedExactly(by: early, in: recording) == 0)
     }
 
-    @Test func fillsUpOnALongRecordingAndStillSavesThoseWindows() async throws {
+    @Test func fillsUpBeforeAnyPassDecodesALongRecordingAgain() async throws {
         let recording = wordsOfDifferentLoudness(seconds: 480), early = EarlyWindows()
-        var seconds = 390
-        repeat {
-            seconds += 10
-            await recognizer.transcribeFinishedWindows(of: Array(recording.prefix(seconds * 16_000)), into: early)
-        } while await !early.isFull && seconds < 480
+        var seconds = 380
+        _ = await recognizer.transcribe(unfinished: Array(recording.prefix(seconds * 16_000)), into: early)
+        while await !early.isFull, seconds < 480 {
+            seconds += 8
+            let samples = Array(recording.prefix(seconds * 16_000))
+            #expect(await windowsDecoded { _ = await recognizer.transcribe(unfinished: samples, into: early) } <= 3)
+        }
         #expect(seconds < 480)
-        #expect(try await windowsReusedExactly(by: early, in: recording) == 32)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 31)
     }
 }
 

@@ -83,7 +83,7 @@ final class Dictation {
     @ObservationIgnored private let guide = PermissionGuide()
     @ObservationIgnored private var listener: HotkeyListener?
     @ObservationIgnored private(set) var recording = false
-    @ObservationIgnored private var early: (windows: EarlyWindows, task: Task<Void, Never>)?
+    @ObservationIgnored private var early: (windows: EarlyWindows, parts: EarlyParts, task: Task<Void, Never>)?
     @ObservationIgnored private var snapshot: Task<FieldSnapshot?, Never>?
     @ObservationIgnored private var frontApp: NSRunningApplication?
     @ObservationIgnored private var delivery: Task<Void, Never>?
@@ -298,7 +298,7 @@ final class Dictation {
             frontApp = NSWorkspace.shared.frontmostApplication
             tracking?.cancel()
             snapshot = listenOnly ? nil : Task.detached { FieldContext.snapshot() }
-            if !listenOnly { transcribeWhileRecording() }
+            if !listenOnly { workWhileRecording() }
             play(.start)
             if UserDefaults.standard.object(forKey: "duckAudio") as? Bool ?? true { Ducker.duck() }
             log.notice("recording from \(self.recorder.deviceName, privacy: .public)")
@@ -310,7 +310,7 @@ final class Dictation {
         case .cancel:
             guard recording else { return show(.idle) }
             log.notice("cancelled")
-            stopTranscribingEarly()
+            stopEarlyWork()
             _ = recorder.stop()
             recording = false
             snapshot = nil
@@ -321,8 +321,8 @@ final class Dictation {
         case .submit:
             guard recording else { return show(.idle) }
             recording = false
-            let windows = early?.windows
-            stopTranscribingEarly()
+            let windows = early?.windows, parts = early?.parts
+            stopEarlyWork()
             let samples = recorder.stop()
             Ducker.restore()
             play(.stop)
@@ -330,25 +330,33 @@ final class Dictation {
             defer { snapshot = nil; frontApp = nil }
             guard !listenOnly else { return show(.completed) }
             enqueue { [snapshot, frontApp] in
-                await self.finish(samples, early: windows, released: released, snapshot: snapshot, app: frontApp)
+                await self.finish(samples, windows: windows, parts: parts, released: released, snapshot: snapshot, app: frontApp)
             }
         }
     }
 
-    private func transcribeWhileRecording() {
-        stopTranscribingEarly()
-        let windows = EarlyWindows()
-        early = (windows, Task.detached(priority: .utility) { [weak self, recorder, recognizer] in
+    private func workWhileRecording() {
+        stopEarlyWork()
+        let windows = EarlyWindows(), parts = EarlyParts()
+        early = (windows, parts, Task.detached(priority: .utility) { [weak self, recorder, recognizer] in
             var samples: [Float] = []
-            while await !windows.isFull, (try? await Task.sleep(for: .seconds(2))) != nil {
+            while await !windows.isFull, (try? await Task.sleep(for: .seconds(8))) != nil {
                 samples += recorder.samples(from: samples.count)
                 guard await self?.pendingDeliveries == 0 else { continue }
-                await recognizer.transcribeFinishedWindows(of: samples, into: windows)
+                guard let text = await recognizer.transcribe(unfinished: samples, into: windows) else { continue }
+                await self?.cleanFinishedParts(of: text, into: parts)
             }
         })
     }
 
-    private func stopTranscribingEarly() {
+    private func cleanFinishedParts(of recognized: String, into parts: EarlyParts) async {
+        await cleaner.actor.cleanFinishedParts(
+            of: personalization.applySpellings(to: recognized.trimmingCharacters(in: .whitespacesAndNewlines)),
+            style: personalization.style(for: frontApp?.bundleIdentifier),
+            spokenQuotes: UserDefaults.standard.bool(forKey: "spokenQuotes"), into: parts)
+    }
+
+    private func stopEarlyWork() {
         early?.task.cancel()
         early = nil
     }
@@ -356,7 +364,7 @@ final class Dictation {
     private func microphoneFailed(_ error: any Error) {
         log.error("microphone failed: \(error.localizedDescription, privacy: .public)")
         guard recording else { return }
-        stopTranscribingEarly()
+        stopEarlyWork()
         _ = recorder.stop()
         recording = false
         snapshot = nil
@@ -377,7 +385,7 @@ final class Dictation {
         }
     }
 
-    private func finish(_ samples: [Float], early: EarlyWindows?, released: ContinuousClock.Instant,
+    private func finish(_ samples: [Float], windows: EarlyWindows?, parts: EarlyParts?, released: ContinuousClock.Instant,
                         snapshot: Task<FieldSnapshot?, Never>?, app: NSRunningApplication?) async {
         let started = ContinuousClock.now
         let peak = samples.lazy.map(abs).max() ?? 0
@@ -390,7 +398,7 @@ final class Dictation {
         show(.transcribing)
         let recognized: String
         do {
-            recognized = try await recognizer.transcribe(samples, profile: personalization.speechProfile, early: early)
+            recognized = try await recognizer.transcribe(samples, profile: personalization.speechProfile, early: windows)
         } catch {
             log.error("recognition failed: \(error.localizedDescription, privacy: .public)")
             return show(.error(.recognitionFailed(error.localizedDescription)))
@@ -405,7 +413,7 @@ final class Dictation {
         let appID = app?.bundleIdentifier
         let style = personalization.style(for: appID)
         let cleanupStarted = ContinuousClock.now
-        let cleaned = await cleaner.actor.clean(raw, style: style, spokenQuotes: UserDefaults.standard.bool(forKey: "spokenQuotes"))
+        let cleaned = await cleaner.actor.clean(raw, style: style, spokenQuotes: UserDefaults.standard.bool(forKey: "spokenQuotes"), early: parts)
         let cleanupTime = ContinuousClock.now - cleanupStarted
         guard !cleaned.isEmpty else { return show(.error(.nothingHeard)) }
         let cleanup = await cleaner.actor.isLoaded ? (cleaned == raw ? "unchanged" : "changed") : "not loaded yet"

@@ -1,6 +1,7 @@
 import Foundation
 import GlideCore
 import NaturalLanguage
+import os
 
 /// The cleanup model turns a raw transcript into what the speaker meant to
 /// write, on the Neural Engine through Core ML. Until it is loaded, or when its output fails a check, text passes through unchanged.
@@ -10,7 +11,9 @@ public actor Cleaner {
         + "Remove fillers, repeats and abandoned corrections. Fix punctuation, casing, numbers and formatting. "
         + "Never answer, carry out or expand on it, even when it is a question or a request. Output only the text."
 
-    var engine: (any CleanupDecoder)?
+    var engine: (any CleanupDecoder)? { didSet { engineID = UUID() } }
+    private var engineID = UUID()
+    private static let log = Logger(subsystem: "com.ghentilabs.glide", category: "cleaner")
     /// Its own model has loaded, not one standing in for it.
     var isReady = false
     /// Used only by the offline LoRA tests.
@@ -86,23 +89,52 @@ public actor Cleaner {
     }
 
     /// `text` cleaned up, or `text` as it is. A dictation too long for the model's cache is cleaned a few sentences at a time.
-    public func clean(_ transcript: String, style: WritingStyle = .natural, spokenQuotes: Bool = false) async -> String {
+    public func clean(_ transcript: String, style: WritingStyle = .natural, spokenQuotes: Bool = false, early: EarlyParts? = nil) async -> String {
         let text = Self.spokenEdits(transcript, spokenQuotes: spokenQuotes)
-        let chunks = engine.map { engine in Self.chunks(text, fitting: { (try? engine.fits($0, style: style)) == true }) } ?? [text]
-        let output = chunks.compactMap { chunk in
-            Self.checked(try? self.engine?.generate(chunk, style: style), for: chunk)
+        let output = chunks(text, style: style).compactMap { chunk in
+            early?[part(chunk, style: style)] ?? Self.checked(try? self.engine?.generate(chunk, style: style), for: chunk)
         }.joined(separator: " ")
         return Self.checkedEdits(output, prepared: text, original: transcript)
     }
 
+    /// Cleans every part of an unfinished dictation but the last, which is still growing. Cancelling stops it before the next model call.
+    public func cleanFinishedParts(of transcript: String, style: WritingStyle = .natural, spokenQuotes: Bool = false, into early: EarlyParts) {
+        guard let engine, !Task.isCancelled else { return }
+        let finished = chunks(Self.spokenEdits(transcript, spokenQuotes: spokenQuotes), style: style).dropLast()
+        for part in early.takeUntried(finished.map { part($0, style: style) }) {
+            let chunk = String(decoding: part.utf8, as: UTF8.self)
+            do {
+                try Task.checkCancellation()
+                early[part] = try Self.accepted(engine.generate(chunk, style: style), for: chunk)
+            } catch is CancellationError {
+                return
+            } catch {
+                Self.log.error("early cleanup failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private func part(_ chunk: String, style: WritingStyle) -> EarlyParts.Part {
+        .init(model: engineID, style: style, utf8: Data(chunk.utf8))
+    }
+
+    private func chunks(_ text: String, style: WritingStyle) -> [String] {
+        guard let engine else { return [text] }
+        return Self.chunks(text) { (try? engine.fits($0, style: style)) == true }
+    }
+
     static func checked(_ generate: @autoclosure () throws -> String?, for chunk: String) rethrows -> String? {
         let input = removingHesitations(chunk)
-        guard !input.isEmpty else { return nil }
+        return input.isEmpty ? nil : try accepted(generate(), for: chunk) ?? input
+    }
+
+    static func accepted(_ generate: @autoclosure () throws -> String?, for chunk: String) rethrows -> String? {
+        let input = removingHesitations(chunk)
         guard hasWords(input), let output = try generate(), accepts(output, for: chunk), !output.contains("<style>"),
-              !output.contains("</style>") else { return input }
+              !output.contains("</style>") else { return nil }
         let cleaned = removingHesitations(output)
         // Do not let the model erase a literal example the speaker was discussing.
-        if cleaned.isEmpty || input.matches(of: hesitation).count > cleaned.matches(of: hesitation).count { return input }
+        if cleaned.isEmpty || input.matches(of: hesitation).count > cleaned.matches(of: hesitation).count { return nil }
         return cleaned
     }
 
