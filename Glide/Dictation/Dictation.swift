@@ -490,7 +490,6 @@ final class Dictation {
         guard let record else { return }
         offerHandsFreeTip()
         guard !recording, pendingDeliveries == 1 else { return skip(record, .replacedByNewDictation) }
-        // The words aren't in the field, so there are no edits to learn from.
         if case .placeholder = landing { return skip(record, .pastedTextNotFound) }
         track(record, pasted: text, field: field, initial: initial)
     }
