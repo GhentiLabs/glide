@@ -28,6 +28,20 @@ import MLX
         #expect(throws: TernEngine.Invalid.self) { try TernEngine.rows([0], in: Data(), width: 64) }
     }
 
+    @Test func concurrentMapKeepsOrderAndReportsAnyFailure() throws {
+        struct Failure: Error {}
+        let secondStarted = DispatchSemaphore(value: 0)
+        let results = try [0, 1].concurrentMap { i in
+            if i == 1 { secondStarted.signal() }
+            return (i, overlapped: i == 1 || secondStarted.wait(timeout: .now() + 10) == .success)
+        }
+        #expect(results.map(\.0) == [0, 1])
+        #expect(results.map(\.overlapped) == [true, true])
+        for failing in [0, 1] {
+            #expect(throws: Failure.self) { try [0, 1].concurrentMap { if $0 == failing { throw Failure() } } }
+        }
+    }
+
     /// The folder of the model before Tern can hold what it learned from someone's corrections, so nothing may download over it.
     @Test func everyModelHasItsOwnFolder() {
         #expect(Set(TernModel.allCases.map(\.directory) + [Cleaner.modelDirectory]).count == TernModel.allCases.count + 1)
