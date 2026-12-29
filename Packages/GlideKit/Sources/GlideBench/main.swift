@@ -21,7 +21,7 @@ import Recognizer
 //
 // Called by benchmark/compare.py with an isolated home directory.
 // Usage: glide-bench dictation <folder> [cases.jsonl]
-// Runs what the app does after the key is released, speech and then cleanup, on the same kind of folder. Then cleans each
+// Times warm speech recognition and cleanup with an empty profile and natural style. Then cleans each
 // case's `input` in its `style`. Prints a line of JSON for each, which benchmark/compare.py reads.
 
 if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "speakers" {
@@ -104,18 +104,35 @@ if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "d
     try await recognizer.prepare { _ in }
     try await cleaner.prepare(standIn: false) { _ in }
     let clips = try referencedClips(in: CommandLine.arguments[2])
+    let profile = SpeechProfile()
     // The first clip runs twice: the first use of a model is slower, and the app has usually had one.
     for (n, url) in ([clips[0]] + clips).enumerated() {
         let samples = try AudioConverter().resampleAudioFile(url)
         let reference = normalizedWords(try String(contentsOf: url.deletingPathExtension().appendingPathExtension("txt"), encoding: .utf8))
-        let released = ContinuousClock.now
-        let raw = try await recognizer.transcribe(samples, profile: SpeechProfile()).trimmingCharacters(in: .whitespacesAndNewlines)
-        let heard = ContinuousClock.now
+        // Match Dictation.finish's speech and cleanup timers. A failed dictation isn't a fast one.
+        let started = ContinuousClock.now
+        let peak = samples.lazy.map(abs).max() ?? 0
+        guard peak > 0.0005 else {
+            print("Silent clip: \(url.lastPathComponent)")
+            exit(1)
+        }
+        let recognized = try await recognizer.transcribe(samples, profile: profile)
+        let speech = ContinuousClock.now - started
+        let raw = recognized.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            print("Empty transcript: \(url.lastPathComponent)")
+            exit(1)
+        }
+        let cleanupStarted = ContinuousClock.now
         let text = await cleaner.clean(raw)
-        let cleanup = ContinuousClock.now - heard
+        let cleanup = ContinuousClock.now - cleanupStarted
+        guard !text.isEmpty else {
+            print("Empty cleanup: \(url.lastPathComponent)")
+            exit(1)
+        }
         if n == 0 { continue }
         try emit(Clip(
-            clip: url.deletingPathExtension().lastPathComponent, speech: (heard - released) / .milliseconds(1), cleanup: cleanup / .milliseconds(1),
+            clip: url.deletingPathExtension().lastPathComponent, speech: speech / .milliseconds(1), cleanup: cleanup / .milliseconds(1),
             words: reference.count, speechErrors: wordEditDistance(reference, normalizedWords(raw)),
             finalErrors: wordEditDistance(reference, normalizedWords(text)), raw: raw, text: text))
     }

@@ -34,6 +34,8 @@ ARCHIVE_MD5 = "42e2234ba48799c1f50f24a7926300a1"
 MODELS = "Library/Application Support/Glide/Models"
 # LibriSpeech chapters by the longest clip to make of each. The speech model reads 15 s at a time.
 CHAPTERS = {
+    3: ["6313-66125", "777-126732", "84-121123"],
+    6: ["1272-141231", "1993-147965", "6319-275224"],
     14: ["1272-135031", "2086-149214", "6241-61943"],
     30: ["2803-154328", "3081-166546"],
     60: ["5895-34615"],
@@ -179,7 +181,7 @@ def report(revisions: list[str], runs: list[list[dict]], outputs: list[dict], ca
     base, branch = (side[0] for side in runs)
     words = sum(c["words"] for c in base.values())
     worse = []
-    for stage, errors, text in (("Speech", "speechErrors", "raw"), ("Final", "finalErrors", "text")):
+    for stage, errors, text in (("Speech", "speechErrors", "raw"), ("After cleanup", "finalErrors", "text")):
         a, b = (100 * sum(c[errors] for c in side.values()) / words for side in (base, branch))
         print(f"| {stage} word error rate, {words} words | {a:.2f}% | {b:.2f}% | {b - a:+.2f} points |")
         lost = [name for name in base if branch[name][errors] > base[name][errors]]
