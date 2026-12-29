@@ -42,7 +42,7 @@ let package = Package(
         .target(name: "EditTracker", dependencies: ["GlideCore"]),
         .target(name: "Learning", dependencies: ["GlideCore"]),
         .target(name: "Ghenti", dependencies: ["GlideCore", "Store"]),
-        .executableTarget(name: "GlideBench", dependencies: ["GlideCore", "Learning", "Recognizer", .product(name: "FluidAudio", package: "FluidAudio")]),
+        .executableTarget(name: "GlideBench", dependencies: ["Cleaner", "GlideCore", "Learning", "Recognizer", .product(name: "FluidAudio", package: "FluidAudio")]),
         .testTarget(name: "GlideCoreTests", dependencies: ["GlideCore"]),
         .testTarget(name: "RecognizerTests", dependencies: ["Recognizer", "GlideCore"]),
         .testTarget(name: "HotkeyEngineTests", dependencies: ["HotkeyEngine"]),

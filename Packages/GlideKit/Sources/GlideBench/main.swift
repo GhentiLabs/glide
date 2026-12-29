@@ -1,3 +1,4 @@
+import Cleaner
 import FluidAudio
 import Foundation
 import GlideCore
@@ -17,6 +18,10 @@ import Recognizer
 // The folder holds recordings each with a same-named .rttm of who spoke when. Prints the diarization error and speaker
 // count per recording, then how far apart the voiceprints of one person in two recordings are, against two people's.
 // With a count, the split is told how many people spoke, as it is when the user redoes one.
+//
+// Usage: glide-bench dictation <folder> [cases.jsonl]
+// Transcribes and cleans each .wav as the app does for someone new, then cleans each case's `input` in its `style`.
+// Prints a line of JSON for each, with times in milliseconds, for scripts/benchmark/compare.py.
 
 if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "speakers" {
     let folder = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -65,6 +70,37 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "labels" {
         }
     }
     print(counts.sorted { $0.value > $1.value }.map { "\($0.key.rawValue) \($0.value)" }.joined(separator: ", "))
+    exit(0)
+}
+
+if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "dictation" {
+    struct Case: Decodable { let id, input: String; let style: String? }
+    struct Result: Encodable { let id: String; var speech, cleanup: Double?; var raw: String?; let text: String }
+    func emit(_ result: Result) throws { print(String(decoding: try JSONEncoder().encode(result), as: UTF8.self)) }
+    let recognizer = SpeechRecognizer(), cleaner = Cleaner(.compact)
+    try await recognizer.prepare { _ in }
+    try await cleaner.prepare(standIn: false) { _ in }
+    let clips = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: CommandLine.arguments[2]), includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "wav" }.sorted { $0.path < $1.path }
+    // The first clip runs twice: the first use of a model is slower, and the app has usually had one.
+    for (n, clip) in (clips.prefix(1) + clips).enumerated() {
+        let samples = try AudioConverter().resampleAudioFile(clip)
+        let start = ContinuousClock.now
+        let raw = try await recognizer.transcribe(samples, profile: SpeechProfile()).trimmingCharacters(in: .whitespacesAndNewlines)
+        let heard = ContinuousClock.now
+        let text = await cleaner.clean(raw)
+        let cleaned = ContinuousClock.now
+        guard n > 0 else { continue }
+        try emit(Result(id: clip.deletingPathExtension().lastPathComponent, speech: (heard - start) / .milliseconds(1),
+                        cleanup: (cleaned - heard) / .milliseconds(1), raw: raw, text: text))
+    }
+    if CommandLine.arguments.count == 4 {
+        for line in try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8).split(separator: "\n") {
+            let item = try JSONDecoder().decode(Case.self, from: Data(line.utf8))
+            let style = item.style.flatMap(WritingStyle.init) ?? .natural
+            try emit(Result(id: item.id, text: await cleaner.clean(item.input, style: style)))
+        }
+    }
     exit(0)
 }
 
