@@ -222,7 +222,7 @@ private struct ModelRow: View {
             if app.dictation.modelFailed {
                 Button("Try Again", action: app.dictation.retryModel)
             } else if let progress = app.dictation.modelProgress {
-                ProgressView(value: progress).frame(width: 72)
+                ProgressView(value: progress < 1 ? progress : nil).frame(width: 72)
             } else {
                 Tick().font(.title2)
             }
@@ -231,7 +231,7 @@ private struct ModelRow: View {
 
     private var detail: String {
         if app.dictation.modelFailed { return "It failed to load. Check your connection." }
-        if let progress = app.dictation.modelProgress { return "Getting ready, \(Int(progress * 100))%" }
+        if let progress = app.dictation.modelProgress { return progress < 1 ? "Downloading, \(Int(progress * 100))%" : "Getting ready" }
         return "Ready"
     }
 }
@@ -504,7 +504,7 @@ private struct TryStep: View {
                 Text("The speech model failed to load.").font(.callout).foregroundStyle(.secondary)
                 Button("Try Again", action: app.dictation.retryModel)
             } else if let progress = app.dictation.modelProgress {
-                ProgressView(value: progress).frame(width: 96)
+                ProgressView(value: progress < 1 ? progress : nil).frame(width: 96)
                 Text("The speech model is still getting ready.").font(.callout).foregroundStyle(.secondary)
             } else if worked {
                 StatusMark(text: "That worked", done: true).transition(.opacity)

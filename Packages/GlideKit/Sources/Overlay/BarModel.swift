@@ -18,7 +18,7 @@ public final class BarModel {
     public private(set) var level: Float = 0
     /// Recent levels, newest last; the waveform ripples them outward from its centre.
     private(set) var levels: [Float] = []
-    /// 0...1 while the speech model loads; shown in the hover hint.
+    /// How much of the speech model has downloaded, 1 while it loads and nil once it's ready; shown in the hover hint.
     public var progress: Double?
     public var paused = false
     /// The popup on screen, if any.

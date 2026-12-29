@@ -82,9 +82,9 @@ struct BarView: View {
         return CGFloat([shape.flareStart, shape.flareEnd].filter { $0 }.count) * shape.flare
     }
 
-    private var hint: String {
+    var hint: String {
         if model.paused { return "Paused" }
-        if let progress = model.progress { return "Loading \(Int(progress * 100))%" }
+        if let progress = model.progress { return progress < 1 ? "Loading \(Int(progress * 100))%" : "Loading" }
         return "Ready"
     }
 

@@ -91,9 +91,9 @@ private struct Headline: View {
                 Spacer()
                 Button("Open Settings", action: app.dictation.guideAccessibility).buttonStyle(.borderedProminent)
             } else if let progress = app.dictation.modelProgress, !app.dictation.modelFailed {
-                Text("Getting ready")
-                ProgressView(value: progress).frame(width: 120)
-                Text("\(Int(progress * 100))%").monospacedDigit().foregroundStyle(.secondary)
+                Text(progress < 1 ? "Downloading" : "Getting ready")
+                ProgressView(value: progress < 1 ? progress : nil).frame(width: 120)
+                if progress < 1 { Text("\(Int(progress * 100))%").monospacedDigit().foregroundStyle(.secondary) }
                 Spacer()
             } else {
                 Text("Hold")
