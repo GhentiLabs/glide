@@ -24,7 +24,7 @@ public enum SpeakerDiarizer {
         let models = try await OfflineDiarizerModels.load(from: OfflineDiarizerModels.defaultModelsDirectory())
         let rank = { (count: Int) in count >= speakers ? (0, count) : (1, -count) }
         var best: (count: Int, result: DiarizationResult)?
-        // The pipeline's own setting is 0.07; the nearest to it that gives the count wins.
+        // The nearest to 0.07 that gives the count wins.
         for readiness in [0.07, 0.09, 0.05, 0.11, 0.13, 0.03, 0.16, 0.2, 0.25] {
             var config = OfflineDiarizerConfig()
             config.clustering.warmStartFa = readiness
