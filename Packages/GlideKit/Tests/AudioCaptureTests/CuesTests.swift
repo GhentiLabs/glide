@@ -25,6 +25,13 @@ import Testing
         return peak
     }
 
+    /// Rendering by hand can outrun AVAudioPlayerNode, which switches cues on its own queue.
+    private func hears(louderThan level: Float, within seconds: Double) -> Bool {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while .now < deadline { if listen(seconds: 0.09) > level { return true } }
+        return false
+    }
+
     private func closes(within seconds: Double) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while cues.isRunning, .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -47,7 +54,7 @@ import Testing
         #expect(listen(seconds: 0.09) > 0.05)
         cues.play(.cancel)
         #expect(cues.isRunning)
-        #expect(listen(seconds: 0.09) > 0.05)  // the first one ends here
+        #expect(hears(louderThan: 0.06, within: 5))  // the first one's remainder peaks at 0.049
         #expect(try await !closes(within: 0.3))
         #expect(listen(seconds: 0.4) > 0.01)  // its fading end
         #expect(try await closes(within: 5))
