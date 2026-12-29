@@ -293,7 +293,7 @@ final class Dictation {
             bar.resetLevel()
             show(.recording(handsFree: false))
             // Usually on since the key press.
-            recorder.start { [weak self] error in Task { @MainActor in self?.microphoneFailed(error) } }
+            recorder.start { [weak self] error in self?.microphoneFailed(error) }
             frontApp = NSWorkspace.shared.frontmostApplication
             tracking?.cancel()
             snapshot = listenOnly ? nil : Task.detached { FieldContext.snapshot() }
