@@ -52,7 +52,7 @@ let package = Package(
         .testTarget(name: "CleanerTests", dependencies: ["Cleaner", "GlideCore", .product(name: "MLX", package: "mlx-swift")],
                     resources: [.copy("Training/Gemma")]),
         .testTarget(name: "StoreTests", dependencies: ["Store", "GlideCore"]),
-        .testTarget(name: "InserterTests", dependencies: ["Inserter", "EditTracker"]),
+        .testTarget(name: "InserterTests", dependencies: ["Inserter"]),
         .testTarget(name: "EditTrackerTests", dependencies: ["EditTracker", "GlideCore"]),
         .testTarget(name: "LearningTests", dependencies: ["Learning", "GlideCore"]),
         .testTarget(name: "GhentiTests", dependencies: ["Ghenti", "GlideCore", "Store"]),

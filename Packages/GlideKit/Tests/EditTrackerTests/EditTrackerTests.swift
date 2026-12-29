@@ -136,6 +136,45 @@ private final class ScriptedField: @unchecked Sendable {
         #expect(result.final == "okay")
     }
 
+    @Test(arguments: [
+        ("❯ ", "❯ [Pasted text #1]"),
+        ("❯ ", "❯ [Pasted text #1 +3 lines]"),
+        ("❯ look at ", "❯ look at [Pasted text\n  #1]"),
+        ("❯ [Pasted text #1]", "❯ [Pasted text #1][Pasted text #2]"),
+        ("> [Pasted text #1]\n❯ ", "● Reading files\n❯ [Pasted text #2]"),
+        ("❯ [Pasted ~4 lines]", "❯ [Pasted ~4 lines] [Pasted ~4 lines]"),
+    ])
+    func aNewPlaceholderIsALanding(before: String, after: String) {
+        guard case .placeholder = EditTracker.Landing("long dictation", in: after, cursor: nil, before: before) else {
+            Issue.record("Expected a placeholder")
+            return
+        }
+    }
+
+    @Test(arguments: [
+        ("❯ [Pasted text #1]", "❯ long dictation"),
+        ("❯ long dictation", "❯ long dictation long dictation"),
+    ])
+    func newWordsAreALanding(before: String, after: String) {
+        guard case .text = EditTracker.Landing("long dictation", in: after, cursor: nil, before: before) else {
+            Issue.record("Expected the words")
+            return
+        }
+    }
+
+    @Test(arguments: [
+        ("❯ [Pasted text #1]", "❯ [Pasted text #1]"),
+        ("❯ [Pasted text #1]", "● Reading files\n❯ [Pasted text #1]"),
+        ("> [Pasted text #1]\n❯ [Pasted text #2]", "● Done\n❯ [Pasted text #2]"),
+        ("❯ [Pasted text #1 +3 lines]", "❯ [Pasted text #1 +3 li\nnes]"),
+        ("❯ long dictation", "● Reading files\n❯ long dictation"),
+        ("● Reading\n❯ ", "● Reading files [1/2]\n❯ "),
+        (nil, "❯ [Pasted text #1]"),
+    ])
+    func whatWasAlreadyThereOrOtherOutputIsNotALanding(before: String?, after: String) {
+        #expect(EditTracker.Landing("long dictation", in: after, cursor: nil, before: before) == nil)
+    }
+
     @Test func initialFocusLossIsBounded() async {
         let field = ScriptedField([.paused])
         let result = await track("hello", field)

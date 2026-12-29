@@ -1,5 +1,4 @@
 import AppKit
-import EditTracker
 import Testing
 @testable import Inserter
 
@@ -168,43 +167,5 @@ import Testing
         }
         #expect(outcome == .unconfirmed)
         #expect(board.string(forType: .string) == nil)
-    }
-
-    /// Pastes into a field that reads `before`, then `after` once something has read the clipboard.
-    private func paste(_ text: String, before: String, after: String) async -> Inserter.Outcome {
-        let board = NSPasteboard(name: .init("glide.test.\(UUID())"))
-        defer { board.releaseGlobally() }
-        var field = before
-        return await Inserter.paste(text, on: board, timeout: .milliseconds(200), verify: {
-            EditTracker.Landing(text, in: field, cursor: nil, before: before) == nil ? .waiting : .confirmed
-        }) {
-            _ = board.string(forType: .string)
-            field = after
-        }
-    }
-
-    @Test(arguments: [
-        ("❯ ", "❯ [Pasted text #1]"),
-        ("❯ ", "❯ [Pasted text #1 +3 lines]"),
-        ("❯ look at ", "❯ look at [Pasted text\n  #1]"),
-        ("❯ [Pasted text #1]", "❯ [Pasted text #1][Pasted text #2]"),
-        ("> [Pasted text #1]\n❯ ", "● Reading files\n❯ [Pasted text #2]"),
-        ("❯ [Pasted ~4 lines]", "❯ [Pasted ~4 lines] [Pasted ~4 lines]"),
-        ("❯ [Pasted text #1]", "❯ long dictation"),
-        ("❯ long dictation", "❯ long dictation long dictation"),
-    ])
-    func newWordsOrANewPlaceholderConfirmThePaste(before: String, after: String) async {
-        #expect(await paste("long dictation", before: before, after: after) == .confirmed)
-    }
-
-    @Test(arguments: [
-        ("❯ [Pasted text #1]", "❯ [Pasted text #1]"),
-        ("❯ [Pasted text #1]", "● Reading files\n❯ [Pasted text #1]"),
-        ("> [Pasted text #1]\n❯ [Pasted text #2]", "● Done\n❯ [Pasted text #2]"),
-        ("❯ long dictation", "● Reading files\n❯ long dictation"),
-        ("● Reading\n❯ ", "● Reading files [1/2]\n❯ "),
-    ])
-    func whatWasAlreadyThereOrOtherOutputDoesNotConfirmThePaste(before: String, after: String) async {
-        #expect(await paste("long dictation", before: before, after: after) == .unconfirmed)
     }
 }

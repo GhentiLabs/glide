@@ -180,9 +180,10 @@ public enum EditTracker {
     static func collapsed(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     /// Compares each token's count, so an earlier placeholder that is still there, or scrolled away, isn't taken for a new one.
+    /// Ignores whitespace, since a terminal can wrap a token in the middle of a word.
     private static func addsPlaceholder(_ value: String, to before: String) -> Bool {
         func placeholders(_ text: String) -> [Substring: Int] {
-            collapsed(text).matches(of: /\[Pasted [^\[\]]+\]/).reduce(into: [:]) { $0[$1.output, default: 0] += 1 }
+            text.filter { !$0.isWhitespace }.matches(of: /\[Pasted[^\[\]]+\]/).reduce(into: [:]) { $0[$1.output, default: 0] += 1 }
         }
         let earlier = placeholders(before)
         return placeholders(value).contains { $0.value > earlier[$0.key, default: 0] }
