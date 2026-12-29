@@ -83,6 +83,7 @@ final class Dictation {
     @ObservationIgnored private let guide = PermissionGuide()
     @ObservationIgnored private var listener: HotkeyListener?
     @ObservationIgnored private(set) var recording = false
+    @ObservationIgnored private var early: (windows: EarlyWindows, task: Task<Void, Never>)?
     @ObservationIgnored private var snapshot: Task<FieldSnapshot?, Never>?
     @ObservationIgnored private var frontApp: NSRunningApplication?
     @ObservationIgnored private var delivery: Task<Void, Never>?
@@ -297,6 +298,7 @@ final class Dictation {
             frontApp = NSWorkspace.shared.frontmostApplication
             tracking?.cancel()
             snapshot = listenOnly ? nil : Task.detached { FieldContext.snapshot() }
+            if !listenOnly { transcribeWhileRecording() }
             play(.start)
             if UserDefaults.standard.object(forKey: "duckAudio") as? Bool ?? true { Ducker.duck() }
             log.notice("recording from \(self.recorder.deviceName, privacy: .public)")
@@ -308,6 +310,7 @@ final class Dictation {
         case .cancel:
             guard recording else { return show(.idle) }
             log.notice("cancelled")
+            stopTranscribingEarly()
             _ = recorder.stop()
             recording = false
             snapshot = nil
@@ -318,6 +321,8 @@ final class Dictation {
         case .submit:
             guard recording else { return show(.idle) }
             recording = false
+            let windows = early?.windows
+            stopTranscribingEarly()
             let samples = recorder.stop()
             Ducker.restore()
             play(.stop)
@@ -325,14 +330,33 @@ final class Dictation {
             defer { snapshot = nil; frontApp = nil }
             guard !listenOnly else { return show(.completed) }
             enqueue { [snapshot, frontApp] in
-                await self.finish(samples, released: released, snapshot: snapshot, app: frontApp)
+                await self.finish(samples, early: windows, released: released, snapshot: snapshot, app: frontApp)
             }
         }
+    }
+
+    private func transcribeWhileRecording() {
+        stopTranscribingEarly()
+        let windows = EarlyWindows()
+        early = (windows, Task.detached(priority: .utility) { [weak self, recorder, recognizer] in
+            var samples: [Float] = []
+            while await !windows.isFull, (try? await Task.sleep(for: .seconds(2))) != nil {
+                samples += recorder.samples(from: samples.count)
+                guard await self?.pendingDeliveries == 0 else { continue }
+                await recognizer.transcribeFinishedWindows(of: samples, into: windows)
+            }
+        })
+    }
+
+    private func stopTranscribingEarly() {
+        early?.task.cancel()
+        early = nil
     }
 
     private func microphoneFailed(_ error: any Error) {
         log.error("microphone failed: \(error.localizedDescription, privacy: .public)")
         guard recording else { return }
+        stopTranscribingEarly()
         _ = recorder.stop()
         recording = false
         snapshot = nil
@@ -353,7 +377,7 @@ final class Dictation {
         }
     }
 
-    private func finish(_ samples: [Float], released: ContinuousClock.Instant,
+    private func finish(_ samples: [Float], early: EarlyWindows?, released: ContinuousClock.Instant,
                         snapshot: Task<FieldSnapshot?, Never>?, app: NSRunningApplication?) async {
         let started = ContinuousClock.now
         let peak = samples.lazy.map(abs).max() ?? 0
@@ -366,7 +390,7 @@ final class Dictation {
         show(.transcribing)
         let recognized: String
         do {
-            recognized = try await recognizer.transcribe(samples, profile: personalization.speechProfile)
+            recognized = try await recognizer.transcribe(samples, profile: personalization.speechProfile, early: early)
         } catch {
             log.error("recognition failed: \(error.localizedDescription, privacy: .public)")
             return show(.error(.recognitionFailed(error.localizedDescription)))

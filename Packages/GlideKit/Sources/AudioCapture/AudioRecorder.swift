@@ -114,6 +114,8 @@ public final class AudioRecorder: @unchecked Sendable {
         recording = true
     }
 
+    public func samples(from index: Int) -> [Float] { lock.withLock { Array(samples.dropFirst(index)) } }
+
     /// Stops and returns everything recorded since `start`.
     public func stop() -> [Float] {
         lock.withLock { stops += 1 }

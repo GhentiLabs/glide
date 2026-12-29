@@ -2,13 +2,16 @@
 import Foundation
 import FluidAudio
 import GlideCore
+import os
 
 /// Fluid Speech Pro on Core ML, through FluidAudio's Parakeet v3 decoder.
 public actor SpeechRecognizer: GlideCore.Recognizer {
     private var manager: AsrManager?
+    private var finishedWindowsManager: AsrManager?
     private(set) var models: AsrModels?
     var speakerModels: OfflineDiarizerModels?
     private let directory: URL
+    private static let log = Logger(subsystem: "com.ghentilabs.glide", category: "recognizer")
     /// A separate 110M CTC model that checks vocabulary words against the audio. Downloaded once the vocabulary has a word.
     private var ctcLoad: Task<CtcModels, Error>?
     private var boosting: VocabularyBoostingSession?
@@ -28,9 +31,13 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
             try await FluidSpeechPro.model.download(to: directory) { progress(0.95 * $0) }
         }
         // Same contract as Parakeet Ultra, which Fluid Speech Pro is built on: FluidAudio decodes it as v3.
-        let models = try AsrModels.loadLocal(from: directory, version: .ultra)
+        try await use(AsrModels.loadLocal(from: directory, version: .ultra))
+    }
+
+    func use(_ models: AsrModels) async throws {
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
+        finishedWindowsManager = await .forFinishedWindows(models)
         self.manager = manager
         self.models = models
     }
@@ -67,8 +74,8 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
         try await dictation(samples).0
     }
 
-    func dictation(_ samples: [Float]) async throws -> (String, [TokenTiming]) {
-        let (result, audio) = try await decode(samples)
+    func dictation(_ samples: [Float], early: EarlyWindows? = nil) async throws -> (String, [TokenTiming]) {
+        let (result, audio) = try await decode(samples, early: early)
         let timings = result.tokenTimings ?? []
         guard let rescored = await boosting?.rescore(text: result.text, tokenTimings: timings, audioSamples: audio),
               rescored.wasModified else { return (result.text, timings) }
@@ -108,13 +115,29 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
     }
 
     /// The model's own words, before boosting, and the audio it was given.
-    func decode(_ samples: [Float]) async throws -> (ASRResult, [Float]) {
+    func decode(_ samples: [Float], early: EarlyWindows? = nil) async throws -> (ASRResult, [Float]) {
         guard let manager else { throw SessionError.modelUnavailable }
         // Very short clips are padded with silence; FluidAudio rejects them otherwise.
         let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: 16_000)
         let audio = samples.count < minimum ? samples + [Float](repeating: 0, count: minimum - samples.count) : samples
+        return (try await decode(audio, with: manager, early: early), audio)
+    }
+
+    private func decode(_ audio: [Float], with manager: AsrManager, early: EarlyWindows?) async throws -> ASRResult {
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        return (try await manager.transcribe(audio, decoderState: &state), audio)
+        return try await manager.transcribe(audio, decoderState: &state, reuse: early?.cache)
+    }
+
+    /// Adds the windows that more sound can't change. `transcribe` tries again any that fail.
+    public func transcribeFinishedWindows(of samples: [Float], into early: EarlyWindows) async {
+        guard let finishedWindowsManager, samples.count > ASRConstants.maxModelSamples else { return }
+        async let pass = decode(samples, with: finishedWindowsManager, early: early)
+        do {
+            _ = try await pass
+        } catch is CancellationError {
+        } catch {
+            Self.log.error("early transcription failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }
 
