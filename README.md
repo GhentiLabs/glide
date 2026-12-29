@@ -104,22 +104,6 @@ done
 python training/coreml/compact.py "$OUTPUT" "$COMPACT"
 ```
 
-## Benchmarking a change
-
-`swift run -c release glide-bench <folder>` (in `Packages/GlideKit`) scores the speech model on a folder of clips, each with a same-named `.txt` reference.
-
-For speech or cleanup changes, commit your work, run `python3 scripts/benchmark/compare.py` (Python 3.11+ and Xcode) on a quiet,
-plugged-in Mac and paste the table into the pull request. The script alternates your checkout with its common ancestor
-with `origin/main`. Use `--base HEAD` to measure timing noise. Both revisions need this benchmark.
-
-The first run downloads [LibriSpeech dev-clean](https://www.openslr.org/12) (338 MB, CC BY 4.0) and copies or downloads
-the speech and Tern Compact models. It fails if any clip gains even one word error before or after cleanup,
-or if any of the 442 cleanup cases that previously passed now fails. Review changes to raw transcripts and cleaned text
-on stderr, even when error counts match. The 20 prompt cases use natural style because Glide has no prompt style.
-
-Timing is advisory. Treat overlapping ranges or a single run as inconclusive and repeat any apparent speedup. Each
-clip arrives whole, so the times cover warm inference after release and exclude work during recording.
-
 ## Releasing
 
 Installed copies update through [Sparkle](https://sparkle-project.org): they read `appcast.xml` from the latest published GitHub release, download the update in the background, and show a Restart button at the bottom left of the main window.
@@ -127,3 +111,7 @@ Installed copies update through [Sparkle](https://sparkle-project.org): they rea
 One-time setup: accept any pending agreement at developer.apple.com, save notary credentials with `xcrun notarytool store-credentials glide --apple-id <Apple ID> --team-id KSH6P6Y39N` (it asks for an app-specific password from account.apple.com), and run `./scripts/sparkle-key.sh` to put the update signing key in Google Secret Manager and print the public key for `SUPublicEDKey` in `project.yml`.
 
 Per release: bump `MARKETING_VERSION` in `project.yml`, commit, run `./scripts/release.sh`, check the draft, then publish it with `gh release edit v<version> --draft=false --latest`. Publishing is what the website and the updater pick up.
+
+`swift run -c release glide-bench <folder>` (in `Packages/GlideKit`) scores the speech model on a folder of clips, each with a same-named `.txt` reference.
+
+When changing the speech or cleanup engine, run `python3 scripts/benchmark/compare.py` (Python 3.11+ on macOS) to compare speed and text accuracy against the branch point on `origin/main`.

@@ -1,4 +1,4 @@
-"""Compares how fast this checkout dictates, and how good its text is, with main. Prints a Markdown table for the pull request.
+"""Compare speech and cleanup speed and accuracy with the branch point on origin/main.
 
     python3 scripts/benchmark/compare.py [--base REVISION] [--rounds N]     # needs Python 3.11 and Xcode, nothing else
 
@@ -19,7 +19,7 @@ import tempfile
 import urllib.request
 import wave
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT / "training/cleanup"))
@@ -45,7 +45,7 @@ CLIP_SPECS = {f"{limit:03}s-{chapter}": (limit, chapter) for limit, chapters in 
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", "-C", ROOT, *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    return subprocess.check_output(["git", "-C", ROOT, *args], text=True).strip()
 
 
 def fetch_archive() -> None:
@@ -151,20 +151,20 @@ def is_right(case: dict, output: str) -> bool:
 
 
 def time_rows(base: list[dict], branch: list[dict]) -> list[str]:
-    """The middle run, with the fastest and slowest. Where the two ranges overlap, the difference may be noise."""
+    """Compare per-run means within each duration group. Overlapping ranges may be noise."""
     rows = []
     for limit in CHAPTERS:
         names = [name for name, (seconds, _) in CLIP_SPECS.items() if seconds == limit]
         for step in ("speech", "cleanup"):
-            sides = []
-            for runs in (base, branch):
-                sides.append([sum(clips[name][step] for name in names) / len(names) for clips in runs])
-            before, after = sides
+            before, after = (
+                [mean(clips[name][step] for name in names) for clips in runs]
+                for runs in (base, branch)
+            )
             overlap = max(min(before), min(after)) <= min(max(before), max(after))
             change = "inconclusive"
             if len(before) > 1 and not overlap and median(before) > 0:
                 change = f"{median(after) / median(before) - 1:+.1%}"
-            cells = [f"{median(s):.0f} ms ({min(s):.0f}-{max(s):.0f})" for s in sides]
+            cells = [f"{median(s):.0f} ms ({min(s):.0f}-{max(s):.0f})" for s in (before, after)]
             rows.append(f"| {step.capitalize()}, up to {limit} s of audio | {cells[0]} | {cells[1]} | {change} |")
     return rows
 
@@ -204,7 +204,7 @@ def changes(stage: str, field: str, base: dict, branch: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compares dictation speed and text quality with main.")
     parser.add_argument("--base", help="what to compare with (default: where this branch left origin/main)")
-    parser.add_argument("--rounds", type=int, default=4, help="timed runs of each side (default: 4); an even number lets each side go first equally often")
+    parser.add_argument("--rounds", type=int, default=2, help="runs per build (default: 2, alternating order)")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be at least 1")
@@ -217,7 +217,8 @@ def main() -> None:
     base = git("rev-parse", "--short", args.base or git("merge-base", "origin/main", "HEAD"))
     branch = git("rev-parse", "--short", "HEAD") + (" + uncommitted" if git("status", "--porcelain") else "")
     WORK.mkdir(parents=True, exist_ok=True)
-    benches = [build_base(base), build(ROOT)]
+    current = build(ROOT)
+    benches = [current if base == branch else build_base(base), current]
     make_clips()
     copy_models()
 
