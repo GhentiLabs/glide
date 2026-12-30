@@ -107,8 +107,14 @@ public actor Cleaner {
     /// `text` cleaned up, or `text` as it is. A dictation too long for the model's cache is cleaned a few sentences at a time.
     public func clean(_ transcript: String, style: WritingStyle = .natural, spokenQuotes: Bool = false, early: EarlyParts? = nil) async -> String {
         let text = Self.spokenEdits(transcript, spokenQuotes: spokenQuotes)
-        let output = chunks(text, style: style).compactMap { chunk in
-            early?[part(chunk, style: style)] ?? Self.checked(try? self.engine?.generate(chunk, style: style), for: chunk)
+        let output = chunks(text, style: style).enumerated().compactMap { index, chunk in
+            let draft: EarlyParts.Draft?
+            switch early?.match(part(chunk, style: style), at: index) {
+            case .exact(let output): return output
+            case .draft(let earlier): draft = earlier
+            case nil: draft = nil
+            }
+            return Self.checked(try? self.engine?.generate(chunk, style: style, earlier: draft), for: chunk)
         }.joined(separator: " ")
         return Self.checkedEdits(output, prepared: text, original: transcript)
     }
@@ -121,7 +127,7 @@ public actor Cleaner {
             let chunk = String(decoding: part.utf8, as: UTF8.self)
             do {
                 try Task.checkCancellation()
-                early[part] = try Self.accepted(engine.generate(chunk, style: style), for: chunk)
+                early.store(try Self.accepted(engine.generate(chunk, style: style), for: chunk), for: part)
             } catch is CancellationError {
                 return
             } catch {

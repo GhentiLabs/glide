@@ -51,8 +51,16 @@ import os
     }
 
     @Test func cleansAgainWhenTheTextChanged() async {
+        decoder.speculate = true
         await hear(Self.sentences.prefix(4))
         #expect(await saved(in: Self.transcript.replacingOccurrences(of: "team", with: "crew")) == 0)
+    }
+
+    @Test func verifiesAnEarlierCleanupAgainstTheRevisedPrompt() async {
+        decoder.speculate = true
+        await hear(Self.sentences.prefix(4))
+        let revision = Self.transcript.replacingOccurrences(of: "end of the day", with: "end of the week")
+        #expect(await saved(in: revision) > 0)
     }
 
     @Test func cleansAgainWhenOnlyTheBytesChanged() async {
@@ -64,11 +72,13 @@ import os
     }
 
     @Test func cleansAgainInAnotherStyle() async {
+        decoder.speculate = true
         await hear(Self.sentences.prefix(4))
         #expect(await saved(style: .formal) == 0)
     }
 
     @Test func cleansAgainWithAnotherModel() async {
+        decoder.speculate = true
         await hear(Self.sentences.prefix(4))
         await cleaner.use(decoder)
         #expect(await saved() == 0)
@@ -145,6 +155,9 @@ final class Capitals: CleanupDecoder, @unchecked Sendable {
             return reply.indices.contains(index) ? reply[index] : 0
         }
     }
+
+    var speculate = false
+    func openingDraft(_ text: String) -> [Int32]? { speculate ? tokens(text) : nil }
 
     func resetPrompt() { prompts += 1 }
     func rollback() -> (() -> Void)? { nil }

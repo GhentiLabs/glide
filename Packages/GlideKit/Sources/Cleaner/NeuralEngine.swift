@@ -200,7 +200,7 @@ extension CleanupDecoder {
     func openingDraft(_ text: String) -> [Int32]? { nil }
 
     /// Greedy cleanup of `text`, nil when the prompt and the longest allowed reply don't fit in the cache or the reply outgrows its budget.
-    func generate(_ text: String, style: WritingStyle = .natural, speculate: Bool = true) throws -> String? {
+    func generate(_ text: String, style: WritingStyle = .natural, speculate: Bool = true, earlier: EarlyParts.Draft? = nil) throws -> String? {
         let ids = try promptIDs(style.turn(text))
         let raw = tokens(text)
         let budget = Self.budget(raw.count)
@@ -208,9 +208,10 @@ extension CleanupDecoder {
         resetPrompt()
         // Fill spare positions in the prompt's last block with guesses. Accept only the model's own predictions.
         let proposal = speculate ? openingDraft(text) : nil
+        let prior = earlier.flatMap { revisedDraft($0, proposal: proposal) }
         let suffix = Array(ids[prefix...])
         let spare = (K - suffix.count % K) % K
-        let guesses = (proposal ?? []).prefix(spare)
+        let guesses = (prior ?? proposal ?? []).prefix(spare)
         let predictions = try run(suffix + guesses, at: prefix).suffix(guesses.count + 1)
         var out = zip(guesses, predictions).prefix { $0 == $1 }.map { $0.0 }
         var next = predictions[predictions.startIndex + out.count]
@@ -222,9 +223,11 @@ extension CleanupDecoder {
             // Guess that the reply continues like the transcript does after the longest recent run of output found in it,
             // compared without case or punctuation, so "Um," matches "um".
             var guess: [Int32] = []
-            if speculate {
+            let room = min(K, Self.maxTokens - pos) - 1
+            if let prior, prior.count > out.count, prior.starts(with: out) {
+                guess = Array(prior.dropFirst(out.count).prefix(room))
+            } else if speculate {
                 let tail = out.suffix(4).map(key)
-                let room = min(K, Self.maxTokens - pos) - 1
                 for back in stride(from: tail.count, to: 0, by: -1) where keys.count >= back {
                     let want = Array(tail.suffix(back))
                     if let hit = (0...(keys.count - back)).first(where: { Array(keys[$0..<($0 + back)]) == want }) {
@@ -249,6 +252,13 @@ extension CleanupDecoder {
         guard Self.eos.contains(next), out.count <= budget else { return nil }
         return tokenizer.decode(tokens: out.filter { !Self.eos.contains($0) }.map(Int.init), skipSpecialTokens: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func revisedDraft(_ earlier: EarlyParts.Draft, proposal: [Int32]?) -> [Int32]? {
+        guard let proposal, proposal.count >= K, let previous = openingDraft(earlier.input) else { return nil }
+        let shared = zip(previous, proposal).prefix { $0 == $1 }.count
+        guard shared >= K, let cleaned = openingDraft(earlier.output) else { return nil }
+        return cleaned.starts(with: proposal.prefix(shared)) ? nil : cleaned
     }
 
     /// Whether the prompt and the longest allowed reply to `text` fit in the cache.
