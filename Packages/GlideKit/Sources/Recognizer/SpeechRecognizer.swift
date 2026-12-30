@@ -7,7 +7,7 @@ import os
 /// Fluid Speech Pro on Core ML, through FluidAudio's Parakeet v3 decoder.
 public actor SpeechRecognizer: GlideCore.Recognizer {
     private var manager: AsrManager?
-    private var finishedWindowsManager: AsrManager?
+    private var earlyManager: AsrManager?
     private(set) var models: AsrModels?
     var speakerModels: OfflineDiarizerModels?
     private let directory: URL
@@ -37,7 +37,7 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
     func use(_ models: AsrModels) async throws {
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
-        finishedWindowsManager = await .forFinishedWindows(models)
+        earlyManager = AsrManager(config: .init(parallelChunkConcurrency: 1), models: models)
         self.manager = manager
         self.models = models
     }
@@ -131,15 +131,16 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
         return try await manager.transcribe(audio, decoderState: &state, reuse: early?.cache)
     }
 
-    /// Adds the windows that more sound can't change. `transcribe` tries again any that fail.
-    public func transcribeFinishedWindows(of samples: [Float], into early: EarlyWindows) async {
-        guard let finishedWindowsManager, samples.count > ASRConstants.maxModelSamples else { return }
-        async let pass = decode(samples, with: finishedWindowsManager, early: early)
+    /// The model's own words so far, transcribing only windows that are new or changed. Nil if it failed, or the recording is too short to have windows.
+    public func transcribe(unfinished samples: [Float], into early: EarlyWindows) async -> String? {
+        guard let earlyManager, samples.count > ASRConstants.maxModelSamples else { return nil }
         do {
-            _ = try await pass
+            return try await early.pass { try await decode(samples, with: earlyManager, early: early).text }
         } catch is CancellationError {
+            return nil
         } catch {
             Self.log.error("early transcription failed: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 }
