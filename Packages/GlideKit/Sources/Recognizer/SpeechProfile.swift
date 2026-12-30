@@ -13,6 +13,13 @@ public struct SpeechProfile: Codable, Sendable {
         let vector: [Float]
         let radius: Float
         var context: SpeechPair.Context?
+
+        func matches(_ words: [String], at range: Range<Int>, neighbor: (Int) -> String?) -> Bool {
+            guard heard == words else { return false }
+            guard let context else { return true }
+            return (context.before != nil && context.before == neighbor(range.lowerBound - 1))
+                || (context.after != nil && context.after == neighbor(range.upperBound))
+        }
     }
 
     struct Retry: Codable, Sendable {
@@ -119,10 +126,7 @@ public struct SpeechProfile: Codable, Sendable {
         for item in observations.sorted(by: { $0.range.upperBound > $1.range.upperBound }) {
             guard !item.range.isEmpty, item.range.lowerBound >= 0, item.range.upperBound <= end else { continue }
             let matches = examples.filter { example in
-                guard example.heard == item.heard, Voices.distance(item.vector, example.vector) < example.radius else { return false }
-                guard let context = example.context else { return true }
-                return (context.before != nil && context.before == neighbor(item.range.lowerBound - 1))
-                    || (context.after != nil && context.after == neighbor(item.range.upperBound))
+                example.matches(item.heard, at: item.range, neighbor: neighbor) && Voices.distance(item.vector, example.vector) < example.radius
             }
             guard let best = matches.first, matches.allSatisfy({ $0.word == best.word }) else { continue }
             let range = words[item.range.lowerBound].lowerBound..<words[item.range.upperBound - 1].upperBound
@@ -222,7 +226,7 @@ extension SpeechRecognizer {
     public func transcribe(_ samples: [Float], profile: SpeechProfile, early: EarlyWindows? = nil) async throws -> String {
         let (text, timings) = try await dictation(samples, early: early)
         do {
-            let observations = try observe(samples, text: text, timings: timings, aliases: Set(profile.examples.map(\.heard)))
+            let observations = try observe(samples, text: text, timings: timings, aliases: Set(profile.examples.map(\.heard)), profile: profile)
             guard !observations.isEmpty || (profile.retry != nil && timings.contains { $0.confidence < Listening.doubtful }),
                   profile.recognizes(try await voiceprint(samples)) else { return text }
             return try await personalized(samples, text, timings, observations, profile)
@@ -258,16 +262,19 @@ extension SpeechRecognizer {
         text.split(whereSeparator: \.isWhitespace).map { $0.lowercased().filter { $0.isLetter || $0.isNumber } }
     }
 
-    private func observe(_ samples: [Float], text: String, timings: [TokenTiming], aliases: Set<[String]>) throws -> [SpeechProfile.Observation] {
+    private func observe(_ samples: [Float], text: String, timings: [TokenTiming], aliases: Set<[String]>,
+                         profile: SpeechProfile? = nil) throws -> [SpeechProfile.Observation] {
         guard !aliases.isEmpty else { return [] }
         let keys = Self.keys(text)
         let words = buildWordTimings(from: timings)
         // Boosting may have merged words. Never use timestamps from a different alignment.
         guard words.count == keys.count else { return [] }
+        func neighbor(_ index: Int) -> String? { keys.indices.contains(index) ? keys[index] : nil }
         var observations: [SpeechProfile.Observation] = []
         for i in keys.indices {
             for alias in aliases where !alias.isEmpty && keys[i...].starts(with: alias) {
                 let range = i..<(i + alias.count)
+                if let profile, !profile.examples.contains(where: { $0.matches(alias, at: range, neighbor: neighbor) }) { continue }
                 guard Self.keys(words[range].map(\.word).joined(separator: " ")) == alias else { continue }
                 if let vector = try embedding(samples, from: words[i].startTime, to: words[range.upperBound - 1].endTime) {
                     observations.append(.init(range: range, heard: alias, vector: vector))
