@@ -24,8 +24,8 @@ final class Dictation {
     private let bar: BarModel
     @ObservationIgnored var onReady: () -> Void = {}
 
-    /// 0...1 while the model downloads or loads; nil once it is ready.
-    private(set) var modelProgress: Double? = 0 {
+    /// How much of the model has downloaded, 1 while it loads (which can't be measured), nil once it is ready.
+    private(set) var modelProgress: Double? = 1 {
         didSet { bar.progress = modelProgress }
     }
     private(set) var modelFailed = false
@@ -107,7 +107,7 @@ final class Dictation {
         if paused { return "Paused" }
         if !hasAccessibility { return "Needs Accessibility permission" }
         if modelFailed { return "Speech model failed to load" }
-        if let modelProgress { return "Getting the speech model ready, \(Int(modelProgress * 100))%" }
+        if let modelProgress { return modelProgress < 1 ? "Downloading the speech model, \(Int(modelProgress * 100))%" : "Getting the speech model ready" }
         return "Hold \(shortcuts.dictate.label) to dictate"
     }
 
@@ -283,7 +283,7 @@ final class Dictation {
                 show(.initializing)
                 return bar.show(Toast(
                     symbol: "arrow.down.circle", title: "Glide is almost ready",
-                    message: "The speech model is \(Int(modelProgress * 100))% loaded.", duration: 4))
+                    message: modelProgress < 1 ? "The speech model is \(Int(modelProgress * 100))% downloaded." : "The speech model is loading.", duration: 4))
             }
             guard AudioRecorder.isAuthorized else {
                 log.error("microphone not authorized")

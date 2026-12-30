@@ -84,7 +84,7 @@ struct AppSettings: View {
                 if app.dictation.modelFailed {
                     Button("Try Again", action: app.dictation.retryModel).buttonStyle(GlideButton(secondary: true))
                 } else if let progress = app.dictation.modelProgress {
-                    ProgressView(value: progress).frame(width: 120).accessibilityLabel("Loading")
+                    ProgressView(value: progress < 1 ? progress : nil).frame(width: 120).accessibilityLabel(progress < 1 ? "Downloading" : "Loading")
                 } else {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([SpeechRecognizer.modelDirectory]) }
                         .buttonStyle(GlideButton(secondary: true))
