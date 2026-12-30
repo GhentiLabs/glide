@@ -76,10 +76,13 @@ public actor SpeechRecognizer: GlideCore.Recognizer {
 
     func dictation(_ samples: [Float], early: EarlyWindows? = nil) async throws -> (String, [TokenTiming]) {
         let (result, audio) = try await decode(samples, early: early)
-        let timings = result.tokenTimings ?? []
-        guard let rescored = await boosting?.rescore(text: result.text, tokenTimings: timings, audioSamples: audio),
-              rescored.wasModified else { return (result.text, timings) }
-        return (await Self.keepingCommonWords(of: result.text, in: rescored.text, isCommonWord: isCommonWord), timings)
+        let text = result.text, timings = result.tokenTimings ?? []
+        guard let boosting else { return (text, timings) }
+        // Started together so that the check doesn't delay the pass.
+        async let pass = boosting.rescore(text: text, tokenTimings: timings, audioSamples: audio)
+        guard boosting.hasCTCRescoringCandidates(text: text, tokenTimings: timings),
+              let rescored = await pass, rescored.wasModified else { return (text, timings) }
+        return (await Self.keepingCommonWords(of: text, in: rescored.text, isCommonWord: isCommonWord), timings)
     }
 
     /// `boosted` with every everyday word of `heard` that a vocabulary word took the place of put back: "code" stays "code" with

@@ -116,6 +116,33 @@ import os
     }
 }
 
+private let ctcDirectory = CtcModels.defaultCacheDirectory()
+
+@Suite(.enabled(if: CtcModels.modelsExist(at: ctcDirectory) &&
+    FileManager.default.fileExists(atPath: ctcDirectory.appendingPathComponent("tokenizer.json").path)))
+struct VocabularyDictationTests {
+    @Test func correctsOnlyASimilarWord() async throws {
+        let recognizer = SpeechRecognizer()
+        try await recognizer.use(AsrModels(
+            encoder: Encoder(), preprocessor: LoudnessPreprocessor(), decoder: Decoder(), joint: WordPerLoudFrameJoint(),
+            configuration: .init(), vocabulary: [100: "▁Londen"], version: .ultra))
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = try MeetingTranscriptTests.speak([("Samantha", "London")], into: folder)
+        var audio = try AudioConverter().resampleAudioFile(file)
+        // The stand-in reads only the first sample of each frame. Give it one “Londen” while CTC hears “London”.
+        let step = ASRConstants.samplesPerEncoderFrame
+        for i in stride(from: 0, to: audio.count, by: step) { audio[i] = i == 4 * step ? 0.1 : 0 }
+
+        try await recognizer.setVocabulary([.init(word: "Barcelona")])
+        #expect(try await recognizer.dictation(audio).0 == "Londen")
+
+        try await recognizer.setVocabulary([.init(word: "London")])
+        #expect(try await recognizer.dictation(audio).0 == "London")
+    }
+}
+
 private func wordsOfDifferentLoudness(seconds: Int, hum: Float = 0.01) -> [Float] {
     (0..<seconds * 16_000).map { i in
         let frame = i / ASRConstants.samplesPerEncoderFrame
