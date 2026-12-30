@@ -21,7 +21,8 @@ let package = Package(
         .executable(name: "glide-bench", targets: ["GlideBench"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8"),
+        // 0.18.8 plus https://github.com/FluidInference/FluidAudio/pull/1321. Return to the first official release that has it.
+        .package(url: "https://github.com/ItsMacto/FluidAudio.git", revision: "f5cf37ebd19404630636b22e6a2f1b8d4098e6ea"),
         .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.31.4"),
         .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.4.0"),
     ],

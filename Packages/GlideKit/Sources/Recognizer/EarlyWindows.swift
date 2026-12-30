@@ -2,10 +2,9 @@ import FluidAudio
 
 /// The parts of one recording transcribed before it ended. Any whose sound or settings differ at the end are transcribed again.
 public actor EarlyWindows {
-    static let fluidAudioMaximum = 32
+    private static let glideWindowLimit = 96
 
-    let cache = BatchWindowReuseContext(maximumEntries: fluidAudioMaximum)
-    /// The recording has as many windows as FluidAudio keeps. With more, each pass would transcribe all of it again.
+    let cache = BatchWindowReuseContext(maximumEntries: glideWindowLimit)
     public private(set) var isFull = false
 
     public init() {}
@@ -14,7 +13,7 @@ public actor EarlyWindows {
         let before = await cache.statistics()
         let text = try await transcribe()
         let after = await cache.statistics()
-        isFull = after.hits + after.misses - before.hits - before.misses >= Self.fluidAudioMaximum
+        isFull = after.hits + after.misses - before.hits - before.misses >= Self.glideWindowLimit
         return text
     }
 }
