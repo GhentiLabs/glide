@@ -9,7 +9,8 @@ import Tokenizers
 final class NeuralEngine: CleanupDecoder {
     /// shortcut: 512 positions fit about 95 words with their reply; Cleaner cleans longer dictations a few sentences at a time.
     /// A model converted with 2048 doubled every cleanup's latency on the M1 Pro (Dec 2026), so reconvert only if that changes.
-    static let K = 16, maxTokens = 512, width = 1024
+    static let maxTokens = 512, width = 1024
+    let K = 16
     static let eos: Set<Int32> = [248_046, 248_044]
     /// The linear-attention state of each half. A rejected guess has already moved it, so it is saved around each guess.
     static let linear = [names(0..<9, "conv", "rec"), names(9..<18, "conv", "rec")]
@@ -67,7 +68,7 @@ final class NeuralEngine: CleanupDecoder {
     }
 
     func step(_ chunk: [Int32], positions: [Int], cacheOnly: Bool) throws -> [Int32] {
-        let K = Self.K, n = chunk.count, rowBytes = Self.width * 2
+        let n = chunk.count, rowBytes = Self.width * 2
         let x = try MLMultiArray(shape: [K, Self.width].map { NSNumber(value: $0) }, dataType: .float16)
         x.withUnsafeMutableBytes { out, _ in
             embed.withUnsafeBytes { rows in
@@ -181,7 +182,8 @@ final class NeuralEngine: CleanupDecoder {
 
 /// A guess can be overwritten in Gemma's KV cache. Qwen also has recurrent state to roll back.
 protocol CleanupDecoder: AnyObject {
-    static var K: Int { get }
+    /// Tokens the model takes a call.
+    var K: Int { get }
     static var maxTokens: Int { get }
     static var eos: Set<Int32> { get }
     var tokenizer: any Tokenizer { get }
@@ -197,17 +199,17 @@ extension CleanupDecoder {
     // Recurrent state cannot roll back just the unconfirmed tail of a prompt.
     func openingDraft(_ text: String) -> [Int32]? { nil }
 
-    /// Greedy cleanup of `text`, nil when the prompt and the longest allowed reply don't fit in the cache.
+    /// Greedy cleanup of `text`, nil when the prompt and the longest allowed reply don't fit in the cache or the reply outgrows its budget.
     func generate(_ text: String, style: WritingStyle = .natural, speculate: Bool = true) throws -> String? {
         let ids = try promptIDs(style.turn(text))
         let raw = tokens(text)
         let budget = Self.budget(raw.count)
-        guard ids.count + budget + Self.K <= Self.maxTokens else { return nil }
+        guard ids.count + budget + Self.splitPointReserve <= Self.maxTokens else { return nil }
         resetPrompt()
         // Fill spare positions in the prompt's last block with guesses. Accept only the model's own predictions.
         let proposal = speculate ? openingDraft(text) : nil
         let suffix = Array(ids[prefix...])
-        let spare = (Self.K - suffix.count % Self.K) % Self.K
+        let spare = (K - suffix.count % K) % K
         let guesses = (proposal ?? []).prefix(spare)
         let predictions = try run(suffix + guesses, at: prefix).suffix(guesses.count + 1)
         var out = zip(guesses, predictions).prefix { $0 == $1 }.map { $0.0 }
@@ -222,10 +224,11 @@ extension CleanupDecoder {
             var guess: [Int32] = []
             if speculate {
                 let tail = out.suffix(4).map(key)
+                let room = min(K, Self.maxTokens - pos) - 1
                 for back in stride(from: tail.count, to: 0, by: -1) where keys.count >= back {
                     let want = Array(tail.suffix(back))
                     if let hit = (0...(keys.count - back)).first(where: { Array(keys[$0..<($0 + back)]) == want }) {
-                        guess = Array(draft[(hit + back)..<min(hit + back + Self.K - 1, draft.count)])
+                        guess = Array(draft[(hit + back)..<min(hit + back + room, draft.count)])
                         break
                     }
                 }
@@ -243,14 +246,17 @@ extension CleanupDecoder {
             pos += agreed + 1
             next = predicted[agreed]
         }
+        guard Self.eos.contains(next), out.count <= budget else { return nil }
         return tokenizer.decode(tokens: out.filter { !Self.eos.contains($0) }.map(Int.init), skipSpecialTokens: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Whether the prompt and the longest allowed reply to `text` fit in the cache.
     func fits(_ text: String, style: WritingStyle = .natural) throws -> Bool {
-        try promptIDs(style.turn(text)).count + Self.budget(tokens(text).count) + Self.K <= Self.maxTokens
+        try promptIDs(style.turn(text)).count + Self.budget(tokens(text).count) + Self.splitPointReserve <= Self.maxTokens
     }
+
+    static var splitPointReserve: Int { 16 }
 
     /// Room for numbers and punctuation, never for an essay.
     static func budget(_ draft: Int) -> Int { 2 * draft + 50 }
@@ -266,11 +272,11 @@ extension CleanupDecoder {
     /// Only the final block needs predictions. Earlier blocks just fill the cache.
     func run(_ tokens: [Int32], at start: Int, cacheOnly: Bool = false) throws -> [Int32] {
         var out: [Int32] = []
-        for i in stride(from: 0, to: tokens.count, by: Self.K) {
+        for i in stride(from: 0, to: tokens.count, by: K) {
             try Task.checkCancellation()
-            let chunk = Array(tokens[i..<min(i + Self.K, tokens.count)])
-            let positions = chunk.indices.map { start + i + $0 } + Array(repeating: start + i + chunk.count - 1, count: Self.K - chunk.count)
-            out = try step(chunk, positions: positions, cacheOnly: cacheOnly || i + Self.K < tokens.count)
+            let chunk = Array(tokens[i..<min(i + K, tokens.count)])
+            let positions = chunk.indices.map { start + i + $0 } + Array(repeating: start + i + chunk.count - 1, count: K - chunk.count)
+            out = try step(chunk, positions: positions, cacheOnly: cacheOnly || i + K < tokens.count)
         }
         return out
     }

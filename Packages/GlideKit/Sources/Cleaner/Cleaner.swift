@@ -1,7 +1,7 @@
 import Foundation
 import GlideCore
 import NaturalLanguage
-import os
+import OSLog
 
 /// The cleanup model turns a raw transcript into what the speaker meant to
 /// write, on the Neural Engine through Core ML. Until it is loaded, or when its output fails a check, text passes through unchanged.
@@ -22,6 +22,8 @@ public actor Cleaner {
     private let hub: HubModel
     /// Installed models that can clean until this one has loaded. Someone updating has the one Tern replaced.
     private let standIns: [URL]
+    /// Folders a download copies files from.
+    private let reusable: [URL]
 
     /// The model Glide used before Tern, which can hold changes learned from the user's corrections.
     public init(directory: URL = Cleaner.modelDirectory) {
@@ -29,12 +31,11 @@ public actor Cleaner {
     }
 
     public init(_ model: TernModel) {
-        self.init(hub: model.hub, directory: model.directory,
-                  standIns: TernModel.allCases.filter { $0 != model }.map(\.directory) + [Self.modelDirectory])
+        self.init(hub: model.hub, directory: model.directory, standIns: model.otherFolders + [Self.modelDirectory], reusing: model.otherFolders)
     }
 
-    init(hub: HubModel, directory: URL, standIns: [URL]) {
-        (self.hub, self.directory, self.standIns) = (hub, directory, standIns)
+    init(hub: HubModel, directory: URL, standIns: [URL], reusing reusable: [URL] = []) {
+        (self.hub, self.directory, self.standIns, self.reusable) = (hub, directory, standIns, reusable)
     }
 
     /// Where the tuned copy of the model is built before it replaces the current one.
@@ -47,27 +48,42 @@ public actor Cleaner {
     /// so with `standIn` a model that's already here cleans until then.
     public func prepare(standIn: Bool = true, progress: @escaping @Sendable (Double) -> Void) async throws {
         guard !isReady else { return }
-        if standIn, engine == nil, !Self.isCompiled(directory), let other = standIns.first(where: Self.isCompiled) {
-            engine = try? await Self.engine(in: other)
-        }
+        if standIn, engine == nil, !Self.isCompiled(directory) { await loadStandIn() }
         // Quitting mid-training leaves its copy of the model behind, up to half a gigabyte.
         try? FileManager.default.removeItem(at: staging)
         if !hub.isInstalled(at: directory) {
-            // The download, about as much again that macOS keeps once it has compiled it, and some to spare.
-            let needed = hub.files.reduce(0) { $0 + $1.size } / 2 * 5
+            let needed = Self.spaceNeeded(for: hub, reusing: reusable)
             let free = try URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
             guard free ?? .max >= needed else { throw NoRoom(needed: needed) }
-            try await hub.download(to: directory, onlyOnWiFi: true, progress: progress)
+            try await hub.download(to: directory, reusing: reusable, onlyOnWiFi: true, progress: progress)
         }
         progress(1)
         engine = try await Self.engine(in: directory)
         isReady = true
     }
 
-    public static func clearAdapters() throws {
-        for model in TernModel.allCases {
+    private func loadStandIn() async {
+        for folder in standIns where Self.isCompiled(folder) {
+            do {
+                engine = try await Self.engine(in: folder)
+                return
+            } catch {
+                Self.log.error("stand-in \(folder.lastPathComponent, privacy: .public) failed to load: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// The download, about as much as the whole model again that macOS keeps once it has compiled it, and some to spare.
+    static func spaceNeeded(for hub: HubModel, reusing folders: [URL]) -> Int64 {
+        hub.bytesToDownload(reusing: folders) + hub.size / 2 * 3
+    }
+
+    public static func clearAdapters() throws { try clearAdapters(in: TernModel.allCases.flatMap(\.folders)) }
+
+    static func clearAdapters(in folders: [URL]) throws {
+        for folder in folders {
             for name in ["personal", "personal-head.json"] {
-                let url = model.directory.appendingPathComponent(name)
+                let url = folder.appendingPathComponent(name)
                 if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             }
         }

@@ -4,9 +4,10 @@ import Tokenizers
 
 /// Tern E2B. Each of the last four blocks reuses the last sliding and global KV pairs from block two.
 final class TernEngine: CleanupDecoder {
-    static let K = 16, maxTokens = 512
+    static let maxTokens = 512
     static let eos: Set<Int32> = [1, 106, 50]
     let tokenizer: any Tokenizer
+    let K: Int
     private let tokensTable: Data
     private let layerTable: Data
     private let projection: MLModel
@@ -30,6 +31,8 @@ final class TernEngine: CleanupDecoder {
             let file = try await NeuralEngine.compiled(name, in: directory)
             models.append(try await MLModel.load(contentsOf: file, configuration: config))
         }
+        guard let shape = models[0].modelDescription.inputDescriptionsByName["x"]?.multiArrayConstraint?.shape else { throw Invalid.input("x") }
+        K = shape[0].intValue
         projection = models[0]
         blocks = Array(models[1...7])
         states = blocks.prefix(3).map { $0.makeState() }
@@ -40,6 +43,7 @@ final class TernEngine: CleanupDecoder {
     /// Only body6 changes. Its inputs are read-only and both decoders run on the same Cleaner actor.
     init(base: TernEngine, finalBlock: MLModel) {
         tokenizer = base.tokenizer
+        K = base.K
         tokensTable = base.tokensTable
         layerTable = base.layerTable
         projection = base.projection
@@ -67,17 +71,17 @@ final class TernEngine: CleanupDecoder {
         return Array(tokens(guess).prefix { !Self.eos.contains($0) })
     }
 
-    enum Invalid: Error { case tokenizer, table, output(String) }
+    enum Invalid: Error { case tokenizer, table, input(String), output(String) }
 
     /// Each row stores two 4-bit values per byte and one fp16 scale and bias per 64 values.
-    static func rows(_ ids: [Int32], in data: Data, width: Int) throws -> MLMultiArray {
+    static func rows(_ ids: [Int32], in data: Data, width: Int, count: Int) throws -> MLMultiArray {
         let stride = width / 2 + width / 16
         guard width > 0, width % 64 == 0, data.count == stride * 262144,
-              ids.count <= K, ids.allSatisfy({ 0 <= $0 && $0 < 262144 }) else { throw Invalid.table }
-        let array = try MLMultiArray(shape: [NSNumber(value: K), NSNumber(value: width)], dataType: .float16)
+              ids.count <= count, ids.allSatisfy({ 0 <= $0 && $0 < 262144 }) else { throw Invalid.table }
+        let array = try MLMultiArray(shape: [NSNumber(value: count), NSNumber(value: width)], dataType: .float16)
         data.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
             array.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, _ in
-                values.baseAddress!.advanced(by: ids.count * width).update(repeating: 0, count: (K - ids.count) * width)
+                values.baseAddress!.advanced(by: ids.count * width).update(repeating: 0, count: (count - ids.count) * width)
                 for (i, id) in ids.enumerated() {
                     let offset = Int(id) * stride
                     for g in 0..<(width / 64) {
@@ -104,13 +108,13 @@ final class TernEngine: CleanupDecoder {
     func forward(_ chunk: [Int32], positions: [Int], cacheOnly: Bool,
                  capture: (([String: MLMultiArray]) throws -> Void)? = nil) throws -> [Int32] {
         try autoreleasepool {
-            let k = Self.K
+            let k = K
             func output(_ y: any MLFeatureProvider, _ name: String) throws -> MLMultiArray {
                 guard let a = y.featureValue(for: name)?.multiArrayValue else { throw Invalid.output(name) }
                 return a
             }
-            var x = try Self.rows(chunk, in: tokensTable, width: 1536)
-            let raw = try Self.rows(chunk, in: layerTable, width: 8960)
+            var x = try Self.rows(chunk, in: tokensTable, width: 1536, count: k)
+            let raw = try Self.rows(chunk, in: layerTable, width: 8960, count: k)
             let projected = try projection.prediction(from: MLDictionaryFeatureProvider(dictionary: ["x": x, "extra": raw]))
             let extra = try output(projected, "h")
             let local = NeuralEngine.inputs(positions: positions, active: chunk.count, K: k, max: Self.maxTokens, ropeDim: 0)

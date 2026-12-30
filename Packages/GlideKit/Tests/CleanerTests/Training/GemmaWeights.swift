@@ -99,7 +99,7 @@ final class GemmaWeights: LoRABackend {
         guard first >= engine.prefix, !answer.isEmpty, first + answer.count <= TernEngine.maxTokens else { throw Cleaner.Stop.failed }
         _ = try engine.run(Array(prompt[engine.prefix..<first]), at: engine.prefix, cacheOnly: true)
         let ids = [prompt[first]] + answer.dropLast()
-        let k = TernEngine.K
+        let k = engine.K
         var parts: [String: [MLXArray]] = [:]
         for i in stride(from: 0, to: ids.count, by: k) {
             let chunk = Array(ids[i..<min(i + k, ids.count)])
