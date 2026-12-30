@@ -6,7 +6,7 @@ import SwiftUI
 /// The three Tern models side by side, under the ribbon their cards carry on Hugging Face.
 struct CleanupSettings: View {
     @Environment(AppModel.self) private var app
-    @State private var downloaded: Set<TernModel> = []
+    @State private var bytesToDownload: [TernModel: Int64] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -24,7 +24,7 @@ struct CleanupSettings: View {
                 Divider()
                 HStack(spacing: 0) {
                     ForEach([TernModel.small, .compact, .full], id: \.self) { model in
-                        ModelOption(model: model, isDownloaded: downloaded.contains(model))
+                        ModelOption(model: model, bytesToDownload: bytesToDownload[model])
                         if model != .full { Divider() }
                     }
                 }
@@ -41,18 +41,19 @@ struct CleanupSettings: View {
             .card(padding: 0)
         }
         // A finished download shows up when the model is ready.
-        .task(id: app.dictation.cleanupReady) { downloaded = Set(TernModel.allCases.filter(\.isDownloaded)) }
+        .task(id: [app.dictation.cleanupModel.rawValue, "\(app.dictation.cleanupReady)"]) { bytesToDownload = Dictionary(uniqueKeysWithValues: TernModel.allCases.map { ($0, $0.bytesToDownload) }) }
     }
 }
 
 private struct ModelOption: View {
     let model: TernModel
-    let isDownloaded: Bool
+    /// Nil until the disk has been checked.
+    let bytesToDownload: Int64?
     @Environment(AppModel.self) private var app
     @State private var hovering = false
 
     private var picked: Bool { app.dictation.cleanupModel == model }
-    private var size: String { model.downloadSize.formatted(.byteCount(style: .file)) }
+    private var isDownloaded: Bool { bytesToDownload == 0 }
 
     var body: some View {
         Button { if !picked { app.dictation.pickCleanup(model) } } label: {
@@ -86,7 +87,7 @@ private struct ModelOption: View {
     }
 
     private var statusText: String {
-        guard picked else { return isDownloaded ? "Downloaded" : "Download \(size)" }
+        guard picked else { return isDownloaded ? "Downloaded" : "Download \(bytesToDownload?.formatted(.byteCount(style: .file)) ?? "")" }
         if app.dictation.cleanupReady { return "In use" }
         return app.dictation.cleanupProblem ?? (app.dictation.cleanupProgress < 1 ? "Downloading, \(Int(app.dictation.cleanupProgress * 100))%" : "Getting ready")
     }

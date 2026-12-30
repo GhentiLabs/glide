@@ -29,4 +29,22 @@ import Testing
         try FileManager.default.removeItem(at: dir.appendingPathComponent("weight.bin"))
         #expect(!model(norms).isInstalled(at: dir))
     }
+
+    /// `repo` isn't a real one, so anything fetched rather than copied fails.
+    @Test func anUpdateCopiesTheFilesItAlreadyHas() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let previous = root.appendingPathComponent("previous"), damaged = root.appendingPathComponent("damaged"), updated = root.appendingPathComponent("updated")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let weights = Data("weights".utf8)
+        for (folder, contents) in [(damaged, Data("wrecked".utf8)), (previous, weights)] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("body"), withIntermediateDirectories: true)
+            try contents.write(to: folder.appendingPathComponent("body/weight.bin"))
+        }
+        let model = HubModel(repo: "not a repo", revision: "c", files: [.init("body/weight.bin", Int64(weights.count), sha(weights))])
+        #expect(model.bytesToDownload(reusing: [previous]) == 0)
+        #expect(model.bytesToDownload(reusing: [root, damaged]) == Int64(weights.count))
+        try await model.download(to: updated, reusing: [damaged, previous]) { _ in }
+        #expect(model.isInstalled(at: updated))
+        #expect(try Data(contentsOf: previous.appendingPathComponent("body/weight.bin")) == weights)
+    }
 }

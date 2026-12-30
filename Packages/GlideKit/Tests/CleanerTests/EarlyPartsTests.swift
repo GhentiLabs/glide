@@ -115,7 +115,8 @@ extension Cleaner {
 final class Capitals: CleanupDecoder, @unchecked Sendable {
     enum Fault: Error { case fails, rejected }
 
-    static let K = 16, maxTokens = 512
+    let K = 16
+    static let maxTokens = 512
     static let eos: Set<Int32> = [0]
     private static let promptEnd: Int32 = 1
     let tokenizer: any Tokenizer = Bytes()

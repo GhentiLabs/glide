@@ -42,25 +42,47 @@ public struct HubModel: Sendable {
     /// and training writes its add-on into them. A retrained model has the same sizes, so the small files, which always change with
     /// it, are hashed too.
     public func isInstalled(at directory: URL) -> Bool {
-        files.allSatisfy { file in
-            let url = directory.appendingPathComponent(file.localPath)
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
-            return size == file.size && (file.size > 5_000_000 || (try? Self.matches(url, file)) == true)
-        }
+        files.allSatisfy { Self.isInstalled($0, at: directory.appendingPathComponent($0.localPath)) }
+    }
+
+    private static func isInstalled(_ file: File, at url: URL) -> Bool {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
+        return size == file.size && (file.size > 5_000_000 || (try? matches(url, file)) == true)
+    }
+
+    public var size: Int64 { files.reduce(0) { $0 + $1.size } }
+
+    /// Checks files as `isInstalled` does.
+    public func bytesToDownload(reusing folders: [URL]) -> Int64 {
+        files.filter { Self.copies(of: $0, in: folders).isEmpty }.reduce(0) { $0 + $1.size }
+    }
+
+    private static func copies(of file: File, in folders: [URL]) -> [URL] {
+        folders.map { $0.appendingPathComponent(file.localPath) }.filter { isInstalled(file, at: $0) }
     }
 
     /// Downloads into a staging folder, keeping files already verified there, and moves it into place only when complete.
+    /// A file that one of the `reusing` folders already has is copied from there.
     /// `onlyOnWiFi` fails instead of using a phone's hotspot or a network in Low Data Mode.
-    public func download(to directory: URL, onlyOnWiFi: Bool = false, progress: @escaping @Sendable (Double) -> Void) async throws {
+    public func download(to directory: URL, reusing folders: [URL] = [], onlyOnWiFi: Bool = false, progress: @escaping @Sendable (Double) -> Void) async throws {
         let fm = FileManager.default
         let staging = directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + ".partial")
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        let total = Double(files.reduce(0) { $0 + $1.size })
+        let total = Double(size)
         var done: Int64 = 0
         for file in files {
+            try Task.checkCancellation()
             let target = staging.appendingPathComponent(file.localPath)
             if (try? Self.matches(target, file)) == true {
                 done += file.size
+                continue
+            }
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let copy = Self.copies(of: file, in: folders).first(where: { (try? Self.matches($0, file)) == true }) {
+                try? fm.removeItem(at: target)
+                try fm.copyItem(at: copy, to: target)
+                done += file.size
+                progress(Double(done) / total)
                 continue
             }
             var request = URLRequest(url: URL(string: "https://huggingface.co/\(repo)/resolve/\(revision)/\(file.path)")!)
@@ -72,7 +94,6 @@ public struct HubModel: Sendable {
                 try? fm.removeItem(at: fetched)
                 throw DownloadError.checksum(file.path)
             }
-            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.removeItem(at: target)
             try fm.moveItem(at: fetched, to: target)
             done += file.size
