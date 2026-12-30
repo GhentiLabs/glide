@@ -113,16 +113,16 @@ import os
     }
 
     @Test func fillsUpBeforeAnyPassDecodesALongRecordingAgain() async throws {
-        let recording = wordsOfDifferentLoudness(seconds: 480), early = EarlyWindows()
-        var seconds = 380
+        let recording = wordsOfDifferentLoudness(seconds: 1_280), early = EarlyWindows()
+        var seconds = 1_200
         _ = await recognizer.transcribe(unfinished: Array(recording.prefix(seconds * 16_000)), into: early)
-        while await !early.isFull, seconds < 480 {
+        while await !early.isFull, seconds < 1_280 {
             seconds += 8
             let samples = Array(recording.prefix(seconds * 16_000))
             #expect(await windowsDecoded { _ = await recognizer.transcribe(unfinished: samples, into: early) } <= 3)
         }
-        #expect(seconds < 480)
-        #expect(try await windowsReusedExactly(by: early, in: recording) == 31)
+        #expect(seconds < 1_280)
+        #expect(try await windowsReusedExactly(by: early, in: recording) == 95)
     }
 }
 
