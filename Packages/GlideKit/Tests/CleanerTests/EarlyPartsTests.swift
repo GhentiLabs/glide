@@ -93,6 +93,18 @@ import os
         #expect(await saved(in: Self.sentences.prefix(2).joined(separator: " ")) == 0)
     }
 
+    @Test(arguments: [Capitals.Fault.fails, .rejected, .cancelled])
+    func keepsTheLastSuccessfulDraftWhenARevisionFails(fault: Capitals.Fault) async {
+        decoder.speculate = true
+        let original = Self.sentences.prefix(2).joined(separator: " ")
+        let revision = original.replacingOccurrences(of: "end of the day", with: "café closes")
+        await cleaner.cleanFinishedParts(of: original, into: early)
+        decoder.fault = fault
+        #expect(await calls { await cleaner.cleanFinishedParts(of: revision, into: early) } > 0)
+        decoder.fault = nil
+        #expect(await saved(in: revision) > 0)
+    }
+
     @Test func cancellingStopsBeforeTheNextModelCall() async {
         let (begin, start) = AsyncStream.makeStream(of: Void.self)
         let task = Task {
@@ -123,7 +135,7 @@ extension Cleaner {
 }
 
 final class Capitals: CleanupDecoder, @unchecked Sendable {
-    enum Fault: Error { case fails, rejected }
+    enum Fault: Error { case fails, rejected, cancelled }
 
     let K = 16
     static let maxTokens = 512
@@ -150,6 +162,7 @@ final class Capitals: CleanupDecoder, @unchecked Sendable {
         count.withLock { $0 += 1 }
         onCall?()
         if fault == .fails { throw Fault.fails }
+        if fault == .cancelled { throw CancellationError() }
         return chunk.indices.map { i in
             let index = positions[i] - promptLength + 1
             return reply.indices.contains(index) ? reply[index] : 0

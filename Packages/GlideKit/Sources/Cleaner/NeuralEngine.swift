@@ -220,8 +220,6 @@ extension CleanupDecoder {
         let keys = draft.map(key)
         while !Self.eos.contains(next), out.count < budget {
             out.append(next)
-            // Guess that the reply continues like the transcript does after the longest recent run of output found in it,
-            // compared without case or punctuation, so "Um," matches "um".
             var guess: [Int32] = []
             let room = min(K, Self.maxTokens - pos) - 1
             if let prior, prior.count > out.count, prior.starts(with: out) {

@@ -22,7 +22,7 @@ public struct EarlyParts: Sendable {
     }
 
     private struct State {
-        var latest: [Part] = []
+        var latest: [Int: Part] = [:]
         var tried: Set<Part> = []
         var outputs: [Part: String] = [:]
     }
@@ -31,23 +31,28 @@ public struct EarlyParts: Sendable {
 
     public init() {}
 
-    func takeUntried(_ parts: [Part]) -> [Part] {
+    func shouldClean(_ part: Part, at index: Int) -> Bool {
         state.withLock { state in
-            state.latest = parts
-            return parts.filter { state.tried.insert($0).inserted }
+            if state.outputs[part] != nil {
+                state.latest[index] = part
+                return false
+            }
+            return state.tried.insert(part).inserted
         }
     }
 
-    func store(_ output: String?, for part: Part) {
-        state.withLock { $0.outputs[part] = output }
+    func store(_ output: String, for part: Part, at index: Int) {
+        state.withLock { state in
+            state.outputs[part] = output
+            state.latest[index] = part
+        }
     }
 
     func match(_ part: Part, at index: Int) -> Match? {
         state.withLock { state in
             if let output = state.outputs[part] { return .exact(output) }
-            guard state.latest.indices.contains(index) else { return nil }
-            let previous = state.latest[index]
-            guard previous.model == part.model, previous.style == part.style,
+            guard let previous = state.latest[index],
+                  previous.model == part.model, previous.style == part.style,
                   let output = state.outputs[previous] else { return nil }
             return .draft(Draft(input: String(decoding: previous.utf8, as: UTF8.self), output: output))
         }
