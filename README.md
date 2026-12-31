@@ -120,6 +120,6 @@ When changing the speech or cleanup engine, run `python3 scripts/benchmark/compa
 
 Glide uses the [GNU General Public License, version 3](LICENSE). You can use, change and share it. If you share a version of it, make its source code available under the same license.
 
-The license doesn't cover the Glide and Ghenti names or logos, so give your version its own name and icon.
+The license doesn't cover the Glide and Ghenti names or logos.
 
 Copyright © 2026 Ghenti and contributors. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
