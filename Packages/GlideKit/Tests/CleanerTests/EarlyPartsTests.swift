@@ -51,8 +51,16 @@ import os
     }
 
     @Test func cleansAgainWhenTheTextChanged() async {
+        decoder.speculate = true
         await hear(Self.sentences.prefix(4))
         #expect(await saved(in: Self.transcript.replacingOccurrences(of: "team", with: "crew")) == 0)
+    }
+
+    @Test func verifiesAnEarlierCleanupAgainstTheRevisedPrompt() async {
+        decoder.speculate = true
+        await hear(Self.sentences.prefix(4))
+        let revision = Self.transcript.replacingOccurrences(of: "end of the day", with: "end of the week")
+        #expect(await saved(in: revision) > 0)
     }
 
     @Test func cleansAgainWhenOnlyTheBytesChanged() async {
@@ -64,11 +72,13 @@ import os
     }
 
     @Test func cleansAgainInAnotherStyle() async {
+        decoder.speculate = true
         await hear(Self.sentences.prefix(4))
         #expect(await saved(style: .formal) == 0)
     }
 
     @Test func cleansAgainWithAnotherModel() async {
+        decoder.speculate = true
         await hear(Self.sentences.prefix(4))
         await cleaner.use(decoder)
         #expect(await saved() == 0)
@@ -81,6 +91,18 @@ import os
         #expect(await calls { await hear(Self.sentences.prefix(2), times: 3) } == 0)
         decoder.fault = nil
         #expect(await saved(in: Self.sentences.prefix(2).joined(separator: " ")) == 0)
+    }
+
+    @Test(arguments: [Capitals.Fault.fails, .rejected, .cancelled])
+    func keepsTheLastSuccessfulDraftWhenARevisionFails(fault: Capitals.Fault) async {
+        decoder.speculate = true
+        let original = Self.sentences.prefix(2).joined(separator: " ")
+        let revision = original.replacingOccurrences(of: "end of the day", with: "café closes")
+        await cleaner.cleanFinishedParts(of: original, into: early)
+        decoder.fault = fault
+        #expect(await calls { await cleaner.cleanFinishedParts(of: revision, into: early) } > 0)
+        decoder.fault = nil
+        #expect(await saved(in: revision) > 0)
     }
 
     @Test func cancellingStopsBeforeTheNextModelCall() async {
@@ -113,7 +135,7 @@ extension Cleaner {
 }
 
 final class Capitals: CleanupDecoder, @unchecked Sendable {
-    enum Fault: Error { case fails, rejected }
+    enum Fault: Error { case fails, rejected, cancelled }
 
     let K = 16
     static let maxTokens = 512
@@ -140,11 +162,15 @@ final class Capitals: CleanupDecoder, @unchecked Sendable {
         count.withLock { $0 += 1 }
         onCall?()
         if fault == .fails { throw Fault.fails }
+        if fault == .cancelled { throw CancellationError() }
         return chunk.indices.map { i in
             let index = positions[i] - promptLength + 1
             return reply.indices.contains(index) ? reply[index] : 0
         }
     }
+
+    var speculate = false
+    func openingDraft(_ text: String) -> [Int32]? { speculate ? tokens(text) : nil }
 
     func resetPrompt() { prompts += 1 }
     func rollback() -> (() -> Void)? { nil }

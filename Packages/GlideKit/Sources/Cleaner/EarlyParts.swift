@@ -11,7 +11,18 @@ public struct EarlyParts: Sendable {
         let utf8: Data
     }
 
+    struct Draft {
+        let input: String
+        let output: String
+    }
+
+    enum Match {
+        case exact(String)
+        case draft(Draft)
+    }
+
     private struct State {
+        var latest: [Int: Part] = [:]
         var tried: Set<Part> = []
         var outputs: [Part: String] = [:]
     }
@@ -20,12 +31,30 @@ public struct EarlyParts: Sendable {
 
     public init() {}
 
-    func takeUntried(_ parts: [Part]) -> [Part] {
-        state.withLock { state in parts.filter { state.tried.insert($0).inserted } }
+    func shouldClean(_ part: Part, at index: Int) -> Bool {
+        state.withLock { state in
+            if state.outputs[part] != nil {
+                state.latest[index] = part
+                return false
+            }
+            return state.tried.insert(part).inserted
+        }
     }
 
-    subscript(part: Part) -> String? {
-        get { state.withLock { $0.outputs[part] } }
-        nonmutating set { state.withLock { $0.outputs[part] = newValue } }
+    func store(_ output: String, for part: Part, at index: Int) {
+        state.withLock { state in
+            state.outputs[part] = output
+            state.latest[index] = part
+        }
+    }
+
+    func match(_ part: Part, at index: Int) -> Match? {
+        state.withLock { state in
+            if let output = state.outputs[part] { return .exact(output) }
+            guard let previous = state.latest[index],
+                  previous.model == part.model, previous.style == part.style,
+                  let output = state.outputs[previous] else { return nil }
+            return .draft(Draft(input: String(decoding: previous.utf8, as: UTF8.self), output: output))
+        }
     }
 }
