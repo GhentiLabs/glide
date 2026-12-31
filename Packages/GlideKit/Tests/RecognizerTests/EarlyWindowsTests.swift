@@ -87,6 +87,26 @@ import os
         #expect(try await windowsReusedExactly(by: early, in: recording) == 2)
     }
 
+    @Test func reencodesOnlyWhenALearnedWordFitsItsContext() async throws {
+        let recording = Array(wordsOfDifferentLoudness(seconds: 1).prefix(12_800))
+        var text = ""
+        let base = try await windowsDecoded { text = try await recognizer.decode(recording).0.text }
+        let words = text.split(separator: " ").map(String.init)
+        try #require(words.count >= 2)
+        var profile = SpeechProfile()
+        profile.examples = [.init(id: UUID(), heard: [words[0]], word: "Tern", vector: [1], radius: 0.35,
+                                  context: .init(before: nil, after: "model"))]
+        #expect(try await windowsDecoded { _ = try await recognizer.transcribe(recording, profile: profile) } == base)
+
+        profile.examples.append(.init(id: UUID(), heard: [words[0]], word: "Tern", vector: [1], radius: 0.35,
+                                      context: .init(before: nil, after: words[1])))
+        #expect(try await windowsDecoded { _ = try await recognizer.transcribe(recording, profile: profile) } == base + 1)
+
+        profile.examples = [.init(id: UUID(), heard: [words[1]], word: "Tern", vector: [1], radius: 0.35,
+                                  context: .init(before: words[0], after: nil))]
+        #expect(try await windowsDecoded { _ = try await recognizer.transcribe(recording, profile: profile) } == base + 1)
+    }
+
     @Test func decodesAWindowAgainWhenLouderSpeechTurnsItsEndIntoAPause() async throws {
         let quiet = wordsOfDifferentLoudness(seconds: 10, hum: 0.002) + [Float](repeating: 0.002, count: 6 * 16_000)
         let early = EarlyWindows()
