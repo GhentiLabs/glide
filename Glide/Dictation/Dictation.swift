@@ -51,6 +51,7 @@ final class Dictation {
         didSet {
             UserDefaults.standard.set(microphoneID, forKey: "microphoneID")
             recorder.microphoneID = microphoneID.isEmpty ? nil : microphoneID
+            arm()
         }
     }
     /// Getting-started tasks Home ticks off.
@@ -301,7 +302,9 @@ final class Dictation {
             if !listenOnly { workWhileRecording() }
             play(.start)
             if UserDefaults.standard.object(forKey: "duckAudio") as? Bool ?? true { Ducker.duck() }
-            log.notice("recording from \(self.recorder.deviceName, privacy: .public)")
+            Task.detached { [log, recorder] in
+                log.notice("recording from \(recorder.deviceName, privacy: .public)")
+            }
         case .latchHandsFree:
             if recording {
                 show(.recording(handsFree: true))
@@ -420,7 +423,9 @@ final class Dictation {
         log.notice("cleanup: \(cleanup, privacy: .public)")
         let field = await destination(in: app)
         let smart = UserDefaults.standard.object(forKey: "smartSpacing") as? Bool ?? true
-        let text = smart && field?.isSecure == false ? Refiner.join(cleaned, after: field?.before, isCommonWord: Personalization.isCommonWord) : cleaned
+        let text = smart && field?.isSecure == false
+            ? Refiner.join(cleaned, after: field?.before, placeholder: field?.placeholder, isCommonWord: Personalization.isCommonWord)
+            : cleaned
         // A browser that hides its fields still turns on secure input for a password one.
         let secure = initial?.isSecure == true || field?.isSecure == true || IsSecureEventInputEnabled()
         var record = DictationRecord(app: appID, recognizerTranscript: secure ? nil : recognized,
