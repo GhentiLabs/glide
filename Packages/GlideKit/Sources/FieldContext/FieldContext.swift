@@ -13,6 +13,7 @@ public struct FieldSnapshot: Sendable {
     public var before: String?
     public var selected: String?
     public var after: String?
+    public var placeholder: String?
 
     public var value: String? { before.map { $0 + (selected ?? "") + (after ?? "") } }
 }
@@ -74,6 +75,11 @@ public enum FieldContext {
         snapshot.before = String(value[..<start])
         snapshot.selected = String(value[start..<end])
         snapshot.after = String(value[end...])
+        // Chromium can put a CSS placeholder before the caret and a line break after it in AXValue.
+        // https://github.com/getpaseo/paseo/blob/main/packages/app/src/rich-text/engine/prompt-editor-styles.web.ts#L28-L37
+        if range.location > 0, value[start...].allSatisfy(\.isWhitespace) {
+            snapshot.placeholder = attribute(element, kAXPlaceholderValueAttribute)
+        }
         return snapshot
     }
 

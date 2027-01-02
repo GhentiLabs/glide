@@ -8,6 +8,13 @@ import Testing
     @Test func emptyFieldKeepsTextAsIs() {
         #expect(Refiner.join("Send it.", after: nil, isCommonWord: common) == "Send it.")
         #expect(Refiner.join("Send it.", after: "", isCommonWord: common) == "Send it.")
+        #expect(Refiner.join("Send it.", after: "\u{200B}\u{a0}\u{feff}", isCommonWord: common) == "Send it.")
+    }
+
+    @Test func anEmptyPromptKeepsTheCapitalAndAddsNoSpace() {
+        let hint = "Send a new message"
+        #expect(Refiner.join("Send it.", after: hint, placeholder: hint, isCommonWord: common) == "Send it.")
+        #expect(Refiner.join("Send it.", after: "Please", placeholder: hint, isCommonWord: common) == " send it.")
     }
 
     @Test func midSentenceAddsSpaceAndLowercasesCommonWords() {

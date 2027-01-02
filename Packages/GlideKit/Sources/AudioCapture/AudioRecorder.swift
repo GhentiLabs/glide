@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Synchronization
 import os
 
 /// Records the default microphone as 16 kHz mono Float32.
@@ -23,13 +24,14 @@ public final class AudioRecorder: @unchecked Sendable {
     private var setUpFor: Input?
     /// Set while `engine` is set up, so starting it is all that's left to do.
     private var deviceChange: NSObjectProtocol?
+    private var buffers: InputBuffers?
+    private var samples: [Float] = []
+    private var converter: AVAudioConverter?
 
     private let lock = NSLock()
-    private var samples: [Float] = []
     private var stops = 0
     private var pickedMicrophone: String?
-    private var converter: AVAudioConverter?
-    /// Called on the audio thread with the RMS of each buffer.
+    /// Called on the recorder queue with the RMS of each buffer.
     public var onLevel: (@Sendable (Float) -> Void)?
 
     public convenience init() { self.init(makeEngine: AVAudioEngine.init) }
@@ -104,28 +106,26 @@ public final class AudioRecorder: @unchecked Sendable {
 
     private func begin() throws {
         guard !recording else { return }
-        lock.withLock {
-            samples.removeAll(keepingCapacity: true)
-            converter = nil
-        }
+        samples.removeAll(keepingCapacity: true)
+        converter?.reset()
         chosenMicrophone = microphoneID
         // A kept engine can hold on to a format from before a device change and fail; the second try makes a new one.
         do { try open() } catch { try open() }
         recording = true
     }
 
-    public func samples(from index: Int) -> [Float] { lock.withLock { Array(samples.dropFirst(index)) } }
+    public func samples(from index: Int) -> [Float] { control.sync { Array(samples.dropFirst(index)) } }
 
     /// Stops and returns everything recorded since `start`.
     public func stop() -> [Float] {
         lock.withLock { stops += 1 }
-        control.sync {
+        return control.sync {
             recording = false
             engine?.stop()
+            buffers?.drain()
+            control.async { [self] in if !recording, deviceChange != nil { engine?.prepare() } }
+            return samples
         }
-        // Gets the next start ready, which the caller needn't wait for.
-        control.async { [self] in if !recording, deviceChange != nil { engine?.prepare() } }
-        return lock.withLock { samples }
     }
 
     private func open() throws {
@@ -141,12 +141,10 @@ public final class AudioRecorder: @unchecked Sendable {
         let chosen = chosenMicrophone.flatMap(Self.deviceID)
         let current = Self.input(chosen)
         if deviceChange != nil, chosen == device, current == setUpFor { return }
-        close()
-        // An engine told to use one device can't go back to following the default.
-        if chosen != device { discardEngine() }
-        let engine = engine ?? makeEngine()
+        discardEngine()
+        let engine = makeEngine()
         let input = engine.inputNode
-        if self.engine == nil, var chosen, let unit = input.audioUnit {
+        if var chosen, let unit = input.audioUnit {
             AudioUnitSetProperty(
                 unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &chosen,
                 UInt32(MemoryLayout<AudioDeviceID>.size))
@@ -154,14 +152,23 @@ public final class AudioRecorder: @unchecked Sendable {
         self.engine = engine
         (device, setUpFor) = (chosen, current)
         do {
-            guard AVAudioConverter(from: input.outputFormat(forBus: 0), to: Self.outFormat) != nil else {
+            let format = input.outputFormat(forBus: 0)
+            guard input.inputFormat(forBus: 0).sampleRate == format.sampleRate,
+                  let converter = AVAudioConverter(from: format, to: Self.outFormat) else {
                 throw CocoaError(.featureUnsupported)
             }
+            self.converter = converter
+            let capacity = input.auAudioUnit.maximumFramesToRender
+            let buffers = try InputBuffers(format: format, capacity: capacity, queue: control) { [weak self] buffer in
+                self?.consume(buffer)
+            }
+            self.buffers = buffers
+            let sink = AVAudioSinkNode { _, frames, data in buffers.receive(frames, data) }
+            engine.attach(sink)
+            engine.connect(input, to: sink, format: nil)
             deviceChange = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
             ) { [weak self, control] _ in control.async { [weak self] in self?.reopen() } }
-            // nil takes the node's current format; a stale one, after AirPods change the input's rate, raises an uncatchable exception.
-            input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in self?.consume(buffer) }
             engine.prepare()
         } catch {
             discardEngine()
@@ -169,27 +176,26 @@ public final class AudioRecorder: @unchecked Sendable {
         }
     }
 
-    private func close() {
-        guard let deviceChange else { return }
-        NotificationCenter.default.removeObserver(deviceChange)
-        self.deviceChange = nil
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-    }
-
     private func discardEngine() {
-        close()
+        guard let engine else { return }
+        if let deviceChange { NotificationCenter.default.removeObserver(deviceChange) }
+        self.deviceChange = nil
+        engine.stop()
+        buffers?.drain()
+        buffers = nil
         // Outlives any report of a device change still being delivered, which must not be what frees it.
         control.asyncAfter(deadline: .now() + 1) { [engine] in withExtendedLifetime(engine) {} }
-        engine = nil
+        self.engine = nil
     }
 
     /// Carries on after a device change, which stops the engine. Choosing a device also reports a change, with the engine still running.
     private func reopen() {
         guard engine?.isRunning != true else { return }
-        // The tap keeps the format it was installed with, so the next start sets everything up again.
-        guard recording else { return close() }
         discardEngine()
+        guard recording else {
+            if Self.input(device) != setUpFor { prepare() }
+            return
+        }
         do { try open() } catch {
             // The next microphone may not be ready yet, and a stopped engine reports no further changes.
             control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reopen() }
@@ -236,13 +242,10 @@ public final class AudioRecorder: @unchecked Sendable {
     func consume(_ buffer: AVAudioPCMBuffer) {
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * Self.sampleRate / buffer.format.sampleRate) + 1
         guard let out = AVAudioPCMBuffer(pcmFormat: Self.outFormat, frameCapacity: capacity) else { return }
-        let current = lock.withLock {
-            if converter?.inputFormat != buffer.format {
-                converter = AVAudioConverter(from: buffer.format, to: Self.outFormat)
-            }
-            return converter
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: Self.outFormat)
         }
-        guard let converter = current else { return }
+        guard let converter else { return }
         nonisolated(unsafe) var fed = false  // the input block runs synchronously inside convert
         converter.convert(to: out, error: nil) { _, status in
             if fed {
@@ -255,9 +258,58 @@ public final class AudioRecorder: @unchecked Sendable {
         }
         guard let data = out.floatChannelData?[0] else { return }
         let chunk = UnsafeBufferPointer(start: data, count: Int(out.frameLength))
-        lock.withLock { samples.append(contentsOf: chunk) }
+        samples.append(contentsOf: chunk)
         if let onLevel, !chunk.isEmpty {
             onLevel((chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot())
+        }
+    }
+}
+
+// AVAudioSinkNode delivers each hardware buffer on the real-time thread. Copy it before the callback returns
+// so conversion and level updates can run off that thread. https://developer.apple.com/documentation/avfaudio/avaudiosinknode
+private final class InputBuffers: @unchecked Sendable {
+    private let buffers: [AVAudioPCMBuffer]
+    private let consume: (AVAudioPCMBuffer) -> Void
+    private let ready: DispatchSourceUserDataAdd
+    private let pending = Atomic<Int>(0)
+    private var write = 0
+    private var read = 0
+
+    init(format: AVAudioFormat, capacity: AVAudioFrameCount, queue: DispatchQueue, consume: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        self.consume = consume
+        buffers = try (0..<32).map { _ in
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { throw CocoaError(.featureUnsupported) }
+            return buffer
+        }
+        ready = DispatchSource.makeUserDataAddSource(queue: queue)
+        ready.setEventHandler { [weak self] in self?.drain() }
+        ready.activate()
+    }
+
+    func receive(_ frames: AVAudioFrameCount, _ data: UnsafePointer<AudioBufferList>) -> OSStatus {
+        guard pending.load(ordering: .acquiring) < buffers.count else { return kAudioUnitErr_CannotDoInCurrentContext }
+        let buffer = buffers[write]
+        guard frames <= buffer.frameCapacity else { return kAudioUnitErr_TooManyFramesToProcess }
+        buffer.frameLength = frames
+        let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: data))
+        let outputs = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        guard inputs.count == outputs.count else { return kAudioUnitErr_FormatNotSupported }
+        for index in inputs.indices {
+            guard let from = inputs[index].mData, let to = outputs[index].mData,
+                  inputs[index].mDataByteSize == outputs[index].mDataByteSize else { return kAudioUnitErr_FormatNotSupported }
+            to.copyMemory(from: from, byteCount: Int(inputs[index].mDataByteSize))
+        }
+        write = (write + 1) % buffers.count
+        pending.add(1, ordering: .releasing)
+        ready.add(data: 1)
+        return noErr
+    }
+
+    func drain() {
+        while pending.load(ordering: .acquiring) > 0 {
+            consume(buffers[read])
+            read = (read + 1) % buffers.count
+            pending.subtract(1, ordering: .releasing)
         }
     }
 }
